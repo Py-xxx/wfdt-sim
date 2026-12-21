@@ -5,6 +5,7 @@
 
 mod calib;
 mod catalog;
+mod frames;
 mod tools;
 
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -161,6 +162,40 @@ struct ListTestsArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct NameArgs {
+    /// An ability's name, or a Warframe's for its four abilities.
+    name: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct FrameArgs {
+    /// A build with a "frame", or a saved build's name.
+    build: Value,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct DraftScriptArgs {
+    /// The ability the script implements.
+    ability: String,
+    /// Rhai source defining `fn on_cast(a)` (API in the tool description).
+    source: String,
+    /// What the script models and leaves out, and the wiki text it follows.
+    #[serde(default)]
+    note: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ScriptIdArgs {
+    script: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ListScriptsArgs {
+    #[serde(default)]
+    ability: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct TestIdArgs {
     test: i64,
 }
@@ -193,7 +228,10 @@ struct ListMechanicsArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 struct ComputeHitArgs {
     /// Build: {"weapon": "Dex Pixia", "mods": ["Serration", ...], "arcanes": [...],
-    /// "ability_strength": 2.0, "buffs": [...], "stacks": {"Galvanized Shot": 3}}, or a saved build's name.
+    /// "buffs": [...], "stacks": {"Galvanized Shot": 3}, "frame": {"warframe": "Titania",
+    /// "mods": ["Intensify", ...], "shards": ["+10% Ability Strength"], "helminth": {"replaces": "Spellbind",
+    /// "ability": "Roar"}, "casts": ["Roar", {"ability": "Razorwing", "mode": "channel"}]}}, or a saved
+    /// build's name. The frame sets Ability Strength (or give "ability_strength") and its casts' buffs.
     build: Value,
     /// {"enemy": "Heavy Gunner", "level": 200, "steel_path": true, "statuses": {"viral": 10}}
     /// or a raw Target (faction, armor, statuses, location). Omit for no target.
@@ -473,7 +511,7 @@ impl Server {
     async fn save_build(&self, Parameters(a): Parameters<SaveBuildArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(move |st, s| {
             let b = tools::build_arg(s, &a.build)?;
-            wf_engine::resolve(&catalog::StoreCatalog(s), &b)?;
+            wf_engine::resolve(&catalog::StoreCatalog::new(s), &b)?;
             let v = serde_json::to_value(&b).map_err(|e| e.to_string())?;
             let saved = st
                 .writer
@@ -534,6 +572,47 @@ impl Server {
         self.read(move |st, s| calib::reset_rule(&st.writer, s, &a.id)).await
     }
 
+    #[tool(description = "An ability's numbers from its wiki article (per rank, the stat that scales each, \
+        Helminth values where stated) and the script that implements it; or a Warframe's four.")]
+    async fn get_ability(&self, Parameters(a): Parameters<NameArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| frames::get_ability(s, &a.name)).await
+    }
+
+    #[tool(description = "A build's Warframe: Ability Strength, Duration, Range, Efficiency, energy and \
+        where each comes from, and what each planned cast does (cost, drain, cast time, buffs).")]
+    async fn frame_stats(&self, Parameters(a): Parameters<FrameArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| frames::frame_stats(s, &a.build)).await
+    }
+
+    #[tool(description = "Write a script for an ability that has none, or a better one. Saved as a draft and \
+        validated at once (compiles; runs at plain stats, a strength/duration build, low duration and range, \
+        and as a Helminth ability). Read the article with get_ability first. Script API:\n\
+        fn on_cast(a): a.value(label) scaled by its stat (fractions for %), a.raw(label), a.has(label), \
+        a.strength/duration/range/efficiency/helminth; a.buff(kind, value, seconds) with kind base_damage | \
+        faction | multiplier | multishot | fire_rate | crit_chance | crit_damage | status_chance | \
+        element:<Type> | extra_hit:<Type> | vulnerability; a.channel(weapon); a.cast_time(s); \
+        a.refreshable(); a.energy_multiplier(x, s); a.rule(id); a.note(text). list_scripts gives the full API.")]
+    async fn draft_script(&self, Parameters(a): Parameters<DraftScriptArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, s| frames::draft_script(&st.writer, s, &a.ability, &a.source, a.note.as_deref())).await
+    }
+
+    #[tool(description = "Validate a stored script again (after the ability's data changed).")]
+    async fn validate_script(&self, Parameters(a): Parameters<ScriptIdArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, s| frames::validate_script(&st.writer, s, a.script)).await
+    }
+
+    #[tool(description = "Make a validated script the one simulations use for its ability (over the built-in \
+        one); the previous promoted version is retired.")]
+    async fn promote_script(&self, Parameters(a): Parameters<ScriptIdArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, s| frames::promote_script(&st.writer, s, a.script)).await
+    }
+
+    #[tool(description = "Scripts: those stored (drafts, validated, promoted, retired), the ones in use per \
+        ability (built-in or promoted), and the full script API.")]
+    async fn list_scripts(&self, Parameters(a): Parameters<ListScriptsArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| frames::list_scripts(s, a.ability.as_deref())).await
+    }
+
     #[tool(description = "List saved builds.")]
     async fn list_builds(&self) -> Result<CallToolResult, ErrorData> {
         self.read(|st, _| {
@@ -565,7 +644,7 @@ fn start_optimize(state: Arc<State>, request: Value) -> Out {
     let req: wf_opt::OptimizeRequest = serde_json::from_value(request.clone()).map_err(|e| format!("request: {e}"))?;
     let store = tools::open(&state.db)?;
     // Fail fast on a bad build or scenario.
-    wf_engine::resolve(&catalog::StoreCatalog(&store), &req.build)?;
+    wf_engine::resolve(&catalog::StoreCatalog::new(&store), &req.build)?;
     let dv = store.latest_data_version().ok().flatten().map(|d| d.id);
     let id = state
         .writer
@@ -585,7 +664,7 @@ fn start_optimize(state: Arc<State>, request: Value) -> Out {
         w(&|s| s.job_started(id));
         let outcome = (|| -> Result<Value, String> {
             let store = tools::open(&st.db)?;
-            let cat = catalog::StoreCatalog(&store);
+            let cat = catalog::StoreCatalog::new(&store);
             let last = Mutex::new(Instant::now());
             let progress = |p: wf_opt::Progress| {
                 let due = p.partial.is_some() || last.lock().map(|l| l.elapsed().as_millis() > 500).unwrap_or(true);

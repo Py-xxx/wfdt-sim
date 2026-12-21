@@ -180,6 +180,40 @@ pub fn simulate_resolved(
         notes.push("stacks given in the build are ignored for mods the fight drives".into());
     }
 
+    // The Warframe: Ability Strength from its mods, and the casts it times.
+    let mut build = build.clone();
+    let frame = match &resolved.frame {
+        Some(rf) => {
+            build = wf_engine::frame::with_frame(&build, rf, |_| false);
+            for id in &resolved.frame_rules {
+                rules.add(id);
+            }
+            let weapon_channel = rf.outcomes.iter().zip(&rf.casts).position(|(o, c)| {
+                c.mode == wf_engine::CastMode::Channel
+                    && o.exalted_weapon.as_deref().is_some_and(|w| {
+                        // "Regulators" also covers Mesa Prime's "Regulators Prime".
+                        let (w, n) = (w.to_ascii_lowercase(), weapon.name.to_ascii_lowercase());
+                        n == w || n.starts_with(&format!("{w} "))
+                    })
+            });
+            let lname = weapon.name.to_ascii_lowercase();
+            if (lname.starts_with("regulators") || lname.starts_with("dex pixia")) && weapon_channel.is_none() {
+                {
+                    notes.push(format!(
+                        "{} needs its channelled ability on; add it to the frame's casts with mode \"channel\" to time energy",
+                        weapon.name
+                    ));
+                }
+            }
+            if !rf.outcomes.is_empty() {
+                rules.add("realism.energy_income");
+            }
+            Some(fight::SimFrame { resolved: rf.clone(), income: opts.realism.energy_per_s, weapon_channel })
+        }
+        None => None,
+    };
+    let build = &build;
+
     let setup = Setup {
         weapon,
         mods: resolved.mods.clone(),
@@ -193,6 +227,7 @@ pub fn simulate_resolved(
         trackers,
         peacemaker: wf_engine::exalted::scaling(&resolved.weapon) == wf_engine::exalted::StrengthScaling::Peacemaker,
         aiming_mods,
+        frame,
     };
     let n = opts.runs.max(1);
     let results: Vec<RunResult> = (0..n)

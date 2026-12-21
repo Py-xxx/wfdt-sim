@@ -24,9 +24,38 @@ Tools: `search_items`, `get_item`, `search_mods`, `get_mechanic`, `list_mechanic
 `compute_hit`, `evaluate_build`, `simulate_trace`, `compare_builds`, `explain_build`,
 `optimize` (a job: `job_status`, `job_result`, `cancel_job`), `replay`, `data_status`,
 `query_data`, `save_build`, `list_builds`, and for calibration `sensitivity`, `plan_test`,
-`record_test`, `list_tests`, `get_test`, `stale_results`, `watch_patches`, `reset_rule`.
+`record_test`, `list_tests`, `get_test`, `stale_results`, `watch_patches`, `reset_rule`, and for
+Warframes `get_ability`, `frame_stats`, `draft_script`, `validate_script`, `promote_script`,
+`list_scripts`.
 Every result carries the data version, a confidence level and the assumed rules it
 depends on.
+
+## Warframes and abilities
+
+`wfsim sync` also reads every Warframe ability's wiki article: energy cost and drain, each
+value per rank with the stat that scales it, and Helminth values where the article states
+them. A build can carry its Warframe; its mods set Ability Strength, Duration, Range and
+Efficiency, and its casts run through ability scripts:
+
+```json
+"frame": {"warframe": "Mesa Prime",
+          "mods": ["Umbral Intensify", "Intensify", "Transient Fortitude", "Primed Flow", "Streamline"],
+          "shards": ["+10% Ability Strength"],
+          "helminth": {"replaces": "Shatter Shield", "ability": "Nourish"},
+          "casts": ["Nourish", {"ability": "Peacemaker", "mode": "channel"}]}
+```
+
+The simulator spends energy on casts, keeps buffs up (`keep_up`), and drops a channel
+(Peacemaker, Razorwing) when energy runs out; energy income is a realism setting
+(`energy_per_s`). Abilities are short Rhai scripts (`crates/wf-script/scripts/`); scripts
+written through the MCP server are validated before they can be promoted.
+
+```bash
+./target/release/wfsim ability "Mesa Prime"     # a frame's four abilities, or one by name
+./target/release/wfsim frame build.json         # stats with sources, what each cast does
+./target/release/wfsim scripts --api            # the script API
+./target/release/wfsim script-draft Eclipse eclipse.rhai && ./target/release/wfsim script-promote 1
+```
 
 ## Calibration
 
@@ -51,4 +80,5 @@ contradicted. `wfsim sync` reads new patch notes after importing a new game vers
 - `wf-engine`: hit calculator and the mechanics rules registry (every rule sourced to a wiki revision or marked assumed).
 - `wf-sim`: event-by-event combat simulator. `wf-opt`: build optimizer.
 - `wf-calib`: sensitivity, Simulacrum test plans, verdicts, stale results, patch watcher.
+- `wf-script`: ability scripts (sandboxed Rhai), built-in scripts, validation.
 - `wf-cli` (`wfsim`) and `wf-mcp` (`wfsim-mcp`).

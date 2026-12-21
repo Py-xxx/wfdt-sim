@@ -76,6 +76,13 @@ const ENERVATE: &str = "https://wiki.warframe.com/w/Secondary_Enervate?oldid=282
 const VELOCITY: &str = "https://wiki.warframe.com/w/Arcane_Velocity?oldid=2807672";
 const CASCADIA: &str = "https://wiki.warframe.com/w/Cascadia_Flare?oldid=2827729";
 const BIND: &str = "https://wiki.warframe.com/w/Damage/Bind_Damage";
+const WARFRAMES: &str = "https://wiki.warframe.com/w/Warframes?oldid=2833086";
+const EFFICIENCY: &str = "https://wiki.warframe.com/w/Ability_Efficiency?oldid=2821442";
+const UMBRAL: &str = "https://wiki.warframe.com/w/Umbral_Set?oldid=2813624";
+const ROAR: &str = "https://wiki.warframe.com/w/Roar?oldid=2834850";
+const GALLERY: &str = "https://wiki.warframe.com/w/Shooting_Gallery?oldid=2821490";
+const XATA: &str = "https://wiki.warframe.com/w/Xata%27s_Whisper?oldid=2816242";
+const NOURISH: &str = "https://wiki.warframe.com/w/Nourish?oldid=2816073";
 const NONE: &str = "";
 
 macro_rules! rule {
@@ -116,6 +123,35 @@ pub static RULES: &[Rule] = &[
     rule!("bind.pull", WikiStated, BIND,
         "When an enemy with Bind status dies, other enemies within 5 m + 1 m per Bind stack (15 m at 10) are pulled to its body.",
         "How close to the body they land is not stated; the simulator puts them within 1 m."),
+    rule!("frame.rank30_stats", WikiStated, WARFRAMES,
+        "A rank-30 Warframe has +100 Health, +100 Shields and +50 Energy over its base; Health, Shield and Energy mods multiply the rank-30 value.",
+        "Frames with other rank-up bonuses (Nidus and those in the wiki's exception table) are not handled."),
+    rule!("frame.umbral_set", WikiStated, UMBRAL,
+        "With 2 or 3 Umbral mods equipped, Umbral Intensify's effect grows by 25% / 75%, Umbral Vitality's and Umbral Fiber's by 30% / 80%."),
+    rule!("frame.cost_drain", WikiStated, EFFICIENCY,
+        "An ability costs base × (2 − Efficiency), kept between 25% and 175% of base; a channelled ability drains base × max((2 − Efficiency) / Duration, 25%) per second."),
+    rule!("frame.helminth_values", Assumed, NONE,
+        "A subsumed ability uses the Helminth values its article states; values the article does not mention are the same as on the original frame.",
+        "Articles state the reduced values in prose; an unmentioned value may still differ in game."),
+    rule!("frame.cast_time", Assumed, NONE,
+        "A cast takes its script's cast time (1 s if not set) divided by (1 + Casting Speed); the player does not fire while casting.",
+        "Most articles give no cast time; Tribute (1 s) and Razorwing (1.4 s) do."),
+    rule!("frame.recast", Assumed, NONE,
+        "A kept-up ability is recast as soon as its effect ends, or 1 s before it ends when recasting refreshes it, if there is energy for it.",
+        "How a player times recasts; a real player is slower."),
+    rule!("frame.channel", WikiStated, PEACEMAKER,
+        "A channelled ability (Peacemaker, Razorwing) stays on until energy runs out or it is turned off; its Exalted weapon is only usable while it is on."),
+    rule!("realism.energy_income", Assumed, NONE,
+        "A Warframe starts the fight with full energy, and energy comes in at the realism preset's rate (perfect: never short; good: 3 per second; casual: 1.5 per second), times any active energy multiplier (Nourish).",
+        "Stands in for orbs, Zenurik, Energize and allies; set energy_per_s in the realism settings to match a squad."),
+    rule!("ability.roar", WikiStated, ROAR,
+        "Roar adds its bonus as faction damage (additive with Bane mods, used twice for DoTs) for its duration; it cannot be recast while active."),
+    rule!("ability.shooting_gallery", WikiStated, GALLERY,
+        "Shooting Gallery's damage bonus adds to base damage mods (like Serration) for its duration; it cannot be recast while active."),
+    rule!("ability.xatas_whisper", WikiStated, XATA,
+        "Xata's Whisper adds an extra Void hit of its bonus × the weapon hit to every damage instance; recasting refreshes it."),
+    rule!("ability.nourish", WikiStated, NOURISH,
+        "Nourish adds its Viral bonus like a Viral mod placed after the weapon's mods (buffed by Ability Strength); recasting refreshes it."),
     rule!("damage.ability_strength", Assumed, NONE,
         "Weapons scaled by an ability (Exalted weapons) multiply base damage by Ability Strength before anything else.",
         "Spec step 1. Which weapons scale, and whether all damage types scale equally, needs a Simulacrum check."),

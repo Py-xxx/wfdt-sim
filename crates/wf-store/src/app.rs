@@ -6,6 +6,7 @@ use anyhow::{bail, Context, Result};
 use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedBuild {
@@ -447,6 +448,141 @@ impl Store {
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+
+    // ---- abilities and scripts ------------------------------------------
+
+    /// Stored ability revisions: name -> revision.
+    pub fn ability_revisions(&self) -> Result<BTreeMap<String, String>> {
+        let mut st = self.conn.prepare("SELECT name, revision FROM abilities")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn put_ability(&self, a: &wf_core::Ability, page: &str, revision: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO abilities(name, frame, page, revision, data, fetched_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(name) DO UPDATE SET frame = excluded.frame, page = excluded.page,
+               revision = excluded.revision, data = excluded.data, fetched_at = excluded.fetched_at",
+            params![a.name, a.frame, page, revision, serde_json::to_string(a)?, now()],
+        )?;
+        Ok(())
+    }
+
+    /// An ability by name, case-insensitive.
+    pub fn ability(&self, name: &str) -> Result<Option<wf_core::Ability>> {
+        let s: Option<String> = self
+            .conn
+            .query_row("SELECT data FROM abilities WHERE name = ?1 COLLATE NOCASE", params![name], |r| r.get(0))
+            .optional()?;
+        Ok(match s {
+            Some(s) => Some(serde_json::from_str(&s)?),
+            None => None,
+        })
+    }
+
+    pub fn abilities_of(&self, frame: &str) -> Result<Vec<wf_core::Ability>> {
+        let mut st = self.conn.prepare("SELECT data FROM abilities WHERE frame = ?1 COLLATE NOCASE ORDER BY name")?;
+        let rows = st.query_map(params![frame], |r| r.get::<_, String>(0))?;
+        let mut v = Vec::new();
+        for s in rows {
+            v.push(serde_json::from_str(&s?)?);
+        }
+        Ok(v)
+    }
+
+    pub fn ability_count(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT count(*) FROM abilities", [], |r| r.get(0))?)
+    }
+
+    /// Saves a new draft version of an ability's script; returns its id.
+    pub fn add_script(&self, ability: &str, source: &str, note: Option<&str>) -> Result<ScriptRecord> {
+        let version: i64 = self.conn.query_row(
+            "SELECT coalesce(max(version), 0) + 1 FROM scripts WHERE ability = ?1 COLLATE NOCASE",
+            params![ability],
+            |r| r.get(0),
+        )?;
+        self.conn.execute(
+            "INSERT INTO scripts(ability, version, source, status, note, created_at) VALUES (?1, ?2, ?3, 'draft', ?4, ?5)",
+            params![ability, version, source, note, now()],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        self.script(id)?.context("script just written is missing")
+    }
+
+    pub fn script(&self, id: i64) -> Result<Option<ScriptRecord>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, ability, version, source, status, validation, note, created_at FROM scripts WHERE id = ?1",
+                params![id],
+                script_row,
+            )
+            .optional()?)
+    }
+
+    /// Scripts, newest first; only one ability's when given.
+    pub fn scripts(&self, ability: Option<&str>) -> Result<Vec<ScriptRecord>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, ability, version, source, status, validation, note, created_at FROM scripts
+             WHERE ?1 IS NULL OR ability = ?1 COLLATE NOCASE ORDER BY id DESC",
+        )?;
+        let rows = st.query_map(params![ability], script_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_script_validation(&self, id: i64, status: &str, validation: &Value) -> Result<()> {
+        self.conn.execute(
+            "UPDATE scripts SET status = ?2, validation = ?3 WHERE id = ?1",
+            params![id, status, validation.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// Makes a validated script the one in use for its ability; the
+    /// previously promoted version is retired.
+    pub fn promote_script(&mut self, id: i64) -> Result<ScriptRecord> {
+        let s = self.script(id)?.with_context(|| format!("no script {id}"))?;
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE scripts SET status = 'retired' WHERE ability = ?1 COLLATE NOCASE AND status = 'promoted'",
+            params![s.ability],
+        )?;
+        tx.execute("UPDATE scripts SET status = 'promoted' WHERE id = ?1", params![id])?;
+        tx.commit()?;
+        self.script(id)?.context("script vanished")
+    }
+
+    /// Promoted scripts: ability -> source.
+    pub fn promoted_scripts(&self) -> Result<BTreeMap<String, String>> {
+        let mut st = self.conn.prepare("SELECT ability, source FROM scripts WHERE status = 'promoted'")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScriptRecord {
+    pub id: i64,
+    pub ability: String,
+    pub version: i64,
+    pub source: String,
+    pub status: String,
+    pub validation: Option<Value>,
+    pub note: Option<String>,
+    pub created_at: String,
+}
+
+fn script_row(r: &rusqlite::Row) -> rusqlite::Result<ScriptRecord> {
+    Ok(ScriptRecord {
+        id: r.get(0)?,
+        ability: r.get(1)?,
+        version: r.get(2)?,
+        source: r.get(3)?,
+        status: r.get(4)?,
+        validation: json(r.get(5)?)?,
+        note: r.get(6)?,
+        created_at: r.get(7)?,
+    })
 }
 
 #[cfg(test)]

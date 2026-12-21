@@ -18,3 +18,4 @@ serde_json.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 regex.workspace = true
+wf-script.workspace = true

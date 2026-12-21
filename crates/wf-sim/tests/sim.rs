@@ -119,6 +119,8 @@ impl W {
                 })
                 .collect(),
             mod_count: mods.len(),
+            frame: None,
+            frame_rules: vec![],
             notes: vec![],
         }
     }
@@ -158,6 +160,7 @@ fn steady(manual_reload: bool) -> Realism {
         manual_reload,
         ammo_pickup_chance: 0.0,
         aiming: false,
+        energy_per_s: 0.0,
     }
 }
 

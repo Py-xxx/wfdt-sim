@@ -3,10 +3,11 @@
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
-use wf_core::{Enemy, ItemId, Mod, Weapon};
-use wf_engine::{calculate_build, Build, Catalog, HitReport, Target};
+use wf_calib::catalog::StoreCatalog;
+use wf_core::ItemId;
+use wf_engine::{calculate_build, Build, HitReport, Target};
 use wf_import::{sync, HttpFetcher, SyncOptions, SyncOutcome};
-use wf_sim::{EnemyCatalog, Preset, RealismInput, Scenario, SimOptions, SimReport, Spread};
+use wf_sim::{Preset, RealismInput, Scenario, SimOptions, SimReport, Spread};
 use wf_store::Store;
 
 #[derive(Parser)]
@@ -134,24 +135,30 @@ enum Cmd {
     },
     /// Clear tests' and patch notes' effect on a rule.
     ResetRule { id: String },
-}
-
-/// Name lookups for the engine, backed by the store.
-struct StoreCatalog<'a>(&'a Store);
-
-impl EnemyCatalog for StoreCatalog<'_> {
-    fn enemies(&self, name: &str) -> Vec<Enemy> {
-        match self.0.enemy(&ItemId::new(name)) {
-            Ok(Some(e)) => vec![e],
-            _ => self.0.enemies_named(name).unwrap_or_default(),
-        }
-    }
-}
-
-impl wf_opt::OptCatalog for StoreCatalog<'_> {
-    fn mods_of_type(&self, mod_type: &str) -> Vec<Mod> {
-        self.0.mods_of_type(mod_type).unwrap_or_default()
-    }
+    /// Ability numbers: one ability by name, or a Warframe's four.
+    Ability { name: String },
+    /// Ability scripts: stored ones and those in use; with --api, the script API.
+    Scripts {
+        #[arg(long)]
+        ability: Option<String>,
+        #[arg(long)]
+        api: bool,
+    },
+    /// Save a Rhai script for an ability as a draft and validate it.
+    ScriptDraft {
+        ability: String,
+        /// Path to the .rhai file
+        file: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Make a validated script the one in use for its ability.
+    ScriptPromote { id: i64 },
+    /// A build's Warframe: stats with their sources, and what each cast does.
+    Frame {
+        /// Build as JSON (with "frame"), or a path to a JSON file
+        build: String,
+    },
 }
 
 fn print_opt(r: &wf_opt::OptimizeResult) {
@@ -227,21 +234,6 @@ fn print_opt(r: &wf_opt::OptimizeResult) {
     println!("assumed: {}", r.assumed.join(", "));
 }
 
-impl Catalog for StoreCatalog<'_> {
-    fn weapons(&self, name: &str) -> Vec<Weapon> {
-        match self.0.weapon(&ItemId::new(name)) {
-            Ok(Some(w)) => vec![w],
-            _ => self.0.weapons_named(name).unwrap_or_default(),
-        }
-    }
-    fn mods(&self, name: &str) -> Vec<Mod> {
-        match self.0.mod_by_id(&ItemId::new(name)) {
-            Ok(Some(m)) => vec![m],
-            _ => self.0.mods_named(name).unwrap_or_default(),
-        }
-    }
-}
-
 /// Inline JSON, or the contents of a file.
 fn json_arg<T: serde::de::DeserializeOwned>(arg: &str) -> Result<T> {
     let text = if arg.trim_start().starts_with('{') { arg.to_string() } else { std::fs::read_to_string(arg)? };
@@ -296,6 +288,17 @@ fn main() -> Result<()> {
                         println!("  note: {n}");
                     }
                 }
+            }
+            let a = wf_import::abilities::sync(&store, &HttpFetcher::new(), force)?;
+            println!(
+                "Abilities: {} checked, {} updated, {} without an article or infobox, {} with unread fields.",
+                a.checked,
+                a.updated.len(),
+                a.missing.len(),
+                a.unparsed.len()
+            );
+            if !a.missing.is_empty() {
+                println!("  missing: {}", a.missing.join(", "));
             }
         }
         Cmd::Status => match store.latest_data_version()? {
@@ -394,7 +397,7 @@ fn main() -> Result<()> {
                 Some(t) => json_arg(&t)?,
                 None => Target::default(),
             };
-            let report = calculate_build(&StoreCatalog(&store), &build, &target).map_err(anyhow::Error::msg)?;
+            let report = calculate_build(&StoreCatalog::new(&store), &build, &target).map_err(anyhow::Error::msg)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
@@ -414,7 +417,7 @@ fn main() -> Result<()> {
             .resolve()
             .map_err(anyhow::Error::msg)?;
             let opts = SimOptions { runs, seed, trace_seconds: trace, realism };
-            let cat = StoreCatalog(&store);
+            let cat = StoreCatalog::new(&store);
             let report = wf_sim::simulate(&cat, &cat, &build, &scenario, &opts).map_err(anyhow::Error::msg)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
@@ -424,7 +427,7 @@ fn main() -> Result<()> {
         }
         Cmd::Optimize { request, json } => {
             let req: wf_opt::OptimizeRequest = json_arg(&request)?;
-            let cat = StoreCatalog(&store);
+            let cat = StoreCatalog::new(&store);
             let cancel = std::sync::atomic::AtomicBool::new(false);
             let progress = |p: wf_opt::Progress| eprintln!("[{:>3.0}%] {}", p.fraction * 100.0, p.stage);
             let r = wf_opt::optimize(&cat, &req, &progress, &cancel).map_err(anyhow::Error::msg)?;
@@ -471,7 +474,7 @@ fn main() -> Result<()> {
         }
         Cmd::Sensitivity { build, scenario, target, runs } => {
             let build: Build = json_arg(&build)?;
-            let cat = StoreCatalog(&store);
+            let cat = StoreCatalog::new(&store);
             let s = match scenario {
                 Some(sc) => {
                     let sc: Scenario = json_arg(&sc)?;
@@ -521,7 +524,7 @@ fn main() -> Result<()> {
                 (None, None) => anyhow::bail!("give --build (no built-in setup for this rule)"),
             };
             let b: Build = serde_json::from_value(bv)?;
-            let cat = StoreCatalog(&store);
+            let cat = StoreCatalog::new(&store);
             let (t, _) = if tv.as_object().is_some_and(|m| m.is_empty()) {
                 (Target::default(), vec![])
             } else {
@@ -614,6 +617,116 @@ fn main() -> Result<()> {
                 println!("  {} -> {} ({}): {}", sec, f.rule, f.term, f.line);
             }
         }
+        Cmd::Scripts { ability, api } => {
+            if api {
+                println!("{}", wf_script::API);
+                return Ok(());
+            }
+            for sc in store.scripts(ability.as_deref())? {
+                println!(
+                    "{:>4}  {:<22} v{:<3} {:<10} {}",
+                    sc.id,
+                    sc.ability,
+                    sc.version,
+                    sc.status,
+                    sc.note.unwrap_or_default()
+                );
+            }
+            let cat = StoreCatalog::new(&store);
+            let used: Vec<String> = cat.scripts().list().into_iter().map(|(k, o)| format!("{k} ({o:?})")).collect();
+            println!("in use: {}", used.join(", "));
+        }
+        Cmd::ScriptDraft { ability, file, note } => {
+            let a = store.ability(&ability)?.ok_or_else(|| anyhow::anyhow!("no ability named {ability:?}"))?;
+            let src = std::fs::read_to_string(&file)?;
+            let rec = store.add_script(&a.name, &src, note.as_deref())?;
+            let v = wf_script::validate(&src, &a);
+            let status = if v.ok { "validated" } else { "draft" };
+            store.set_script_validation(rec.id, status, &serde_json::to_value(&v)?)?;
+            println!("script {} ({} v{}): {status}", rec.id, a.name, rec.version);
+            for e in &v.errors {
+                println!("  error: {e}");
+            }
+            for (label, o) in &v.samples {
+                if let Some(o) = o {
+                    let buffs: Vec<String> = o
+                        .effects
+                        .iter()
+                        .map(|e| format!("{:?} {:.4} for {:.1} s", e.buff.kind, e.buff.value, e.duration))
+                        .collect();
+                    println!(
+                        "  {label}: cost {:.1}{} {}",
+                        o.cost,
+                        o.drain.map(|d| format!(", drain {d:.2}/s")).unwrap_or_default(),
+                        buffs.join("; ")
+                    );
+                }
+            }
+        }
+        Cmd::ScriptPromote { id } => {
+            let sc = store.script(id)?.ok_or_else(|| anyhow::anyhow!("no script {id}"))?;
+            if sc.status != "validated" {
+                bail!("script {id} is {}; only a validated script can be promoted", sc.status);
+            }
+            let sc = store.promote_script(id)?;
+            println!("script {} is now in use for {}", sc.id, sc.ability);
+        }
+        Cmd::Frame { build } => {
+            let b: Build = json_arg(&build)?;
+            let fb = b.frame.as_ref().ok_or_else(|| anyhow::anyhow!("the build has no \"frame\""))?;
+            let mut rules = wf_engine::rules::RulesUsed::default();
+            let rf = wf_engine::frame::resolve_frame(&StoreCatalog::new(&store), fb, &mut rules)
+                .map_err(anyhow::Error::msg)?;
+            let st = &rf.stats;
+            println!(
+                "{}: strength {:.0}%, duration {:.0}%, range {:.0}%, efficiency {:.0}%, casting speed +{:.0}%",
+                rf.warframe.name,
+                st.strength * 100.0,
+                st.duration * 100.0,
+                st.range * 100.0,
+                st.efficiency * 100.0,
+                st.casting_speed * 100.0
+            );
+            println!(
+                "  energy {:.0}, health {:.0}, shield {:.0}, armor {:.0}",
+                st.energy_max, st.health, st.shield, st.armor
+            );
+            for (src, stat, v) in &st.sources {
+                println!("    {src:<22} {stat:<20} {:+.1}%", v * 100.0);
+            }
+            println!(
+                "  abilities: {}",
+                rf.abilities
+                    .iter()
+                    .map(|a| if a.helminth { format!("{} (Helminth)", a.ability.name) } else { a.ability.name.clone() })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            for o in &rf.outcomes {
+                print!("  cast {}: cost {:.1}, cast time {:.2} s", o.ability, o.cost, o.cast_time);
+                if let Some(d) = o.drain {
+                    print!(", drain {d:.2}/s");
+                }
+                println!("{}", if o.refreshable { ", refreshable" } else { "" });
+                for e in &o.effects {
+                    println!("    {} {:?} {:.4} for {:.1} s", e.buff.label, e.buff.kind, e.buff.value, e.duration);
+                }
+            }
+            for n in &rf.notes {
+                println!("  note: {n}");
+            }
+            println!("  rules: {}", rules.ids().collect::<Vec<_>>().join(", "));
+        }
+        Cmd::Ability { name } => {
+            let list = match store.ability(&name)? {
+                Some(a) => vec![a],
+                None => store.abilities_of(&name)?,
+            };
+            if list.is_empty() {
+                bail!("no ability or Warframe named {name} (run `wfsim sync` to import abilities)");
+            }
+            println!("{}", serde_json::to_string_pretty(&list)?);
+        }
         Cmd::ResetRule { id } => {
             wf_calib::reset_rule(&store, &id)?;
             println!("{id}: back to {:?}", wf_engine::rules::status(&id));
@@ -684,11 +797,23 @@ fn print_sim(r: &SimReport) {
     if a.out_of_ammo_share > 0.0 {
         println!("out of ammo in {}% of runs", num(a.out_of_ammo_share * 100.0));
     }
+    let casts = r.frame.as_ref().map(|f| f.casts.clone()).unwrap_or_default();
     for (k, v) in &r.buff_uptime {
         println!("uptime {:<10} {}", k, spread(v));
+        if casts.contains_key(k) {
+            continue;
+        }
         if let Some(st) = r.buff_stacks.get(k) {
             println!("  avg stacks      {}", spread(st));
         }
+    }
+    if let Some(f) = &r.frame {
+        for (k, v) in &f.casts {
+            println!("casts {:<11} {}", k, spread(v));
+        }
+        println!("energy spent      {}", spread(&f.energy_spent));
+        println!("channel drops     {}", spread(&f.channel_drops));
+        println!("waiting on energy {} s", spread(&f.energy_wait));
     }
     if !r.timeline.is_empty() {
         let t: Vec<String> = r.timeline.iter().take(20).map(|d| num1(*d)).collect();

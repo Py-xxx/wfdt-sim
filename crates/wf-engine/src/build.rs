@@ -47,6 +47,10 @@ pub struct Build {
     /// it (Arcane Velocity). Same format as mods; rank defaults to max.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub arcanes: Vec<BuildMod>,
+    /// The Warframe: its mods set Ability Strength (unless
+    /// `ability_strength` is given) and its abilities' buffs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<crate::frame::FrameBuild>,
     /// Bursts a ramping weapon has fired (Peacemaker). `None`: fully ramped,
     /// as in sustained use. The simulator counts bursts itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]

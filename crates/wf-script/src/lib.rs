@@ -1,0 +1,541 @@
+//! Ability scripts. Each ability is a short Rhai script with an `on_cast`
+//! function that reads the ability's imported numbers (already scaled by
+//! the frame's stats) and says what the cast does: weapon buffs, a channel,
+//! cast time. The engine and simulator apply the result; scripts cannot
+//! touch files, the network or the fight directly.
+//!
+//! Built-in scripts live in `scripts/`; scripts written through the MCP
+//! server (`draft_script` → `validate_script` → `promote_script`) are
+//! stored in the database and take precedence once promoted.
+
+use rhai::{Dynamic, Engine, EvalAltResult, Scope, AST};
+use serde::Serialize;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use wf_core::{Ability, DamageType, Scaling};
+use wf_engine::frame::{CastOutcome, FrameStats, SlotAbility, TimedBuff};
+use wf_engine::{rules, Buff};
+
+/// The script API, as given to script authors (and Claude).
+pub const API: &str = r#"An ability script defines `fn on_cast(a)`. `a` reads the ability and records what the cast does.
+
+Reading numbers (max rank; percentages come back as fractions, 50% -> 0.5):
+  a.value(label)  value whose label contains `label` (case-insensitive), scaled by the
+                  stat that scales it (strength, duration, range); "strength", "duration"
+                  and "range" also name a field's only value. Helminth values are used when
+                  the ability is subsumed and its article states them.
+  a.raw(label)    the same value, unscaled
+  a.has(label)    whether such a value exists
+  a.strength, a.duration, a.range, a.efficiency   the frame's stats (1.0 = 100%)
+  a.helminth      true when cast through the Helminth
+
+Saying what the cast does:
+  a.buff(kind, value, seconds)   a weapon buff; seconds <= 0 lasts while a channel is on
+       kind: base_damage | faction | multiplier | multishot | fire_rate | crit_chance |
+             crit_chance_flat | crit_damage | status_chance | status_damage | status_duration |
+             element:<Type> | extra_hit:<Type> | vulnerability | vulnerability:<Type>
+  a.channel(weapon)              channelled: drains energy while on; weapon = the Exalted
+                                 weapon it gives, or "" for none
+  a.cast_time(seconds)           cast animation before Casting Speed (default 1 s)
+  a.refreshable()                recasting while active refreshes it (default: no recast
+                                 until it ends)
+  a.energy_multiplier(x, seconds) energy from every source × x while active
+  a.rule(id)                     the mechanics rule this behaviour rests on (see list_mechanics)
+  a.note(text)                   something the script leaves out
+
+Example (Roar):
+  fn on_cast(a) {
+      a.rule("ability.roar");
+      a.buff("faction", a.value("strength"), a.value("duration"));
+  }
+"#;
+
+const BUILTIN: [(&str, &str); 7] = [
+    ("roar", include_str!("../scripts/roar.rhai")),
+    ("shooting_gallery", include_str!("../scripts/shooting_gallery.rhai")),
+    ("xatas_whisper", include_str!("../scripts/xatas_whisper.rhai")),
+    ("nourish", include_str!("../scripts/nourish.rhai")),
+    ("peacemaker", include_str!("../scripts/peacemaker.rhai")),
+    ("razorwing", include_str!("../scripts/razorwing.rhai")),
+    ("tribute", include_str!("../scripts/tribute.rhai")),
+];
+
+/// Script key for an ability name: "Xata's Whisper" -> "xatas_whisper".
+pub fn key(name: &str) -> String {
+    let mut k = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            k.push(c.to_ascii_lowercase());
+        } else if (c.is_whitespace() || c == '-') && !k.ends_with('_') {
+            k.push('_');
+        }
+    }
+    k.trim_matches('_').to_string()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Builtin,
+    Promoted,
+}
+
+/// What a cast recorded, before it becomes a `CastOutcome`.
+#[derive(Debug, Default)]
+struct Out {
+    effects: Vec<(Buff, f64)>,
+    channel: Option<String>,
+    cast_time: Option<f64>,
+    refreshable: bool,
+    energy_multiplier: Option<(f64, f64)>,
+    rules: Vec<&'static str>,
+    notes: Vec<String>,
+}
+
+struct State {
+    ability: Ability,
+    helminth: bool,
+    stats: FrameStats,
+    out: Out,
+}
+
+#[derive(Clone)]
+struct Cast(Rc<RefCell<State>>);
+
+type R<T> = Result<T, Box<EvalAltResult>>;
+
+fn err<T>(msg: String) -> R<T> {
+    Err(msg.into())
+}
+
+fn num(d: &Dynamic, what: &str) -> R<f64> {
+    if let Ok(f) = d.as_float() {
+        return Ok(f);
+    }
+    if let Ok(i) = d.as_int() {
+        return Ok(i as f64);
+    }
+    err(format!("{what} must be a number, got {}", d.type_name()))
+}
+
+impl Cast {
+    fn lookup(&self, label: &str, scaled: bool) -> R<f64> {
+        let st = self.0.borrow();
+        let Some(v) = st.ability.value(label) else {
+            let labels: Vec<String> = st
+                .ability
+                .values
+                .iter()
+                .map(|v| if v.label.is_empty() { format!("({:?})", v.scaling).to_lowercase() } else { v.label.clone() })
+                .collect();
+            return err(format!("{} has no value {label:?}; it has: {}", st.ability.name, labels.join(", ")));
+        };
+        let ranks = match (&v.helminth, st.helminth) {
+            (Some(h), true) => h,
+            _ => &v.ranks,
+        };
+        let mut x = ranks.last().copied().unwrap_or(0.0);
+        if v.unit == "%" {
+            x /= 100.0;
+        }
+        if scaled {
+            x *= match v.scaling {
+                Scaling::Strength => st.stats.strength,
+                Scaling::Duration => st.stats.duration,
+                Scaling::Range => st.stats.range,
+                Scaling::Efficiency => st.stats.efficiency,
+                Scaling::None => 1.0,
+            };
+        }
+        Ok(x)
+    }
+
+    fn buff(&mut self, kind: &str, value: f64, seconds: f64) -> R<()> {
+        let (name, dt) = match kind.split_once(':') {
+            Some((k, t)) => (k.trim(), Some(DamageType::parse_name(t))),
+            None => (kind.trim(), None),
+        };
+        if let Some(DamageType::Other(t)) = &dt {
+            return err(format!("unknown damage type {t:?}"));
+        }
+        let mut j = serde_json::json!({"label": self.0.borrow().ability.name, "kind": name, "value": value});
+        if let Some(dt) = &dt {
+            j["damage_type"] = serde_json::Value::String(dt.as_str().to_string());
+        }
+        let buff: Buff = serde_json::from_value(j).map_err(|e| format!("buff kind {kind:?}: {e}"))?;
+        self.0.borrow_mut().out.effects.push((buff, seconds));
+        Ok(())
+    }
+}
+
+fn engine() -> Engine {
+    let mut e = Engine::new();
+    e.set_max_operations(200_000);
+    e.set_max_call_levels(32);
+    e.set_max_expr_depths(64, 32);
+    e.set_max_string_size(10_000);
+    e.set_max_array_size(1_000);
+    e.set_max_map_size(1_000);
+    e.set_module_resolver(rhai::module_resolvers::DummyModuleResolver::new());
+    e.disable_symbol("eval");
+    e.on_print(|_| {});
+    e.on_debug(|_, _, _| {});
+
+    e.register_type_with_name::<Cast>("Cast");
+    e.register_fn("value", |a: &mut Cast, label: &str| a.lookup(label, true));
+    e.register_fn("raw", |a: &mut Cast, label: &str| a.lookup(label, false));
+    e.register_fn("has", |a: &mut Cast, label: &str| a.0.borrow().ability.value(label).is_some());
+    e.register_get("strength", |a: &mut Cast| a.0.borrow().stats.strength);
+    e.register_get("duration", |a: &mut Cast| a.0.borrow().stats.duration);
+    e.register_get("range", |a: &mut Cast| a.0.borrow().stats.range);
+    e.register_get("efficiency", |a: &mut Cast| a.0.borrow().stats.efficiency);
+    e.register_get("helminth", |a: &mut Cast| a.0.borrow().helminth);
+    e.register_fn("buff", |a: &mut Cast, kind: &str, v: Dynamic, s: Dynamic| -> R<()> {
+        let (v, s) = (num(&v, "buff value")?, num(&s, "buff seconds")?);
+        a.buff(kind, v, s)
+    });
+    e.register_fn("channel", |a: &mut Cast, weapon: &str| {
+        a.0.borrow_mut().out.channel = Some(weapon.to_string());
+    });
+    e.register_fn("cast_time", |a: &mut Cast, s: Dynamic| -> R<()> {
+        let s = num(&s, "cast time")?;
+        if !(0.0..=10.0).contains(&s) {
+            return err(format!("cast time {s} s is out of range"));
+        }
+        a.0.borrow_mut().out.cast_time = Some(s);
+        Ok(())
+    });
+    e.register_fn("refreshable", |a: &mut Cast| {
+        a.0.borrow_mut().out.refreshable = true;
+    });
+    e.register_fn("energy_multiplier", |a: &mut Cast, x: Dynamic, s: Dynamic| -> R<()> {
+        let (x, s) = (num(&x, "energy multiplier")?, num(&s, "seconds")?);
+        a.0.borrow_mut().out.energy_multiplier = Some((x, s));
+        Ok(())
+    });
+    e.register_fn("rule", |a: &mut Cast, id: &str| -> R<()> {
+        match rules::rule(id) {
+            Some(r) => {
+                a.0.borrow_mut().out.rules.push(r.id);
+                Ok(())
+            }
+            None => err(format!("no mechanics rule {id:?}")),
+        }
+    });
+    e.register_fn("note", |a: &mut Cast, text: &str| {
+        a.0.borrow_mut().out.notes.push(text.to_string());
+    });
+    e
+}
+
+/// Compiles a script and checks it defines `on_cast(a)`.
+fn compile(e: &Engine, source: &str) -> Result<AST, String> {
+    let ast = e.compile(source).map_err(|x| format!("does not compile: {x}"))?;
+    if !ast.iter_functions().any(|f| f.name == "on_cast" && f.params.len() == 1) {
+        return Err("defines no `fn on_cast(a)`".into());
+    }
+    Ok(ast)
+}
+
+/// Runs `on_cast` and turns what it recorded into a `CastOutcome`.
+fn run(e: &Engine, ast: &AST, slot: &SlotAbility, stats: &FrameStats) -> Result<CastOutcome, String> {
+    let cast = Cast(Rc::new(RefCell::new(State {
+        ability: slot.ability.clone(),
+        helminth: slot.helminth,
+        stats: stats.clone(),
+        out: Out::default(),
+    })));
+    let _ = e
+        .call_fn::<Dynamic>(&mut Scope::new(), ast, "on_cast", (cast.clone(),))
+        .map_err(|x| format!("{}: {x}", slot.ability.name))?;
+    let st = cast.0.borrow();
+    let a = &st.ability;
+    let o = &st.out;
+    let mut rules_used = o.rules.clone();
+    rules_used.push("frame.cast_time");
+    let mut notes = o.notes.clone();
+    let drain = match &o.channel {
+        Some(_) => match a.drain {
+            Some(d) => Some(stats.drain(d)),
+            None => return Err(format!("{} is scripted as channelled but its article lists no energy drain", a.name)),
+        },
+        None => None,
+    };
+    if drain.is_some() {
+        rules_used.push("frame.channel");
+    }
+    let cost = match a.cost {
+        Some(c) => stats.cost(c),
+        None => {
+            notes.push("its article lists no energy cost; casting is free here".into());
+            0.0
+        }
+    };
+    if slot.helminth && a.values.iter().all(|v| v.helminth.is_none()) {
+        notes.push("Helminth version: its article states no reduced values; using the original ones".into());
+    }
+    let effects = o
+        .effects
+        .iter()
+        .map(|(b, s)| TimedBuff { buff: b.clone(), duration: if *s <= 0.0 { f64::INFINITY } else { *s } })
+        .collect::<Vec<_>>();
+    if drain.is_none() && effects.iter().any(|e| e.duration.is_infinite()) {
+        return Err(format!("{}: a buff with no duration needs a channel", a.name));
+    }
+    Ok(CastOutcome {
+        ability: a.name.clone(),
+        helminth: slot.helminth,
+        cost,
+        drain,
+        cast_time: o.cast_time.unwrap_or(1.0) / (1.0 + stats.casting_speed).max(0.05),
+        effects,
+        refreshable: o.refreshable,
+        exalted_weapon: o.channel.clone().filter(|w| !w.is_empty()),
+        energy_multiplier: o.energy_multiplier,
+        rules: rules_used,
+        notes,
+    })
+}
+
+/// The scripts in use: built-ins, overridden by promoted ones.
+pub struct Scripts {
+    engine: Engine,
+    sources: BTreeMap<String, (String, Origin)>,
+    asts: RefCell<BTreeMap<String, AST>>,
+}
+
+impl Default for Scripts {
+    fn default() -> Self {
+        Self::new(BTreeMap::new())
+    }
+}
+
+impl Scripts {
+    /// `promoted`: ability name -> source, from the database.
+    pub fn new(promoted: BTreeMap<String, String>) -> Self {
+        let mut sources: BTreeMap<String, (String, Origin)> =
+            BUILTIN.iter().map(|(k, s)| (k.to_string(), (s.to_string(), Origin::Builtin))).collect();
+        for (name, src) in promoted {
+            sources.insert(key(&name), (src, Origin::Promoted));
+        }
+        Scripts { engine: engine(), sources, asts: RefCell::new(BTreeMap::new()) }
+    }
+
+    pub fn source(&self, ability: &str) -> Option<(&str, Origin)> {
+        self.sources.get(&key(ability)).map(|(s, o)| (s.as_str(), *o))
+    }
+
+    /// Abilities with a script, and where each comes from.
+    pub fn list(&self) -> Vec<(String, Origin)> {
+        self.sources.iter().map(|(k, (_, o))| (k.clone(), *o)).collect()
+    }
+
+    pub fn cast(&self, slot: &SlotAbility, stats: &FrameStats) -> Result<CastOutcome, String> {
+        let k = key(&slot.ability.name);
+        let Some((src, _)) = self.sources.get(&k) else {
+            return Err(format!(
+                "{} has no script yet; write one with draft_script (see the script API in its description)",
+                slot.ability.name
+            ));
+        };
+        if !self.asts.borrow().contains_key(&k) {
+            let ast = compile(&self.engine, src).map_err(|e| format!("script for {}: {e}", slot.ability.name))?;
+            self.asts.borrow_mut().insert(k.clone(), ast);
+        }
+        let asts = self.asts.borrow();
+        run(&self.engine, &asts[&k], slot, stats)
+    }
+}
+
+/// A script's check before it can be promoted.
+#[derive(Debug, Clone, Serialize)]
+pub struct Validation {
+    pub ok: bool,
+    pub errors: Vec<String>,
+    /// The cast at a few stat setups: label -> outcome.
+    pub samples: Vec<(String, Option<CastOutcome>)>,
+}
+
+/// Compiles the script and runs it for the ability at plain stats, a
+/// strength/duration build, a negative-duration build and, for Helminth
+/// abilities, subsumed.
+pub fn validate(source: &str, ability: &Ability) -> Validation {
+    let e = engine();
+    let mut v = Validation { ok: true, errors: Vec::new(), samples: Vec::new() };
+    let ast = match compile(&e, source) {
+        Ok(a) => a,
+        Err(x) => {
+            v.ok = false;
+            v.errors.push(x);
+            return v;
+        }
+    };
+    let stats = |s: f64, d: f64, r: f64, eff: f64| FrameStats {
+        strength: s,
+        duration: d,
+        range: r,
+        efficiency: eff,
+        casting_speed: 0.0,
+        energy_max: 300.0,
+        health: 0.0,
+        shield: 0.0,
+        armor: 0.0,
+        sources: vec![],
+    };
+    let mut setups = vec![
+        ("100% stats".to_string(), stats(1.0, 1.0, 1.0, 1.0), false),
+        ("strength 250%, duration 150%, efficiency 130%".to_string(), stats(2.5, 1.5, 1.0, 1.3), false),
+        ("duration 30%, range 34%".to_string(), stats(1.0, 0.3, 0.34, 1.0), false),
+    ];
+    if ability.subsumable {
+        setups.push(("Helminth, 100% stats".into(), stats(1.0, 1.0, 1.0, 1.0), true));
+    }
+    for (label, st, helminth) in setups {
+        let slot = SlotAbility { ability: ability.clone(), helminth };
+        match run(&e, &ast, &slot, &st) {
+            Ok(o) => {
+                for b in &o.effects {
+                    if !b.buff.value.is_finite() {
+                        v.errors.push(format!("{label}: a buff value is not a number"));
+                    }
+                }
+                v.samples.push((label, Some(o)));
+            }
+            Err(x) => {
+                v.errors.push(format!("{label}: {x}"));
+                v.samples.push((label, None));
+            }
+        }
+    }
+    v.ok = v.errors.is_empty();
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wf_core::AbilityValue;
+    use wf_engine::BuffKind;
+
+    fn val(label: &str, scaling: Scaling, ranks: &[f64], unit: &str) -> AbilityValue {
+        AbilityValue {
+            label: label.into(),
+            scaling,
+            ranks: ranks.to_vec(),
+            unit: unit.into(),
+            helminth: None,
+            raw: String::new(),
+        }
+    }
+
+    fn roar() -> Ability {
+        let mut s = val("", Scaling::Strength, &[10.0, 15.0, 25.0, 50.0], "%");
+        s.helminth = Some(vec![2.0, 9.0, 15.0, 30.0]);
+        Ability {
+            name: "Roar".into(),
+            frame: Some("Rhino".into()),
+            cost: Some(75.0),
+            drain: None,
+            channelled: false,
+            subsumable: true,
+            values: vec![s, val("", Scaling::Duration, &[30.0], "s"), val("", Scaling::Range, &[25.0], "m")],
+            source: "Roar@1".into(),
+            notes: vec![],
+            unparsed: vec![],
+        }
+    }
+
+    fn stats(s: f64, d: f64, eff: f64) -> FrameStats {
+        FrameStats {
+            strength: s,
+            duration: d,
+            range: 1.0,
+            efficiency: eff,
+            casting_speed: 0.0,
+            energy_max: 150.0,
+            health: 0.0,
+            shield: 0.0,
+            armor: 0.0,
+            sources: vec![],
+        }
+    }
+
+    #[test]
+    fn keys() {
+        assert_eq!(key("Xata's Whisper"), "xatas_whisper");
+        assert_eq!(key("Shooting Gallery"), "shooting_gallery");
+    }
+
+    #[test]
+    fn builtin_roar_scales_and_uses_helminth_values() {
+        let sc = Scripts::default();
+        let own = sc.cast(&SlotAbility { ability: roar(), helminth: false }, &stats(2.0, 1.5, 1.3)).unwrap();
+        assert_eq!(own.effects.len(), 1);
+        assert!(matches!(own.effects[0].buff.kind, BuffKind::Faction));
+        assert!((own.effects[0].buff.value - 1.0).abs() < 1e-12); // 50% × 200%
+        assert!((own.effects[0].duration - 45.0).abs() < 1e-12);
+        assert!((own.cost - 52.5).abs() < 1e-12); // 75 × 0.7
+        assert!(own.rules.contains(&"ability.roar"));
+        let sub = sc.cast(&SlotAbility { ability: roar(), helminth: true }, &stats(2.0, 1.0, 1.0)).unwrap();
+        assert!((sub.effects[0].buff.value - 0.6).abs() < 1e-12); // 30% × 200%
+    }
+
+    #[test]
+    fn nourish_energy_bonus_scales_only_above_one() {
+        // Helminth Nourish at 264% strength: 1 + 0.6 × 2.64 (article formula).
+        let mut mult = val("energy multiplier", Scaling::Strength, &[1.5, 1.65, 1.8, 2.0], "x");
+        mult.helminth = Some(vec![1.3, 1.39, 1.48, 1.6]);
+        let mut viral = val("Viral damage buff", Scaling::Strength, &[40.0, 50.0, 60.0, 75.0], "%");
+        viral.helminth = Some(vec![24.0, 30.0, 36.0, 45.0]);
+        let nourish = Ability {
+            name: "Nourish".into(),
+            frame: Some("Grendel".into()),
+            cost: Some(50.0),
+            drain: None,
+            channelled: false,
+            subsumable: true,
+            values: vec![mult, viral, val("buff duration", Scaling::Duration, &[10.0, 15.0, 20.0, 25.0], "s")],
+            source: "Nourish@1".into(),
+            notes: vec![],
+            unparsed: vec![],
+        };
+        let o =
+            Scripts::default().cast(&SlotAbility { ability: nourish, helminth: true }, &stats(2.64, 1.0, 1.0)).unwrap();
+        let (m, d) = o.energy_multiplier.unwrap();
+        assert!((m - 2.584).abs() < 1e-9 && (d - 25.0).abs() < 1e-9, "{m} {d}");
+        assert!((o.effects[0].buff.value - 0.45 * 2.64).abs() < 1e-9);
+        assert!(o.refreshable);
+    }
+
+    #[test]
+    fn every_builtin_compiles() {
+        let e = engine();
+        for (k, src) in BUILTIN {
+            compile(&e, src).unwrap_or_else(|x| panic!("{k}: {x}"));
+        }
+    }
+
+    #[test]
+    fn validation_reports_bad_labels_and_kinds() {
+        let v = validate("fn on_cast(a) { a.buff(\"faction\", a.value(\"nope\"), 10); }", &roar());
+        assert!(!v.ok);
+        assert!(v.errors[0].contains("has no value \"nope\""), "{:?}", v.errors);
+        let v = validate("fn on_cast(a) { a.buff(\"sparkles\", 1, 10); }", &roar());
+        assert!(v.errors[0].contains("buff kind"), "{:?}", v.errors);
+        let v = validate("fn cast(a) {}", &roar());
+        assert!(v.errors[0].contains("on_cast"));
+        let v =
+            validate("fn on_cast(a) { a.buff(\"faction\", a.value(\"strength\"), a.value(\"duration\")); }", &roar());
+        assert!(v.ok, "{:?}", v.errors);
+        assert_eq!(v.samples.len(), 4);
+    }
+
+    #[test]
+    fn scripts_cannot_loop_forever_or_import() {
+        let v = validate("fn on_cast(a) { loop { } }", &roar());
+        assert!(!v.ok);
+        let v = validate("import \"x\" as y; fn on_cast(a) {}", &roar());
+        assert!(!v.ok);
+    }
+}

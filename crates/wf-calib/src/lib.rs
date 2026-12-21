@@ -7,6 +7,7 @@
 //! - `stale`: stored runs whose rules changed since they ran.
 //! - `patches`: flags rules that new patch notes mention.
 
+pub mod catalog;
 pub mod patches;
 pub mod plan;
 pub mod sensitivity;

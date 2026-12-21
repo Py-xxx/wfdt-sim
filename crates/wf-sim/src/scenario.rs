@@ -123,6 +123,14 @@ pub struct Realism {
     pub ammo_pickup_chance: f64,
     /// Aiming down sights while firing (for `When Aiming` effects).
     pub aiming: bool,
+    /// Warframe energy per second from orbs, Zenurik, Energize and allies
+    /// (`realism.energy_income`); 1000 never runs short.
+    #[serde(default = "default_energy")]
+    pub energy_per_s: f64,
+}
+
+fn default_energy() -> f64 {
+    3.0
 }
 
 impl Realism {
@@ -137,6 +145,7 @@ impl Realism {
                 manual_reload: false,
                 ammo_pickup_chance: 0.3,
                 aiming: false,
+                energy_per_s: 1.5,
             },
             Preset::Good => Realism {
                 accuracy: 0.8,
@@ -147,6 +156,7 @@ impl Realism {
                 manual_reload: false,
                 ammo_pickup_chance: 0.4,
                 aiming: true,
+                energy_per_s: 3.0,
             },
             Preset::Perfect => Realism {
                 accuracy: 1.0,
@@ -157,6 +167,7 @@ impl Realism {
                 manual_reload: true,
                 ammo_pickup_chance: 0.5,
                 aiming: true,
+                energy_per_s: 1000.0,
             },
         }
     }

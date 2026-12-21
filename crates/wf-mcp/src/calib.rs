@@ -26,7 +26,7 @@ pub fn sensitivity(
     seed: u64,
 ) -> Out {
     let b = build_arg(store, build)?;
-    let cat = StoreCatalog(store);
+    let cat = StoreCatalog::new(store);
     let s = match scenario {
         Some(sc) => {
             let sc = scenario_arg(sc)?;
@@ -87,7 +87,7 @@ pub fn plan_test(
     let tv = (!target_v.as_object().is_some_and(|m| m.is_empty())).then(|| target_v.clone());
     let (t, mut notes) = target_arg(store, &tv, &mut ru)?;
     let sc = scenario.as_ref().map(scenario_arg).transpose()?;
-    let cat = StoreCatalog(store);
+    let cat = StoreCatalog::new(store);
     let mut p = plan::plan(
         &cat,
         &cat,

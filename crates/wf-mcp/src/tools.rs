@@ -300,7 +300,7 @@ pub fn search_mods(store: &Store, query: Option<&str>, weapon: Option<&str>, lim
     };
     let mut out = Vec::new();
     if let Some(wn) = weapon {
-        let cat = StoreCatalog(store);
+        let cat = StoreCatalog::new(store);
         let w = wf_engine::Catalog::weapons(&cat, wn)
             .into_iter()
             .next()
@@ -492,7 +492,7 @@ pub fn get_mechanic(store: &Store, id: &str) -> Out {
 pub fn target_arg(store: &Store, v: &Option<Value>, rules: &mut RulesUsed) -> Result<(Target, Vec<String>), String> {
     match v {
         None => Ok((Target::default(), vec![])),
-        Some(v) => wf_calib::target_from_json(&StoreCatalog(store), v, rules),
+        Some(v) => wf_calib::target_from_json(&StoreCatalog::new(store), v, rules),
     }
 }
 
@@ -500,7 +500,7 @@ pub fn compute_hit(store: &Store, build: &Value, target: &Option<Value>, detail:
     let b = build_arg(store, build)?;
     let mut ru = RulesUsed::default();
     let (t, mut notes) = target_arg(store, target, &mut ru)?;
-    let r = calculate_build(&StoreCatalog(store), &b, &t)?;
+    let r = calculate_build(&StoreCatalog::new(store), &b, &t)?;
     notes.extend(r.notes.iter().cloned());
     let mut assumed = assumed_of(&r.rules);
     assumed.extend(assumed_of(&ru.report(&Default::default())));
@@ -531,7 +531,7 @@ pub fn run_sim(store: &Store, a: &SimArgs) -> Result<(Build, Scenario, SimReport
     let b = build_arg(store, &a.build)?;
     let sc = scenario_arg(&a.scenario)?;
     let realism = realism_arg(&a.realism)?;
-    let cat = StoreCatalog(store);
+    let cat = StoreCatalog::new(store);
     let opts = SimOptions { runs: a.runs.clamp(1, 2000), seed: a.seed, trace_seconds: a.trace, realism };
     let r = simulate(&cat, &cat, &b, &sc, &opts)?;
     Ok((b, sc, r))
@@ -570,7 +570,7 @@ pub fn evaluate_build(writer: &std::sync::Mutex<Store>, store: &Store, a: &SimAr
     v["run_id"] = json!(run_id);
     // How much of the headline rests on rules not yet measured: each
     // uncertain rule with an alternative, rerun with it (fewer runs, same seed).
-    let cat = StoreCatalog(store);
+    let cat = StoreCatalog::new(store);
     let opts =
         SimOptions { runs: a.runs.clamp(1, 40), seed: a.seed, trace_seconds: 0.0, realism: realism_arg(&a.realism)? };
     let stake = wf_calib::sensitivity::simulated(&cat, &cat, &b, &sc, &opts, None, true).ok();
@@ -654,7 +654,7 @@ pub fn explain_build(store: &Store, a: &SimArgs) -> Out {
     let (b, sc, base) = run_sim(store, a)?;
     let obj = Objective::default_for(sc.kind);
     let with = measure(obj, &base, &sc);
-    let cat = StoreCatalog(store);
+    let cat = StoreCatalog::new(store);
     let opts = SimOptions { runs: a.runs, seed: a.seed, trace_seconds: 0.0, realism: realism_arg(&a.realism)? };
     let name_of = |m: &BuildMod| match m {
         BuildMod::Named { name, .. } => name.clone(),

@@ -12,6 +12,22 @@ pub trait Catalog {
     fn weapons(&self, name: &str) -> Vec<Weapon>;
     /// Mods with this name or uniqueName (case-insensitive).
     fn mods(&self, name: &str) -> Vec<Mod>;
+    /// Warframes with this name (case-insensitive).
+    fn warframes(&self, _name: &str) -> Vec<wf_core::Warframe> {
+        Vec::new()
+    }
+    /// An ability's numbers by name (case-insensitive).
+    fn ability(&self, _name: &str) -> Option<wf_core::Ability> {
+        None
+    }
+    /// Runs the ability's script for a frame with these stats.
+    fn cast(
+        &self,
+        slot: &crate::frame::SlotAbility,
+        _stats: &crate::frame::FrameStats,
+    ) -> Result<crate::frame::CastOutcome, String> {
+        Err(format!("no ability scripts available to cast {}", slot.ability.name))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -22,6 +38,9 @@ pub struct Resolved {
     pub mods: Vec<ResolvedMod>,
     /// How many of `mods` are mods (the rest are arcanes).
     pub mod_count: usize,
+    pub frame: Option<crate::frame::ResolvedFrame>,
+    /// Rules the frame and its casts used.
+    pub frame_rules: Vec<&'static str>,
     pub notes: Vec<String>,
 }
 
@@ -110,7 +129,16 @@ pub fn resolve(catalog: &dyn Catalog, build: &Build) -> Result<Resolved, String>
     if frame_arcanes > 2 {
         return Err(format!("a Warframe takes two arcanes; the build lists {frame_arcanes}"));
     }
-    Ok(Resolved { weapon, attack_index, mods, mod_count, notes })
+    let mut frame_rules = crate::rules::RulesUsed::default();
+    let frame = match &build.frame {
+        Some(fb) => {
+            let rf = crate::frame::resolve_frame(catalog, fb, &mut frame_rules)?;
+            notes.extend(rf.notes.iter().cloned());
+            Some(rf)
+        }
+        None => None,
+    };
+    Ok(Resolved { weapon, attack_index, mods, mod_count, frame, frame_rules: frame_rules.ids().collect(), notes })
 }
 
 /// The slot whose mods and arcanes a weapon takes: its own, or for Exalted

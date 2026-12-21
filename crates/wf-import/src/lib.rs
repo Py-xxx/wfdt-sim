@@ -1,6 +1,7 @@
 //! Importers: DE's Public Export and the WARFRAME wiki Lua data modules,
 //! merged into `wf_core` records with per-field provenance.
 
+pub mod abilities;
 pub mod co;
 pub mod export;
 pub mod fetch;

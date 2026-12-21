@@ -79,6 +79,9 @@ pub struct SimReport {
     /// Enemies Bind pulled to a body, per run (when any were).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bind_pulls: Option<Spread>,
+    /// The Warframe's casts and energy, when the build has a frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<FrameReport>,
     /// Median damage per second of fight time.
     pub timeline: Vec<f64>,
     /// The first seconds of run 0, event by event.
@@ -88,6 +91,16 @@ pub struct SimReport {
     pub check: PelletCheck,
     pub notes: Vec<String>,
     pub rules: RulesReport,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct FrameReport {
+    pub casts: BTreeMap<String, Spread>,
+    /// Channels ended because energy ran out.
+    pub channel_drops: Spread,
+    /// Seconds the player could not fire waiting for energy.
+    pub energy_wait: Spread,
+    pub energy_spent: Spread,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -164,6 +177,21 @@ pub fn aggregate(
             out_of_ammo_at: (!dry.is_empty()).then(|| Spread::of(dry.iter().copied())),
         },
         bind_pulls: runs.iter().any(|r| r.bind_pulls > 0).then(|| s(&|r| f64::from(r.bind_pulls))),
+        frame: runs.iter().any(|r| !r.casts.is_empty()).then(|| {
+            let names: BTreeSet<String> = runs.iter().flat_map(|r| r.casts.keys().cloned()).collect();
+            FrameReport {
+                casts: names
+                    .into_iter()
+                    .map(|k| {
+                        let sp = Spread::of(runs.iter().map(|r| f64::from(r.casts.get(&k).copied().unwrap_or(0))));
+                        (k, sp)
+                    })
+                    .collect(),
+                channel_drops: s(&|r| f64::from(r.channel_drops)),
+                energy_wait: s(&|r| r.energy_wait),
+                energy_spent: s(&|r| r.energy_spent),
+            }
+        }),
         buff_stacks: buffs
             .iter()
             .map(|k| (k.clone(), Spread::of(runs.iter().map(|r| r.buff_stacks.get(k).copied().unwrap_or(0.0)))))

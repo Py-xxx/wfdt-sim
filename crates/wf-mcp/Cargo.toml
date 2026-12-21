@@ -25,3 +25,4 @@ rusqlite = { workspace = true, features = ["hooks"] }
 rmcp = { version = "3.16", features = ["server", "transport-io", "macros"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "sync", "time"] }
 schemars = "1"
+wf-script.workspace = true

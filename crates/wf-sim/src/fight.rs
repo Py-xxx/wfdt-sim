@@ -113,7 +113,24 @@ pub struct Setup {
     pub peacemaker: bool,
     /// Mods with `When Aiming` effects.
     pub aiming_mods: Vec<String>,
+    /// The Warframe, when the build has one with casts.
+    pub frame: Option<SimFrame>,
 }
+
+/// The Warframe side of a fight: its casts and energy.
+pub struct SimFrame {
+    pub resolved: wf_engine::ResolvedFrame,
+    /// Energy per second from outside the scripts (`realism.energy_income`).
+    pub income: f64,
+    /// The channelled cast that gives the weapon in use (Peacemaker for
+    /// the Regulators): without it on, the player cannot fire.
+    pub weapon_channel: Option<usize>,
+}
+
+/// Seconds between energy checks while a channel drains.
+pub const ENERGY_TICK: f64 = 0.2;
+/// A refreshable buff is recast this long before it ends (`frame.recast`).
+pub const REFRESH_LEAD: f64 = 1.0;
 
 // ------------------------------------------------------------------ output
 
@@ -154,6 +171,13 @@ pub struct RunResult {
     pub buff_stacks: BTreeMap<String, f64>,
     /// Enemies pulled by Bind on death (`bind.pull`).
     pub bind_pulls: u32,
+    /// Casts per ability.
+    pub casts: BTreeMap<String, u32>,
+    /// Times a channel ended because energy ran out.
+    pub channel_drops: u32,
+    /// Seconds the player could not fire for lack of energy.
+    pub energy_wait: f64,
+    pub energy_spent: f64,
     /// Damage per whole second of the fight.
     pub timeline: Vec<f64>,
     pub trace: Vec<TraceLine>,
@@ -166,6 +190,8 @@ pub struct RunResult {
 #[derive(Debug)]
 enum EvKind {
     Player,
+    CastEnd(usize),
+    EnergyTick,
     Spawn(u32),
     Land(Landing),
     DotTick(usize),
@@ -324,6 +350,23 @@ struct Player {
     last_shot: f64,
 }
 
+/// Energy and casts during one run.
+#[derive(Debug, Clone, Default)]
+struct FrameState {
+    energy: f64,
+    energy_t: f64,
+    /// Per cast: its effect is on until then (infinite for a channel).
+    until: Vec<f64>,
+    /// Per cast: seconds its effect was on (finished stretches).
+    covered: Vec<f64>,
+    /// Per channel: when it went on.
+    since: Vec<Option<f64>>,
+    casting_until: f64,
+    casts: Vec<u32>,
+    mult: f64,
+    mult_until: f64,
+}
+
 #[derive(Hash, PartialEq, Eq)]
 struct Key {
     attack: usize,
@@ -336,6 +379,7 @@ struct Key {
     aiming: bool,
     splash: bool,
     ramp: u32,
+    abilities: u64,
 }
 
 pub struct Run<'a> {
@@ -355,6 +399,7 @@ pub struct Run<'a> {
     next_blast: u64,
     waves_spawned: u32,
     ended: bool,
+    fs: FrameState,
 }
 
 fn falloff_factor(f: &Option<Falloff>, d: f64) -> f64 {
@@ -418,7 +463,20 @@ impl<'a> Run<'a> {
             next_blast: 0,
             waves_spawned: 0,
             ended: false,
+            fs: FrameState::default(),
         };
+        if let Some(f) = &s.frame {
+            let n = f.resolved.outcomes.len();
+            r.fs = FrameState {
+                energy: f.resolved.stats.energy_max,
+                until: vec![0.0; n],
+                covered: vec![0.0; n],
+                since: vec![None; n],
+                casts: vec![0; n],
+                mult: 1.0,
+                ..Default::default()
+            };
+        }
         r.player.incarnon_form = s.normal_attack.is_some();
         // Peacemaker starts fully ramped (sustained use) unless the build
         // says how many bursts it has fired.
@@ -674,11 +732,19 @@ impl<'a> Run<'a> {
             aiming: self.s.realism.aiming,
             splash,
             ramp: self.ramp_bursts(),
+            abilities: self.active_mask(),
         };
         if let Some(p) = self.cache.get(&key) {
             return p.clone();
         }
-        let mut build = self.s.build.clone();
+        let mut build = match &self.s.frame {
+            Some(f) => {
+                let t = self.t;
+                let until = &self.fs.until;
+                wf_engine::frame::with_frame(&self.s.build, &f.resolved, |i| until[i] > t)
+            }
+            None => self.s.build.clone(),
+        };
         for (i, spec) in self.s.trackers.iter().enumerate() {
             build.stacks.insert(spec.mod_name.clone(), f64::from(stacks[i]));
         }
@@ -1118,6 +1184,9 @@ impl<'a> Run<'a> {
             self.finish_reload();
             self.fire_trigger(Trigger::Reload);
         }
+        if self.s.frame.is_some() && self.frame_turn() {
+            return;
+        }
         if real.downtime > 0.0 && self.player.fire_accum >= DOWNTIME_PERIOD {
             let pause = DOWNTIME_PERIOD * real.downtime / (1.0 - real.downtime).max(0.05);
             self.player.fire_accum = 0.0;
@@ -1528,6 +1597,9 @@ impl<'a> Run<'a> {
         self.player.charges = self.incarnon_max();
         self.push(0.0, EvKind::Player);
         self.push(self.s.scenario.duration, EvKind::End);
+        if self.s.frame.as_ref().is_some_and(|f| f.resolved.outcomes.iter().any(|o| o.drain.is_some())) {
+            self.push(ENERGY_TICK, EvKind::EnergyTick);
+        }
         while let Some(ev) = self.queue.pop() {
             if self.ended {
                 break;
@@ -1535,6 +1607,8 @@ impl<'a> Run<'a> {
             self.t = ev.t;
             match ev.kind {
                 EvKind::Player => self.player_step(),
+                EvKind::CastEnd(i) => self.cast_end(i),
+                EvKind::EnergyTick => self.energy_tick(),
                 EvKind::Spawn(w) => self.spawn(w),
                 EvKind::Land(l) => self.land(l),
                 EvKind::DotTick(id) => self.dot_tick(id),
@@ -1568,8 +1642,162 @@ impl<'a> Run<'a> {
             o.buff_uptime.insert(spec.mod_name.clone(), share(covered).clamp(0.0, 1.0));
             o.buff_stacks.insert(spec.mod_name.clone(), share(stack_time));
         }
+        if let Some(f) = &self.s.frame {
+            for (i, oc) in f.resolved.outcomes.iter().enumerate() {
+                let fs = &self.fs;
+                let mut on = fs.covered[i];
+                if let Some(since) = fs.since[i] {
+                    on += end - since;
+                } else if fs.until[i].is_finite() {
+                    on -= (fs.until[i] - end).max(0.0);
+                }
+                let share = if end > 0.0 { (on / end).clamp(0.0, 1.0) } else { 0.0 };
+                if oc.drain.is_some() || !oc.effects.is_empty() {
+                    o.buff_uptime.insert(oc.ability.clone(), share);
+                    o.buff_stacks.insert(oc.ability.clone(), share);
+                }
+                o.casts.insert(oc.ability.clone(), fs.casts[i]);
+            }
+        }
         o.rules = self.rules.ids().collect();
         self.out
+    }
+
+    // ------------------------------------------------------------ frame
+
+    /// Bit i set when cast i's buffs are on.
+    fn active_mask(&self) -> u64 {
+        let mut m = 0u64;
+        for (i, &u) in self.fs.until.iter().enumerate().take(64) {
+            if u > self.t {
+                m |= 1 << i;
+            }
+        }
+        m
+    }
+
+    /// Brings energy up to now: income (times an active multiplier) minus
+    /// channel drains. A channel that runs dry ends where energy hit zero.
+    fn energy_update(&mut self) {
+        let s = self.s;
+        let Some(f) = s.frame.as_ref() else { return };
+        let t = self.t;
+        let dt = t - self.fs.energy_t;
+        if dt <= 0.0 {
+            return;
+        }
+        let t0 = self.fs.energy_t;
+        let mult = if self.fs.mult_until > t0 { self.fs.mult } else { 1.0 };
+        let income = f.income * mult;
+        let drain: f64 = f
+            .resolved
+            .outcomes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.fs.until[*i] > t0)
+            .filter_map(|(_, o)| o.drain)
+            .sum();
+        let mut e = self.fs.energy + (income - drain) * dt;
+        self.out.energy_spent += drain * dt;
+        if e < 0.0 {
+            let out_at = t0 + self.fs.energy / (drain - income).max(1e-9);
+            for i in 0..f.resolved.outcomes.len() {
+                if f.resolved.outcomes[i].drain.is_some() && self.fs.until[i] > t0 {
+                    if let Some(since) = self.fs.since[i].take() {
+                        self.fs.covered[i] += out_at - since;
+                    }
+                    self.fs.until[i] = out_at;
+                    self.out.channel_drops += 1;
+                    let name = f.resolved.outcomes[i].ability.clone();
+                    self.trace(|| format!("{name} ends: out of energy"));
+                }
+            }
+            self.out.energy_spent += e; // drain past zero was not spent
+            e = 0.0;
+        }
+        self.fs.energy = e.min(f.resolved.stats.energy_max);
+        self.fs.energy_t = t;
+    }
+
+    fn energy_tick(&mut self) {
+        self.energy_update();
+        if !self.ended {
+            self.push(self.t + ENERGY_TICK, EvKind::EnergyTick);
+        }
+    }
+
+    /// Casts what the rotation says is due. True when the player is busy
+    /// (casting, or waiting for energy to bring the weapon back).
+    fn frame_turn(&mut self) -> bool {
+        let s = self.s;
+        let Some(f) = s.frame.as_ref() else { return false };
+        let t = self.t;
+        self.energy_update();
+        if self.fs.casting_until > t + 1e-9 {
+            self.push(self.fs.casting_until, EvKind::Player);
+            return true;
+        }
+        for i in 0..f.resolved.outcomes.len() {
+            let o = &f.resolved.outcomes[i];
+            let mode = f.resolved.casts[i].mode;
+            let on = self.fs.until[i] > t;
+            let due = match mode {
+                wf_engine::CastMode::Channel => !on,
+                wf_engine::CastMode::Once => self.fs.casts[i] == 0,
+                wf_engine::CastMode::KeepUp => !on || (o.refreshable && self.fs.until[i] - t < REFRESH_LEAD),
+            };
+            if !due {
+                continue;
+            }
+            if self.fs.energy + 1e-9 >= o.cost {
+                self.fs.energy -= o.cost;
+                self.out.energy_spent += o.cost;
+                self.fs.casts[i] += 1;
+                self.fs.casting_until = t + o.cast_time;
+                if mode == wf_engine::CastMode::KeepUp {
+                    self.rules.add("frame.recast");
+                }
+                let (name, e) = (o.ability.clone(), self.fs.energy);
+                self.trace(|| format!("cast {name} ({e:.0} energy left)"));
+                self.push(t + o.cast_time, EvKind::CastEnd(i));
+                self.push(t + o.cast_time, EvKind::Player);
+                return true;
+            }
+        }
+        if let Some(w) = f.weapon_channel {
+            if self.fs.until[w] <= t {
+                self.out.energy_wait += ENERGY_TICK;
+                self.push(t + ENERGY_TICK, EvKind::Player);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn cast_end(&mut self, i: usize) {
+        let s = self.s;
+        let Some(f) = s.frame.as_ref() else { return };
+        self.energy_update();
+        let t = self.t;
+        let o = &f.resolved.outcomes[i];
+        if o.drain.is_some() {
+            self.fs.until[i] = f64::INFINITY;
+            self.fs.since[i] = Some(t);
+            if f.weapon_channel == Some(i) && self.s.peacemaker && self.s.build.ramp_bursts.is_none() {
+                // A new Peacemaker starts its ramp over.
+                self.player.ramp_shots = 0;
+                self.player.fire_since = t;
+                self.player.last_shot = f64::NEG_INFINITY;
+            }
+        } else {
+            let new_until = t + o.lasts();
+            self.fs.covered[i] += (new_until - self.fs.until[i].max(t)).max(0.0);
+            self.fs.until[i] = new_until;
+        }
+        if let Some((x, d)) = o.energy_multiplier {
+            self.fs.mult = x;
+            self.fs.mult_until = t + d;
+        }
     }
 }
 

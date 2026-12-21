@@ -8,6 +8,7 @@ pub mod calc;
 pub mod condition;
 pub mod elements;
 pub mod exalted;
+pub mod frame;
 pub mod quant;
 pub mod resolve;
 pub mod rules;
@@ -15,13 +16,32 @@ pub mod target;
 
 pub use build::{AttackRef, Buff, BuffKind, Build, BuildMod, CustomMod};
 pub use calc::{calculate, HitReport, ResolvedMod};
+pub use frame::{
+    CastMode, CastOutcome, CastPlan, FrameBuild, FrameStats, HelminthSwap, ResolvedFrame, SlotAbility, TimedBuff,
+};
 pub use resolve::{resolve, Catalog, Resolved};
 pub use target::{Location, Part, Statuses, Target};
 
 /// Resolves a build against a catalog and calculates one hit.
 pub fn calculate_build(catalog: &dyn Catalog, build: &Build, target: &Target) -> Result<HitReport, String> {
     let r = resolve(catalog, build)?;
-    let mut report = calculate(&r.weapon, r.attack(), &r.mods, build, target);
-    report.notes.splice(0..0, r.notes);
+    let mut notes = r.notes.clone();
+    let build = match &r.frame {
+        Some(rf) => {
+            let names: Vec<&str> =
+                rf.outcomes.iter().filter(|o| !o.effects.is_empty()).map(|o| o.ability.as_str()).collect();
+            if !names.is_empty() {
+                notes.push(format!("one hit with {} active; the simulator times casts and energy", names.join(", ")));
+            }
+            frame::with_frame(build, rf, |_| true)
+        }
+        None => build.clone(),
+    };
+    let mut report = calculate(&r.weapon, r.attack(), &r.mods, &build, target);
+    if !r.frame_rules.is_empty() {
+        let ids: Vec<&str> = report.rules.used.iter().copied().chain(r.frame_rules.iter().copied()).collect();
+        report.rules = rules::report_for(ids, &build.assume);
+    }
+    report.notes.splice(0..0, notes);
     Ok(report)
 }

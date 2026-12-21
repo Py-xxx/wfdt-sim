@@ -15,14 +15,15 @@ use wf_core::{
     SourceKind, SourceRef, Warframe, Weapon,
 };
 
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 const SCHEMA_V1: &str = include_str!("schema.sql");
 const SCHEMA_V2: &str = include_str!("schema_v2.sql");
 const SCHEMA_V3: &str = include_str!("schema_v3.sql");
 const SCHEMA_V4: &str = include_str!("schema_v4.sql");
+const SCHEMA_V5: &str = include_str!("schema_v5.sql");
 
 pub mod app;
-pub use app::{Job, JobStatus, PatchNote, RunRecord, SavedBuild, TestRecord};
+pub use app::{Job, JobStatus, PatchNote, RunRecord, SavedBuild, ScriptRecord, TestRecord};
 
 pub const WIKI_ATTRIBUTION: &str = "Weapon, mod and Warframe data from the WARFRAME Wiki \
 (wiki.warframe.com) data modules, by its contributors, licensed CC BY-SA. \
@@ -148,6 +149,12 @@ impl Store {
             let tx = self.conn.transaction()?;
             tx.execute_batch(SCHEMA_V4)?;
             tx.pragma_update(None, "user_version", 4)?;
+            tx.commit()?;
+        }
+        if v < 5 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(SCHEMA_V5)?;
+            tx.pragma_update(None, "user_version", 5)?;
             tx.commit()?;
         }
         Ok(())
@@ -487,6 +494,10 @@ impl Store {
 
     pub fn warframe(&self, id: &ItemId) -> Result<Option<Warframe>> {
         Ok(self.records("SELECT record FROM warframes WHERE id = ?1", id.as_str())?.pop())
+    }
+
+    pub fn all_warframes(&self) -> Result<Vec<Warframe>> {
+        self.records("SELECT record FROM warframes WHERE ?1 = ?1 ORDER BY name", "")
     }
 
     pub fn warframes_named(&self, name: &str) -> Result<Vec<Warframe>> {
