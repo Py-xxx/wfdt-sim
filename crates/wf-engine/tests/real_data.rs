@@ -25,8 +25,7 @@ fn fixtures() -> Fixtures {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../wf-import/tests/fixtures");
     let docs = |f: &str| (format!("{f}!00_fixture"), std::fs::read(dir.join(f)).unwrap());
     let ex = export::ExportBundle::from_documents(&NEEDED.iter().map(|f| (f.to_string(), docs(f))).collect()).unwrap();
-    let wiki_file =
-        |p: &str| dir.join("wiki").join(format!("{}.lua", p.trim_start_matches("Module:").replace('/', "_")));
+    let wiki_file = |p: &str| dir.join("wiki").join(wf_import::wiki::fixture_file(p));
     let wk = wiki::WikiBundle::from_documents(
         &wiki::all_pages()
             .iter()
@@ -91,4 +90,33 @@ fn incarnon_attack_and_bad_names() {
     assert!(resolve(&f, &b).is_err());
     let b = Build { weapon: "Braton".into(), mods: vec![BuildMod::named("Serrashun", None)], ..Default::default() };
     assert!(resolve(&f, &b).unwrap_err().contains("Serrashun"));
+}
+
+/// Condition Overload (Mechanic) on imported weapons: Arca Plasmor is
+/// Multiplying, Paris' Charged Shot is Adding at 50% (uncharged damage),
+/// Braton's normal attack is unlisted (Adding at 100%).
+#[test]
+fn condition_overload_per_weapon() {
+    let f = fixtures();
+    let target =
+        Target { statuses: wf_engine::Statuses { other_types: 2, ..Default::default() }, ..Default::default() };
+    let run = |json: &str| {
+        let build: Build = serde_json::from_str(json).unwrap();
+        calculate_build(&f, &build, &target).unwrap()
+    };
+    let mods = r#"[{"mod": "Serration"},
+        {"custom": {"name": "Galvanized Test", "lines": ["+40% Direct Damage per Status Type affecting the target"]}}]"#;
+    let arca = run(&format!(r#"{{"weapon": "Arca Plasmor", "mods": {mods}}}"#));
+    let co = &arca.modded.condition_overload;
+    assert_eq!(co.behavior, wf_core::CoBehavior::Multiplying);
+    assert!((co.bonus - 0.8).abs() < 1e-12);
+    assert!((co.damage_factor - 2.65 * 1.8).abs() < 1e-9);
+    assert!(arca.rules.used.contains(&"co.listed"));
+
+    let paris = run(&format!(r#"{{"weapon": "Paris", "attack": "Charged Shot", "mods": {mods}}}"#));
+    assert!((paris.modded.condition_overload.damage_factor - (2.65 + 0.8 * 0.5)).abs() < 1e-9);
+
+    let braton = run(&format!(r#"{{"weapon": "Braton", "mods": {mods}}}"#));
+    assert!((braton.modded.condition_overload.damage_factor - (2.65 + 0.8)).abs() < 1e-9);
+    assert!(braton.rules.used.contains(&"co.default"));
 }

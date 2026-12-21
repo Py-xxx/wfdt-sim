@@ -76,6 +76,7 @@ impl W {
             extra_headshot_damage: None,
             explosion_delay: None,
             incarnon_charges: None,
+            co: None,
             extra: BTreeMap::new(),
         };
         Weapon {
@@ -363,6 +364,73 @@ fn heat_armor_strip_ramps() {
     assert!(r.rules.used.contains(&"heat.armor_ramp"));
 }
 
+// ------------------------------------------------------------ Condition Overload
+
+/// Always on: +100% per status type on the target.
+const PER_STATUS: &str = "+100% Direct Damage per Status Type affecting the target";
+
+fn with_mods(weapon: Weapon, mods: &[(&str, &[&str])]) -> Resolved {
+    let mut r = W::auto(1.0).resolved(mods);
+    r.weapon = weapon;
+    r
+}
+
+/// A hitscan shot that forces Slash, and a 5 m explosion on the hit that
+/// also forces Slash. Two shots a second apart at two enemies on one spot.
+fn exploding(direct_target_only: bool) -> Weapon {
+    let base = W { forced: vec!["Slash".into()], magazine: 2.0, reload: 1000.0, fire_rate: 1.0, ..W::auto(100.0) };
+    let mut weapon = base.weapon();
+    let mut aoe = weapon.attacks[0].clone();
+    aoe.name = "Explosion".into();
+    aoe.index = 1;
+    aoe.parent = Some(0);
+    aoe.shot_type = Some(s(ShotType::AoE));
+    aoe.range = Some(s(5.0));
+    aoe.co = Some(s(CoBonus { behavior: CoBehavior::Adding, ratio: 1.0, direct_target_only, note: None }));
+    weapon.attacks.push(aoe);
+    weapon
+}
+
+/// Condition Overload (Mechanic): "Radial hit only receives CO bonus on
+/// target directly hit". Shot 1: the hit target has Slash when the
+/// explosion lands (200 / 100); shot 2: both have it (200 / 200, or
+/// 200 / 100 when only the direct target counts).
+#[test]
+fn explosion_bonus_only_on_the_direct_target() {
+    let units = [enemy("Tank", 1e9, 0.0)];
+    let sc = Scenario { duration: 3.0, ..pair_room() };
+    let run_with = |direct_only: bool| {
+        let res = with_mods(exploding(direct_only), &[("Galvanized Test", &[PER_STATUS])]);
+        simulate_resolved(&res, &build(), &units, &sc, &opts(1, steady(true))).unwrap()
+    };
+    let direct_only = run_with(true);
+    let everyone = run_with(false);
+    assert!(close(direct_only.damage_by_source["Explosion"].median, 600.0, 1e-9), "{:?}", direct_only.damage_by_source);
+    assert!(close(everyone.damage_by_source["Explosion"].median, 700.0, 1e-9), "{:?}", everyone.damage_by_source);
+    // The direct hits: 100 with no status, then 200.
+    assert!(close(direct_only.damage_by_source["direct"].median, 300.0, 1e-9));
+    assert!(direct_only.rules.used.contains(&"co.direct_target"));
+}
+
+/// Adding attacks leave range falloff out of the Condition Overload part;
+/// Multiplying ones scale all of it. At 15 m with 50% falloff, shot 2 has
+/// one status: Adding 100 × (0.5 + 1), Multiplying 100 × 0.5 × 2.
+#[test]
+fn falloff_spares_the_adding_bonus() {
+    let run_with = |behavior: CoBehavior| {
+        let base = W { forced: vec!["Slash".into()], magazine: 2.0, reload: 1000.0, fire_rate: 1.0, ..W::auto(100.0) };
+        let mut weapon = base.weapon();
+        weapon.attacks[0].falloff = Some(s(Falloff { start: 5.0, end: 15.0, reduction: 0.5 }));
+        weapon.attacks[0].co = Some(s(CoBonus { behavior, ratio: 1.0, direct_target_only: false, note: None }));
+        let res = with_mods(weapon, &[("Galvanized Test", &[PER_STATUS])]);
+        simulate_resolved(&res, &build(), &[enemy("Dummy", 1.0, 0.0)], &dummy(1.5), &opts(1, steady(true))).unwrap()
+    };
+    let adding = run_with(CoBehavior::Adding);
+    assert!(close(adding.damage_by_source["direct"].median, 50.0 + 150.0, 1e-9), "{:?}", adding.damage_by_source);
+    let mult = run_with(CoBehavior::Multiplying);
+    assert!(close(mult.damage_by_source["direct"].median, 50.0 + 100.0, 1e-9), "{:?}", mult.damage_by_source);
+}
+
 // ------------------------------------------------------------ runs
 
 #[test]
@@ -439,8 +507,7 @@ fn fixtures() -> Fixtures {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../wf-import/tests/fixtures");
     let docs = |f: &str| (format!("{f}!00_fixture"), std::fs::read(dir.join(f)).unwrap());
     let ex = export::ExportBundle::from_documents(&NEEDED.iter().map(|f| (f.to_string(), docs(f))).collect()).unwrap();
-    let wiki_file =
-        |p: &str| dir.join("wiki").join(format!("{}.lua", p.trim_start_matches("Module:").replace('/', "_")));
+    let wiki_file = |p: &str| dir.join("wiki").join(wf_import::wiki::fixture_file(p));
     let wk = wiki::WikiBundle::from_documents(
         &wiki::all_pages()
             .iter()

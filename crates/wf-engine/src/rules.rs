@@ -55,7 +55,8 @@ const GAS: &str = "https://wiki.warframe.com/w/Damage/Gas_Damage?oldid=2827726";
 const BLAST: &str = "https://wiki.warframe.com/w/Damage/Blast_Damage?oldid=2827636";
 const PUNCH: &str = "https://wiki.warframe.com/w/Punch_Through?oldid=2833624";
 const FALLOFF: &str = "https://wiki.warframe.com/w/Damage_Falloff?oldid=2779672";
-const OVERGUARD: &str = "https://wiki.warframe.com/w/Overguard?oldid=2828620";
+const OVERGUARD: &str = "https://wiki.warframe.com/w/Overguard?oldid=2826527";
+const CO: &str = "https://wiki.warframe.com/w/Condition_Overload_(Mechanic)?oldid=2826494";
 const NONE: &str = "";
 
 macro_rules! rule {
@@ -217,6 +218,28 @@ pub static RULES: &[Rule] = &[
     rule!("mods.conditional", Assumed, NONE,
         "Conditional mod stats (On Kill, On Headshot, timed) count only with the stacks they have: given by the build in the calculator, earned by events in the simulator.",
         "See mods.sim_triggers for how the simulator earns them."),
+    rule!("co.sources_additive", WikiStated, CO,
+        "Condition Overload-type bonuses (Condition Overload, Galvanized Aptitude/Shot/Savvy, ...) add together, then apply as one bonus by the attack's behaviour."),
+    rule!("co.listed", WikiStated, CO,
+        "This attack's Condition Overload behaviour and base come from the wiki's per-attack catalog (imported, with the page revision as source)."),
+    rule!("co.default", WikiStated, CO,
+        "Attacks the catalog does not list: direct hits add the bonus at 100% of base damage; explosions and other AoE get none."),
+    rule!("co.adding", WikiStated, CO,
+        "Adding: base × [(1 + damage bonuses) × other multipliers + bonus × ratio]. The bonus part leaves out final multipliers (Eclipse-like) and range falloff."),
+    rule!("co.multiplying", WikiStated, CO,
+        "Multiplying: base × (1 + damage bonuses) × (1 + bonus × ratio) × other multipliers."),
+    rule!("co.ratio", WikiStated, CO,
+        "The bonus is based on the damage the catalog gives for the attack, as a fraction of its base (charged bows use uncharged damage: 50%; child bombs use the parent's)."),
+    rule!("co.direct_target", WikiStated, CO,
+        "Explosions and clouds that get the bonus give it only to the enemy the shot hit directly; beam AoE gives it to every enemy it touches."),
+    rule!("co.dots", Assumed, CO,
+        "Status DoTs scale from the hit with the Condition Overload bonus in it, for both behaviours.",
+        "The catalog notes Tysis as not affecting its DoT, implying the norm for Adding attacks; not stated for Multiplying ones."),
+    rule!("co.wording", Assumed, NONE,
+        "A mod stat worded \"+X% Damage per Status Type affecting the target\" counts as a Condition Overload-type bonus even when the wiki page does not list the mod (e.g. Cull the Weak)."),
+    rule!("co.variants", Assumed, CO,
+        "A catalog row measured on one variant (e.g. Braton Prime) applies its ratio to every weapon the row names.",
+        "The page lists one set of values per row."),
     rule!("mods.per_status_type", WikiStated, STATUS,
         "\"Per Status Type\" bonuses (Galvanized mods) multiply by the number of different status effects on the target."),
     // ---- Milestone 3: combat simulator ---------------------------------

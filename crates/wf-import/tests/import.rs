@@ -17,7 +17,7 @@ fn fixtures() -> PathBuf {
 }
 
 fn wiki_file(page: &str) -> PathBuf {
-    fixtures().join("wiki").join(format!("{}.lua", page.trim_start_matches("Module:").replace('/', "_")))
+    fixtures().join("wiki").join(wiki::fixture_file(page))
 }
 
 /// Serves fixtures at the real URLs and records every request.
@@ -137,7 +137,7 @@ fn resync_only_when_export_hashes_change() {
     assert_eq!(r.downloaded, vec![format!("{}!00_fixtureB", export::UPGRADES)]);
     let reqs = f.take_requests();
     assert!(!reqs.iter().any(|u| u.contains("rvslots=main")), "no wiki page should be re-downloaded: {reqs:?}");
-    assert_eq!(store.counts().unwrap().weapons, 7, "merged layer replaced, not appended");
+    assert_eq!(store.counts().unwrap().weapons, 9, "merged layer replaced, not appended");
 
     // A new wiki revision alone is ignored by default, picked up with refresh_wiki.
     f.wiki_revs.insert(wiki::MODS_PAGE.into(), "1001".into());
@@ -168,7 +168,7 @@ fn merged_records_round_trip_through_sqlite() {
     )
     .unwrap();
     let merged = wf_import::merge_all(&ex, &wk);
-    assert_eq!(merged.weapons.len(), 7);
+    assert_eq!(merged.weapons.len(), 9);
     for w in &merged.weapons {
         assert_eq!(store.weapon(&w.id).unwrap().as_ref(), Some(w), "{}", w.name);
     }
@@ -182,6 +182,40 @@ fn merged_records_round_trip_through_sqlite() {
     for e in &merged.enemies {
         assert_eq!(store.enemy(&e.id).unwrap().as_ref(), Some(e), "{}", e.name);
     }
+}
+
+/// Condition Overload (Mechanic) rows land on the right attacks, with the
+/// page as their source; unlisted attacks keep the default.
+#[test]
+fn condition_overload_behaviour_per_attack() {
+    let (store, _) = synced();
+    let attack = |w: &str, a: &str| {
+        let w = one_weapon(&store, w);
+        w.attacks.iter().find(|x| x.name == a).unwrap_or_else(|| panic!("{a}")).clone()
+    };
+    let arca = attack("Arca Plasmor", "Normal Attack");
+    let co = arca.co.as_ref().expect("listed");
+    assert_eq!(co.source, SourceKind::Wiki);
+    assert_eq!((co.value.behavior, co.value.ratio, co.value.direct_target_only), (CoBehavior::Multiplying, 1.0, false));
+
+    let paris = attack("Paris", "Charged Shot").co_bonus();
+    assert_eq!((paris.behavior, paris.ratio), (CoBehavior::Adding, 0.5));
+    assert!(paris.note.unwrap().contains("uncharged"));
+    let paris_inc = attack("Paris", "Incarnon Form Charged Shot").co_bonus();
+    assert_eq!(paris_inc.behavior, CoBehavior::Multiplying);
+
+    // Braton's Incarnon explosion: only the enemy the bullet hit, at 95%.
+    let aoe = attack("Braton", "Incarnon Form AoE").co_bonus();
+    assert_eq!(aoe.behavior, CoBehavior::Adding);
+    assert!((aoe.ratio - 0.95).abs() < 1e-12);
+    assert!(aoe.direct_target_only);
+    assert_eq!(attack("Furis", "Incarnon Form").co_bonus().behavior, CoBehavior::Adding);
+
+    // Unlisted: direct hits add at 100%, explosions get nothing.
+    let braton = attack("Braton", "Normal Attack");
+    assert!(braton.co.is_none());
+    assert_eq!((braton.co_bonus().behavior, braton.co_bonus().ratio), (CoBehavior::Adding, 1.0));
+    assert_eq!(attack("Akarius", "Rocket Detonation").co_bonus().behavior, CoBehavior::None);
 }
 
 #[test]

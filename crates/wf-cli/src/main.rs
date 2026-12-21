@@ -415,6 +415,16 @@ fn print_report(r: &HitReport) {
         num(m.total_per_pellet),
         fmt_map(&m.damage_per_pellet)
     );
+    let co = &m.condition_overload;
+    if co.bonus != 0.0 {
+        println!(
+            "  condition overload +{} ({:?}, based on {} of base){}",
+            pct(co.bonus),
+            co.behavior,
+            pct(co.ratio),
+            if co.applied { "" } else { ": not applied" }
+        );
+    }
     println!(
         "  arsenal total {}, multishot {}, crit {} x{} (base x{}), status {} ({} on target)",
         num(m.arsenal_total),

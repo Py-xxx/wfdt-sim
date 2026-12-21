@@ -28,7 +28,17 @@ pub fn all_pages() -> Vec<&'static str> {
     v.push(MODS_PAGE);
     v.push(WARFRAMES_PAGE);
     v.extend(ENEMY_PAGES);
+    v.push(crate::co::CO_PAGE);
     v
+}
+
+/// File name of a page's test fixture: `Module:Weapons/data/primary` ->
+/// `Weapons_data_primary.lua`; article pages keep their title, `.wiki`.
+pub fn fixture_file(page: &str) -> String {
+    match page.strip_prefix("Module:") {
+        Some(m) => format!("{}.lua", m.replace('/', "_")),
+        None => format!("{}.wiki", page.replace('/', "_")),
+    }
 }
 
 /// Evaluates a data module's source and returns its table as JSON.
@@ -158,6 +168,10 @@ pub struct WikiBundle {
     pub mod_sets: Vec<WikiEntry>,
     pub frames: Vec<WikiEntry>,
     pub enemies: Vec<WikiEntry>,
+    /// Rows of the Condition Overload (Mechanic) attack catalog.
+    pub co_rows: Vec<crate::co::CoRow>,
+    /// `Condition Overload (Mechanic)@<rev>`
+    pub co_locator: String,
 }
 
 impl WikiBundle {
@@ -196,6 +210,13 @@ impl WikiBundle {
             let (rev, src) = docs.get(page).with_context(|| format!("missing wiki page {page}"))?;
             let v = eval_module(page, src)?;
             entries(page, None, &v, &mut b.enemies, rev);
+        }
+        let page = crate::co::CO_PAGE;
+        let (rev, src) = docs.get(page).with_context(|| format!("missing wiki page {page}"))?;
+        b.co_rows = crate::co::parse_page(src);
+        b.co_locator = format!("{page}@{rev}");
+        if b.co_rows.is_empty() {
+            bail!("{page} has no attack tables; its layout may have changed");
         }
         if b.weapons.is_empty() || b.mods.is_empty() || b.frames.is_empty() || b.enemies.is_empty() {
             bail!("a wiki module had no entries; its layout may have changed");

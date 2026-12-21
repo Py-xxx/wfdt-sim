@@ -293,6 +293,7 @@ fn build_attack(
         extra_headshot_damage: wonly(ctx, "extra_headshot_damage", wnum("ExtraHeadshotDmg")),
         explosion_delay: wonly(ctx, "explosion_delay", wnum("ExplosionDelay")),
         incarnon_charges: wonly(ctx, "incarnon_charges", wnum("IncarnonCharges")),
+        co: None,
         extra,
     }
 }

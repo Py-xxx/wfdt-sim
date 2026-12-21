@@ -27,11 +27,22 @@ struct W {
     sc: f64,
     ms: f64,
     shot: Option<ShotType>,
+    co: Option<CoBonus>,
+    slot: WeaponSlot,
 }
 
 impl W {
     fn new(damage: &[(DamageType, f64)]) -> Self {
-        W { damage: damage.to_vec(), cc: 0.0, cm: 2.0, sc: 0.0, ms: 1.0, shot: None }
+        W {
+            damage: damage.to_vec(),
+            cc: 0.0,
+            cm: 2.0,
+            sc: 0.0,
+            ms: 1.0,
+            shot: None,
+            co: None,
+            slot: WeaponSlot::Primary,
+        }
     }
     fn crit(mut self, cc: f64, cm: f64) -> Self {
         self.cc = cc;
@@ -72,12 +83,13 @@ impl W {
             extra_headshot_damage: None,
             explosion_delay: None,
             incarnon_charges: None,
+            co: self.co.clone().map(s),
             extra: BTreeMap::new(),
         };
         Weapon {
             id: ItemId::new("/Test/Weapon"),
             name: "Test Weapon".into(),
-            slot: s(WeaponSlot::Primary),
+            slot: s(self.slot.clone()),
             class: None,
             trigger: None,
             trigger_modes: vec![],
@@ -584,4 +596,117 @@ fn every_result_lists_its_rules() {
     // Serializes for the MCP server.
     let json = serde_json::to_value(&r).unwrap();
     assert!(json["rules"]["used"].is_array());
+}
+
+// ------------------------------------------------------------ Condition Overload (Mechanic)
+
+const GALVANIZED: &str = "On Kill:\n+40% Direct Damage per Status Type affecting the target for 20s. Stacks up to 2x.";
+
+fn co(behavior: CoBehavior, ratio: f64, direct_target_only: bool) -> Option<CoBonus> {
+    Some(CoBonus { behavior, ratio, direct_target_only, note: None })
+}
+
+/// Serration (+165%) and one Galvanized Aptitude stack against two status
+/// types: +80% Condition Overload bonus.
+fn galvanized(w: &W, build: Build, target: Target) -> HitReport {
+    let mods = [m("Serration", &["+165% Damage"]), m("Galvanized Aptitude", &[GALVANIZED])];
+    let mut build = build;
+    build.stacks.insert("Galvanized Aptitude".into(), 1.0);
+    run(w, &mods, &build, &target)
+}
+
+fn two_statuses() -> Target {
+    Target { statuses: Statuses { other_types: 2, ..Default::default() }, ..Default::default() }
+}
+
+/// Condition Overload (Mechanic), Math: "Base Weapon Damage × (1 +
+/// Serration 1.65) × (1 + 0.4 + 0.4)" for Multiplying attacks; Adding ones
+/// put the bonus in the same pool as Serration.
+#[test]
+fn condition_overload_adding_and_multiplying() {
+    let adding = galvanized(&W::new(&[(Impact, 100.0)]), Build::default(), two_statuses());
+    exact(adding.modded.condition_overload.bonus, 0.8);
+    exact(adding.modded.total_per_pellet, 100.0 * (1.0 + 1.65 + 0.8));
+    assert!(adding.rules.used.contains(&"co.default"));
+    assert!(adding.rules.used.contains(&"co.adding"));
+
+    let w = W { co: co(CoBehavior::Multiplying, 1.0, false), ..W::new(&[(Impact, 100.0)]) };
+    let mult = galvanized(&w, Build::default(), two_statuses());
+    exact(mult.modded.total_per_pellet, 100.0 * (1.0 + 1.65) * (1.0 + 0.8));
+    assert!(mult.rules.used.contains(&"co.listed"));
+    assert!(mult.rules.used.contains(&"co.multiplying"));
+
+    // No statuses on the target: no bonus at all.
+    let none = galvanized(&w, Build::default(), Target::default());
+    exact(none.modded.total_per_pellet, 265.0);
+}
+
+/// "Omits ... Final Damage Multipliers" from the Adding recalculation:
+/// an Eclipse-like +100% doubles only the non-CO part. Multiplying attacks
+/// multiply everything.
+#[test]
+fn condition_overload_adding_skips_final_multipliers() {
+    let eclipse = Build { buffs: vec![buff("Eclipse", BuffKind::Multiplier, 1.0)], ..Default::default() };
+    let adding = galvanized(&W::new(&[(Impact, 100.0)]), eclipse.clone(), two_statuses());
+    exact(adding.modded.total_per_pellet, 100.0 * (2.65 * 2.0 + 0.8));
+    exact(adding.modded.condition_overload.falloff_exempt, 0.8 / (2.65 * 2.0 + 0.8));
+    let w = W { co: co(CoBehavior::Multiplying, 1.0, false), ..W::new(&[(Impact, 100.0)]) };
+    let mult = galvanized(&w, eclipse, two_statuses());
+    exact(mult.modded.total_per_pellet, 100.0 * 2.65 * 1.8 * 2.0);
+    exact(mult.modded.condition_overload.falloff_exempt, 0.0);
+}
+
+/// Paris' Charged Shot: "CO-bonus only applies to base (uncharged) damage",
+/// 160 of 320 (50%), Adding.
+#[test]
+fn condition_overload_charged_bow_uses_half() {
+    let w = W { co: co(CoBehavior::Adding, 0.5, false), ..W::new(&[(Impact, 320.0)]) };
+    let r = galvanized(&w, Build::default(), two_statuses());
+    exact(r.modded.total_per_pellet, 320.0 * (2.65 + 0.8 * 0.5));
+    assert!(r.rules.used.contains(&"co.ratio"));
+}
+
+/// "Radial hit only receives CO bonus on target directly hit"; listed "N/A"
+/// attacks and unlisted explosions get nothing.
+#[test]
+fn condition_overload_on_aoe() {
+    let direct_only =
+        W { shot: Some(ShotType::AoE), co: co(CoBehavior::Adding, 0.95, true), ..W::new(&[(Blast, 74.0)]) };
+    let hit = galvanized(&direct_only, Build::default(), two_statuses());
+    exact(hit.modded.total_per_pellet, 74.0 * (2.65 + 0.8 * 0.95));
+    let splash = galvanized(&direct_only, Build::default(), Target { splash: true, ..two_statuses() });
+    exact(splash.modded.total_per_pellet, 74.0 * 2.65);
+    assert!(!splash.modded.condition_overload.applied);
+    assert!(splash.notes.iter().any(|n| n.contains("directly")));
+
+    let unlisted = W { shot: Some(ShotType::AoE), ..W::new(&[(Blast, 509.0)]) };
+    let r = galvanized(&unlisted, Build::default(), two_statuses());
+    exact(r.modded.total_per_pellet, 509.0 * 2.65);
+    let listed_none = W { co: co(CoBehavior::None, 0.0, false), ..W::new(&[(Impact, 150.0)]) };
+    let r = galvanized(&listed_none, Build::default(), two_statuses());
+    exact(r.modded.total_per_pellet, 150.0 * 2.65);
+    assert!(r.notes.iter().any(|n| n.contains("does not apply")));
+}
+
+/// Condition Overload (the melee mod): +80% Melee Damage per status, Adding
+/// for melee attacks; ignored on guns.
+#[test]
+fn condition_overload_melee_mod() {
+    let mods = [m("Condition Overload", &["+80% Melee Damage per Status Type affecting the target"])];
+    let melee = W { slot: WeaponSlot::Melee, ..W::new(&[(Slash, 100.0)]) };
+    let r = run(&melee, &mods, &Build::default(), &two_statuses());
+    exact(r.modded.total_per_pellet, 100.0 * (1.0 + 1.6));
+    let gun = run(&W::new(&[(Slash, 100.0)]), &mods, &Build::default(), &two_statuses());
+    exact(gun.modded.total_per_pellet, 100.0);
+}
+
+/// Status DoTs scale from the hit, Condition Overload bonus included.
+/// Ticks are computed in 32-bit floats, so the ratio is 1.8 to within 0.5%.
+#[test]
+fn condition_overload_feeds_dots() {
+    let w = W { co: co(CoBehavior::Multiplying, 1.0, false), ..W::new(&[(Slash, 100.0)]).status(1.0) };
+    let base = galvanized(&w, Build::default(), Target::default());
+    let with = galvanized(&w, Build::default(), two_statuses());
+    within(with.status.dots[0].per_proc / base.status.dots[0].per_proc, 1.8, 0.005);
+    assert!(with.rules.used.contains(&"co.dots"));
 }

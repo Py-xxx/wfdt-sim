@@ -44,7 +44,8 @@ pub struct ImportReport {
 pub fn merge_all(ex: &ExportBundle, wk: &WikiBundle) -> Merged {
     let mut ctx = Ctx::default();
     let mut records = Vec::new();
-    let weapons = merge_weapons(&mut ctx, &ex.weapons, &ex.weapons_loc, &wk.weapons, &mut records);
+    let mut weapons = merge_weapons(&mut ctx, &ex.weapons, &ex.weapons_loc, &wk.weapons, &mut records);
+    crate::co::apply(&mut ctx, &mut weapons, &wk.co_rows, &wk.co_locator);
     let mods = merge_mods(&mut ctx, &ex.upgrades, &ex.mod_sets, &ex.upgrades_loc, &wk.mods, &mut records);
     let warframes = merge_frames(&mut ctx, &ex.warframes, &ex.warframes_loc, &wk.frames, &mut records);
     let enemies = merge_enemies(&mut ctx, &wk.enemies, &mut records);

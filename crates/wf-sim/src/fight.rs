@@ -261,6 +261,7 @@ struct Key {
     other: u32,
     stacks: Vec<u32>,
     aiming: bool,
+    splash: bool,
 }
 
 pub struct Run<'a> {
@@ -460,6 +461,7 @@ impl<'a> Run<'a> {
             },
             boss,
             type_modifiers: Default::default(),
+            splash: false,
         }
     }
 
@@ -505,7 +507,13 @@ impl<'a> Run<'a> {
     // ------------------------------------------------------------ profiles
 
     fn profile(&mut self, attack: usize, u: usize, part: Part) -> Rc<Profile> {
-        let target = self.target_of(u, part);
+        self.profile_hit(attack, u, part, false)
+    }
+
+    /// `splash`: an AoE reaching a unit the shot did not hit directly.
+    fn profile_hit(&mut self, attack: usize, u: usize, part: Part, splash: bool) -> Rc<Profile> {
+        let mut target = self.target_of(u, part);
+        target.splash = splash;
         let stacks: Vec<u32> = (0..self.s.trackers.len()).map(|i| self.tracker_count(i)).collect();
         let st = &target.statuses;
         let key = Key {
@@ -517,6 +525,7 @@ impl<'a> Run<'a> {
             other: st.other_types,
             stacks: stacks.clone(),
             aiming: self.s.realism.aiming,
+            splash,
         };
         if let Some(p) = self.cache.get(&key) {
             return p.clone();
@@ -802,6 +811,8 @@ impl<'a> Run<'a> {
     /// One attack hitting one unit: pellets, crits, damage, procs.
     fn hit(&mut self, u: usize, p: &Profile, k: f64, part: Part, source: &str, main: bool) {
         self.rules.add("multishot.distribution");
+        // Falloff does not reduce the Condition Overload part of an Adding hit.
+        let k = if k < 1.0 { p.falloff_exempt + (1.0 - p.falloff_exempt) * k } else { k };
         self.rules.add("status.over_100");
         let n = self.rng.count(p.multishot);
         self.out.pellets += u64::from(n);
@@ -877,7 +888,9 @@ impl<'a> Run<'a> {
                         self.rules.add("aoe.falloff");
                         self.rules.add("aoe.falloff_status");
                     }
-                    let p = self.profile(c, v, Part::Body);
+                    // Condition Overload bonuses on explosions reach only the
+                    // unit the shot hit directly.
+                    let p = self.profile_hit(c, v, Part::Body, v != l.unit);
                     self.rules.add("body.aoe");
                     let name = p.attack_name.clone();
                     self.hit(v, &p, k, Part::Body, &name, false);

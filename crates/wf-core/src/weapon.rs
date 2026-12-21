@@ -104,5 +104,60 @@ pub struct Attack {
     pub extra_headshot_damage: Option<Sourced<f64>>,
     pub explosion_delay: Option<Sourced<f64>>,
     pub incarnon_charges: Option<Sourced<f64>>,
+    /// How Condition Overload-type bonuses apply to this attack, when the
+    /// wiki lists it as an exception. `None`: the wiki's default (see
+    /// [`CoBonus::default_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub co: Option<Sourced<CoBonus>>,
     pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl Attack {
+    pub fn is_aoe(&self) -> bool {
+        self.shot_type.as_ref().is_some_and(|s| s.value == ShotType::AoE)
+    }
+
+    /// The Condition Overload behaviour that applies: the listed one, else
+    /// the wiki's default for the attack's kind.
+    pub fn co_bonus(&self) -> CoBonus {
+        self.co.as_ref().map(|c| c.value.clone()).unwrap_or_else(|| CoBonus::default_for(self.is_aoe()))
+    }
+}
+
+/// How "+X% per status" (Condition Overload-type) bonuses stack with other
+/// damage bonuses on one attack. Wiki: Condition Overload (Mechanic).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoBehavior {
+    /// Adds to the +% Damage pool (Serration), recomputed without
+    /// final multipliers and falloff.
+    Adding,
+    /// Multiplies the hit as its own (1 + bonus) factor.
+    Multiplying,
+    /// Does not apply.
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CoBonus {
+    pub behavior: CoBehavior,
+    /// The damage the bonus is based on, as a fraction of the attack's own
+    /// base damage (0.5 for charged bows, which use uncharged damage).
+    pub ratio: f64,
+    /// An AoE that gives the bonus only to the enemy the shot hit directly.
+    pub direct_target_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl CoBonus {
+    /// Unlisted attacks: direct hits add at 100%; explosions get nothing.
+    pub fn default_for(aoe: bool) -> CoBonus {
+        CoBonus {
+            behavior: if aoe { CoBehavior::None } else { CoBehavior::Adding },
+            ratio: if aoe { 0.0 } else { 1.0 },
+            direct_target_only: false,
+            note: None,
+        }
+    }
 }

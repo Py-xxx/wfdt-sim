@@ -21,8 +21,8 @@ use crate::target::{Part, Target};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use wf_core::{
-    total_damage, Attack, DamageMap, DamageType, Falloff, ReloadStyle, ShotType, Sourced, Stat, StatMod, TriggerType,
-    Weapon, WeaponSlot,
+    total_damage, Attack, CoBehavior, DamageMap, DamageType, Falloff, ReloadStyle, ShotType, Sourced, Stat, StatMod,
+    TriggerType, Weapon, WeaponSlot,
 };
 
 /// A mod after resolving its name and rank: its stats at that rank.
@@ -48,6 +48,9 @@ pub struct Applied {
 #[derive(Debug, Default)]
 struct Totals {
     base_damage: f64,
+    /// Condition Overload-type bonuses ("+X% per Status Type"), summed after
+    /// stacks and the target's status count.
+    co: f64,
     physical: BTreeMap<DamageType, f64>,
     physical_order: Vec<DamageType>,
     /// Element bonuses (fractions) in hierarchy order.
@@ -123,6 +126,9 @@ impl Ctx<'_> {
     }
 }
 
+/// Mods the Condition Overload (Mechanic) page lists as its sources.
+const CO_LISTED: [&str; 4] = ["Condition Overload", "Galvanized Aptitude", "Galvanized Shot", "Galvanized Savvy"];
+
 fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
     let mut t = Totals::default();
     for m in mods {
@@ -139,6 +145,26 @@ fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
                 continue;
             }
             let v = s.value * k;
+            let co_stat = cond.per_status_type
+                && match s.stat {
+                    Stat::DirectDamage | Stat::Damage => true,
+                    Stat::MeleeDamage => *ctx.weapon.slot == WeaponSlot::Melee,
+                    _ => false,
+                };
+            if co_stat {
+                ctx.rules.add("co.sources_additive");
+                if !CO_LISTED.iter().any(|n| n.eq_ignore_ascii_case(&m.name)) {
+                    ctx.rules.add("co.wording");
+                }
+                t.co += v;
+                t.applied.push(Applied {
+                    source: m.name.clone(),
+                    stat: s.raw.clone(),
+                    value: v,
+                    condition: Some(cond),
+                });
+                continue;
+            }
             if apply_stat(ctx, &mut t, &s.stat, v, &m.name) {
                 t.applied.push(Applied {
                     source: m.name.clone(),
@@ -320,6 +346,84 @@ pub struct ModdedStats {
     pub status_duration: f64,
     pub elements_formed: Vec<String>,
     pub timing: Timing,
+    pub condition_overload: CoReport,
+}
+
+/// How Condition Overload-type bonuses applied to this attack.
+#[derive(Debug, Clone, Serialize)]
+pub struct CoReport {
+    /// Sum of the bonuses (after stacks and the target's status count).
+    pub bonus: f64,
+    pub behavior: CoBehavior,
+    /// The damage the bonus is based on, relative to the attack's base.
+    pub ratio: f64,
+    /// Whether the bonus counted for this hit.
+    pub applied: bool,
+    /// (1 + base damage bonus) × weapon multipliers, with the bonus applied
+    /// the attack's way. Faction applies on top.
+    pub damage_factor: f64,
+    /// Share of `damage_factor` that range falloff does not reduce (the
+    /// bonus part of an Adding attack).
+    pub falloff_exempt: f64,
+}
+
+/// Wiki, Condition Overload (Mechanic): Adding attacks recompute the damage
+/// bonus pool with the CO bonus in it, leaving out final multipliers and
+/// falloff; Multiplying attacks take it as a separate (1 + bonus) factor.
+fn condition_overload(ctx: &mut Ctx, t: &Totals, weapon_mult: f64, notes: &mut Vec<String>) -> CoReport {
+    let spec = ctx.attack.co_bonus();
+    let plain = (1.0 + t.base_damage) * weapon_mult;
+    let mut r = CoReport {
+        bonus: t.co,
+        behavior: spec.behavior,
+        ratio: spec.ratio,
+        applied: false,
+        damage_factor: plain,
+        falloff_exempt: 0.0,
+    };
+    if t.co == 0.0 {
+        return r;
+    }
+    if ctx.attack.co.is_some() {
+        ctx.rules.add("co.listed");
+    } else {
+        ctx.rules.add("co.default");
+    }
+    if spec.behavior == CoBehavior::None {
+        notes.push(format!(
+            "Condition Overload-type bonus (+{:.0}%) does not apply to {}.",
+            t.co * 100.0,
+            ctx.attack.name
+        ));
+        return r;
+    }
+    if spec.direct_target_only {
+        ctx.rules.add("co.direct_target");
+        if ctx.target.splash {
+            notes.push("Condition Overload-type bonus applies only to the enemy the shot hit directly.".into());
+            return r;
+        }
+    }
+    if spec.ratio != 1.0 {
+        ctx.rules.add("co.ratio");
+        ctx.rules.add("co.variants");
+    }
+    ctx.rules.add("co.dots");
+    let co = t.co * spec.ratio;
+    r.applied = true;
+    match spec.behavior {
+        CoBehavior::Adding => {
+            ctx.rules.add("co.adding");
+            r.damage_factor = plain + co;
+            r.falloff_exempt = co / r.damage_factor;
+        }
+        CoBehavior::Multiplying => {
+            ctx.rules.add("co.multiplying");
+            r.damage_factor = plain * (1.0 + co);
+        }
+        CoBehavior::None => unreachable!(),
+    }
+    r
 }
 
 /// Modded fire timing and ammo for the attack (`timing.*` rules).
@@ -576,7 +680,8 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
         ctx.rules.add("faction.multiplier");
     }
     let weapon_mult: f64 = t.weapon_multipliers.iter().map(|(_, v)| 1.0 + v).product();
-    let pre_crit = (1.0 + t.base_damage) * (1.0 + t.faction) * weapon_mult;
+    let co = condition_overload(&mut ctx, &t, weapon_mult, &mut notes);
+    let pre_crit = co.damage_factor * (1.0 + t.faction);
     let per_pellet: DamageMap = quantized.iter().map(|(k, v)| (k.clone(), v * pre_crit)).collect();
     let total_per_pellet = total_damage(&per_pellet);
 
@@ -696,7 +801,7 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
             quantized: &quantized,
             status_chance: status_chance_on_target,
             multishot,
-            seed_base: b * (1.0 + t.base_damage) * (1.0 + t.faction) * weapon_mult * body,
+            seed_base: b * pre_crit * body,
             status_damage: t.status_damage,
             status_duration: t.status_duration,
             faction: t.faction,
@@ -731,6 +836,7 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
             status_duration: t.status_duration,
             elements_formed: combined.formed,
             timing,
+            condition_overload: co,
         },
         location: LocationReport { part, multiplier: body, headcrit },
         tiers: tier_hits,

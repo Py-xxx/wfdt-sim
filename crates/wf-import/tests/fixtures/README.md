@@ -10,6 +10,10 @@ Trimmed copies of real source data, captured 2026-12-21, so tests run offline.
   `Module:Enemies/data/grineer`) at
   wiki.warframe.com, by the wiki's contributors, licensed **CC BY-SA**. Only
   the listed entries were kept; the content of each entry is unchanged.
+  Arca Plasmor and Paris were added to `Weapons_data_primary.lua` on
+  2026-12-22 for the Condition Overload tests.
+- `wiki/Condition Overload (Mechanic).wiki`: the whole wikitext of that
+  article (revision 2826494), same source and licence.
 
 Regenerate from fresh downloads with the script used to make them (not in the
 repo); expected values in `tests/import.rs` must then be re-checked.

@@ -598,6 +598,7 @@ mod tests {
                 extra_headshot_damage: None,
                 explosion_delay: None,
                 incarnon_charges: None,
+                co: None,
                 extra: Default::default(),
             }],
             extra: Default::default(),

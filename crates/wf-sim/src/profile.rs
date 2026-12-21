@@ -38,6 +38,9 @@ pub struct Profile {
     pub status_duration: f64,
     /// The calculator's expected health damage per pellet.
     pub expected_pellet_health: f64,
+    /// Share of the hit that range falloff does not reduce (the Condition
+    /// Overload part of an Adding attack).
+    pub falloff_exempt: f64,
 }
 
 impl Profile {
@@ -90,6 +93,7 @@ impl Profile {
             blast_cap,
             status_duration: r.modded.status_duration,
             expected_pellet_health: r.expected.per_pellet.health,
+            falloff_exempt: r.modded.condition_overload.falloff_exempt,
         }
     }
 

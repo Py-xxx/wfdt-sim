@@ -30,6 +30,10 @@ pub struct Target {
     /// Replace the faction table's modifier for these types (×, so 1.5 = weak).
     #[serde(default)]
     pub type_modifiers: BTreeMap<DamageType, f64>,
+    /// For AoE attacks: this target is not the one the shot hit directly
+    /// (explosions give Condition Overload bonuses to the direct target only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub splash: bool,
 }
 
 /// Status stacks already on the target.
