@@ -1,0 +1,20 @@
+[package]
+name = "wf-calib"
+description = "Calibration: rule sensitivity, Simulacrum test plans, verdicts from observations, patch watcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+wf-core.workspace = true
+wf-engine.workspace = true
+wf-sim.workspace = true
+wf-opt.workspace = true
+wf-store.workspace = true
+wf-import.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+rayon.workspace = true
+regex.workspace = true

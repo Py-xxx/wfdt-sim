@@ -32,6 +32,7 @@ impl Resolved {
 }
 
 pub fn resolve(catalog: &dyn Catalog, build: &Build) -> Result<Resolved, String> {
+    crate::rules::check_alternatives(&build.assume)?;
     let mut notes = Vec::new();
     let mut weapons = catalog.weapons(&build.weapon);
     if weapons.is_empty() {

@@ -91,7 +91,49 @@ enum Cmd {
         /// Only the assumed ones.
         #[arg(long)]
         assumed: bool,
+        /// Only rules with this status (measured, wiki_stated, assumed, contradicted, needs_recheck, testable).
+        #[arg(long)]
+        status: Option<String>,
     },
+    /// How much a result depends on unconfirmed rules (each alternative, same seed).
+    Sensitivity {
+        build: String,
+        /// Measure a simulated scenario; without it, one hit against --target.
+        #[arg(long)]
+        scenario: Option<String>,
+        #[arg(long)]
+        target: Option<String>,
+        #[arg(long, default_value_t = 60)]
+        runs: u32,
+    },
+    /// Plan a Simulacrum test for a rule (built-in setup if no build) or a build, and save it.
+    PlanTest {
+        #[arg(long)]
+        rule: Option<String>,
+        #[arg(long)]
+        build: Option<String>,
+        /// {"enemy": "Heavy Gunner", "level": 100, "statuses": {...}} or a raw Target.
+        #[arg(long)]
+        target: Option<String>,
+        #[arg(long)]
+        scenario: Option<String>,
+    },
+    /// Record observations for a planned test: [{"key": "dot.Slash.ticks", "value": 7}, ...].
+    RecordTest { test: i64, observations: String },
+    /// Planned and recorded tests.
+    Tests {
+        #[arg(long)]
+        subject: Option<String>,
+    },
+    /// Stored runs whose rules or data changed since they ran.
+    Stale,
+    /// Read new patch notes on the wiki and flag the rules they mention.
+    Patches {
+        #[arg(long, default_value_t = 2)]
+        pages: usize,
+    },
+    /// Clear tests' and patch notes' effect on a rule.
+    ResetRule { id: String },
 }
 
 /// Name lookups for the engine, backed by the store.
@@ -209,6 +251,7 @@ fn json_arg<T: serde::de::DeserializeOwned>(arg: &str) -> Result<T> {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let mut store = Store::open(&cli.db)?;
+    wf_calib::load_overrides(&store)?;
     match cli.cmd {
         Cmd::Sync { force, wiki } => {
             let outcome = sync(&mut store, &HttpFetcher::new(), SyncOptions { force, refresh_wiki: wiki })?;
@@ -221,6 +264,15 @@ fn main() -> Result<()> {
                 }
                 SyncOutcome::Imported(r) => {
                     println!("Imported data version {}.", r.data_version.id);
+                    match wf_calib::patches::watch(&store, &HttpFetcher::new(), 2) {
+                        Ok(w) => println!(
+                            "  patch notes: {} new section(s){}, {} rule(s) flagged for re-check",
+                            w.new_sections.len(),
+                            if w.baseline { " (baseline)" } else { "" },
+                            w.flagged.len()
+                        ),
+                        Err(e) => println!("  patch notes: not read ({e})"),
+                    }
                     println!("  export changed: {}", list(&r.changed_export));
                     println!("  wiki changed:   {}", list(&r.changed_wiki));
                     println!("  downloaded:     {}", r.downloaded.len());
@@ -382,12 +434,33 @@ fn main() -> Result<()> {
                 print_opt(&r);
             }
         }
-        Cmd::Rules { assumed } => {
-            for r in wf_engine::rules::RULES {
-                if assumed && r.status != wf_engine::rules::RuleStatus::Assumed {
+        Cmd::Rules { assumed, status } => {
+            use wf_engine::rules;
+            let want = status.map(|s| s.to_ascii_lowercase().replace('_', ""));
+            for r in rules::RULES.iter().filter_map(|r| rules::effective(r.id)) {
+                let o = rules::override_of(r.id).unwrap_or_default();
+                if assumed && r.status != rules::RuleStatus::Assumed {
                     continue;
                 }
+                if let Some(w) = &want {
+                    let ok = format!("{:?}", r.status).to_ascii_lowercase() == *w
+                        || w == "needsrecheck" && o.needs_recheck.is_some()
+                        || w == "testable" && rules::alternatives_of(r.id).next().is_some();
+                    if !ok {
+                        continue;
+                    }
+                }
                 println!("{:<34} {:<12} {}", r.id, format!("{:?}", r.status), r.statement);
+                let alts: Vec<&str> = rules::alternatives_of(r.id).map(|a| a.name).collect();
+                if !alts.is_empty() {
+                    println!("{:<47} alternatives: {}", "", alts.join(", "));
+                }
+                if let Some(a) = &o.adopted {
+                    println!("{:<47} adopted by test: {a}", "");
+                }
+                if let Some(w) = &o.needs_recheck {
+                    println!("{:<47} NEEDS RE-CHECK: {w}", "");
+                }
                 if !r.note.is_empty() {
                     println!("{:<47} note: {}", "", r.note);
                 }
@@ -395,6 +468,155 @@ fn main() -> Result<()> {
                     println!("{:<47} {}", "", r.source);
                 }
             }
+        }
+        Cmd::Sensitivity { build, scenario, target, runs } => {
+            let build: Build = json_arg(&build)?;
+            let cat = StoreCatalog(&store);
+            let s = match scenario {
+                Some(sc) => {
+                    let sc: Scenario = json_arg(&sc)?;
+                    let opts = SimOptions { runs, seed: 1, trace_seconds: 0.0, realism: wf_sim::Realism::default() };
+                    wf_calib::sensitivity::simulated(&cat, &cat, &build, &sc, &opts, None, false)
+                }
+                None => {
+                    let t: serde_json::Value = match target {
+                        Some(t) => json_arg(&t)?,
+                        None => serde_json::json!({}),
+                    };
+                    let (t, _) =
+                        wf_calib::target_from_json(&cat, &t, &mut Default::default()).map_err(anyhow::Error::msg)?;
+                    wf_calib::sensitivity::hit(&cat, &build, &t)
+                }
+            }
+            .map_err(anyhow::Error::msg)?;
+            println!("{}: {:.4} ({:.4} - {:.4})", s.objective, s.current.median, s.current.p10, s.current.p90);
+            println!("{}", s.summary);
+            for r in &s.rows {
+                println!(
+                    "  {:<34} {:<13} {:<12} {:>+7.2}%  ({:.4})",
+                    r.rule,
+                    r.alternative,
+                    format!("{:?}", r.status),
+                    r.change * 100.0,
+                    r.value.median
+                );
+            }
+            if !s.untested.is_empty() {
+                println!("uncertain rules with no alternative to run: {}", s.untested.join(", "));
+            }
+        }
+        Cmd::PlanTest { rule, build, target, scenario } => {
+            let tmpl = rule.as_deref().and_then(wf_calib::plan::template);
+            let (bv, tv, extra): (serde_json::Value, serde_json::Value, Vec<String>) = match (&build, &tmpl) {
+                (Some(b), _) => (
+                    json_arg(b)?,
+                    target.as_deref().map(json_arg).transpose()?.unwrap_or(serde_json::json!({})),
+                    vec![],
+                ),
+                (None, Some(t)) => (
+                    t.build.clone(),
+                    target.as_deref().map(json_arg).transpose()?.unwrap_or_else(|| t.target.clone()),
+                    t.steps.iter().map(|s| s.to_string()).collect(),
+                ),
+                (None, None) => anyhow::bail!("give --build (no built-in setup for this rule)"),
+            };
+            let b: Build = serde_json::from_value(bv)?;
+            let cat = StoreCatalog(&store);
+            let (t, _) = if tv.as_object().is_some_and(|m| m.is_empty()) {
+                (Target::default(), vec![])
+            } else {
+                wf_calib::target_from_json(&cat, &tv, &mut Default::default()).map_err(anyhow::Error::msg)?
+            };
+            let sc: Option<Scenario> = scenario.as_deref().map(json_arg).transpose()?;
+            let p = wf_calib::plan::plan(
+                &cat,
+                &cat,
+                wf_calib::PlanInput {
+                    rule: rule.as_deref(),
+                    build: b,
+                    target: t,
+                    target_json: tv,
+                    scenario: sc,
+                    extra_steps: extra,
+                },
+            )
+            .map_err(anyhow::Error::msg)?;
+            let id = wf_calib::save_plan(&store, &p)?;
+            println!("test {id}: {} {}", p.kind, p.subject);
+            for (i, s) in p.steps.iter().enumerate() {
+                println!("  {}. {s}", i + 1);
+            }
+            println!("read:");
+            for o in &p.observe {
+                let vals: Vec<String> = p
+                    .hypotheses
+                    .iter()
+                    .map(|h| format!("{} = {}", h.name, h.values.get(&o.key).cloned().unwrap_or_default()))
+                    .collect();
+                println!("  {:<26} {}  [{}]", o.key, o.what, vals.join("; "));
+            }
+            for (k, n) in &p.samples_needed {
+                println!("  {k}: count about {n} procs to tell the readings apart");
+            }
+            for n in &p.notes {
+                println!("note: {n}");
+            }
+        }
+        Cmd::RecordTest { test, observations } => {
+            let obs: Vec<wf_calib::Observation> = if observations.trim_start().starts_with('[') {
+                serde_json::from_str(&observations)?
+            } else {
+                serde_json::from_str(&std::fs::read_to_string(&observations)?)?
+            };
+            let r = wf_calib::record(&store, test, obs)?;
+            println!(
+                "test {}: {:?}{}",
+                r.test,
+                r.verdict.outcome,
+                r.verdict.hypothesis.map(|h| format!(" ({h})")).unwrap_or_default()
+            );
+            for c in &r.verdict.checks {
+                println!(
+                    "  {:<14} {}  matched {:?}",
+                    c.hypothesis,
+                    if c.consistent { "fits" } else { "does not fit" },
+                    c.matched
+                );
+                for m in &c.mismatched {
+                    println!("      {}: saw {} predicted {} ({})", m.key, m.observed, m.predicted, m.allowed);
+                }
+            }
+            println!("change: {}", r.change);
+        }
+        Cmd::Tests { subject } => {
+            for t in store.tests(subject.as_deref(), 100)? {
+                let outcome = t.verdict.as_ref().map(|v| v["outcome"].to_string()).unwrap_or_default();
+                println!("{:>4}  {:<6} {:<34} {:<9} {} {}", t.id, t.kind, t.subject, t.status, outcome, t.created_at);
+            }
+        }
+        Cmd::Stale => {
+            for s in wf_calib::stale(&store, 200)? {
+                println!("run {} ({}, {}):", s.run, s.kind, s.created_at);
+                for r in s.reasons {
+                    println!("  - {r}");
+                }
+            }
+        }
+        Cmd::Patches { pages } => {
+            let w = wf_calib::patches::watch(&store, &HttpFetcher::new(), pages)?;
+            println!(
+                "read {} ({} new section(s){})",
+                w.pages.join(", "),
+                w.new_sections.len(),
+                if w.baseline { ", baseline" } else { "" }
+            );
+            for (sec, f) in &w.flagged {
+                println!("  {} -> {} ({}): {}", sec, f.rule, f.term, f.line);
+            }
+        }
+        Cmd::ResetRule { id } => {
+            wf_calib::reset_rule(&store, &id)?;
+            println!("{id}: back to {:?}", wf_engine::rules::status(&id));
         }
     }
     Ok(())

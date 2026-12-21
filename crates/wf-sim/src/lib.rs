@@ -214,16 +214,7 @@ pub fn simulate_resolved(
         ),
         notes,
     );
-    for id in rules.ids() {
-        if !report.rules.used.contains(&id) {
-            report.rules.used.push(id);
-            if let Some(r) = wf_engine::rules::rule(id) {
-                if r.status == wf_engine::rules::RuleStatus::Assumed {
-                    report.rules.assumed.push(r.clone());
-                }
-            }
-        }
-    }
-    report.rules.used.sort();
+    let ids: std::collections::BTreeSet<&'static str> = report.rules.used.iter().copied().chain(rules.ids()).collect();
+    report.rules = wf_engine::rules::report_for(ids, &setup.build.assume);
     Ok(report)
 }

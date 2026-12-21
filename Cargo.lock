@@ -1730,6 +1730,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "wf-calib"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rayon",
+ "regex",
+ "serde",
+ "serde_json",
+ "wf-core",
+ "wf-engine",
+ "wf-import",
+ "wf-opt",
+ "wf-sim",
+ "wf-store",
+]
+
+[[package]]
 name = "wf-cli"
 version = "0.1.0"
 dependencies = [
@@ -1737,6 +1754,7 @@ dependencies = [
  "clap",
  "serde",
  "serde_json",
+ "wf-calib",
  "wf-core",
  "wf-engine",
  "wf-import",
@@ -1792,8 +1810,10 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "wf-calib",
  "wf-core",
  "wf-engine",
+ "wf-import",
  "wf-opt",
  "wf-sim",
  "wf-store",

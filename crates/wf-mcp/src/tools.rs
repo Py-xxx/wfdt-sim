@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use wf_core::{ItemId, Mod, Weapon};
-use wf_engine::rules::{self, RuleStatus, RulesUsed};
+use wf_engine::rules::{self, RulesUsed};
 use wf_engine::target::Target;
 use wf_engine::{calculate_build, Build, BuildMod};
 use wf_opt::{measure, Objective};
@@ -23,7 +23,7 @@ pub fn open(db: &Path) -> Result<Store, String> {
     Store::open_read_only(db).map_err(|e| format!("cannot open {}: {e}", db.display()))
 }
 
-fn err<E: std::fmt::Display>(e: E) -> String {
+pub fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
@@ -34,8 +34,18 @@ pub fn envelope(store: &Store, mut v: Value, assumed: &BTreeSet<String>, notes: 
         let n = n.to_ascii_lowercase();
         n.contains("no effect the engine models") || n.contains("is not simulated") || n.contains("not modelled")
     });
+    let contradicted: Vec<&String> =
+        assumed.iter().filter(|id| rules::status(id) == rules::RuleStatus::Contradicted).collect();
+    let recheck: Vec<String> = assumed
+        .iter()
+        .filter_map(|id| rules::override_of(id).and_then(|o| o.needs_recheck).map(|w| format!("{id} ({w})")))
+        .collect();
     let (confidence, why) = if unmodelled {
         ("low", "part of the build has effects the engine does not model (see notes)")
+    } else if !contradicted.is_empty() {
+        ("low", "depends on a rule a Simulacrum test contradicted (see assumed)")
+    } else if !recheck.is_empty() {
+        ("medium", "depends on rules that patch notes touched since they were checked (see recheck)")
     } else if assumed.is_empty() {
         ("high", "every rule used is stated on the wiki or measured")
     } else {
@@ -48,12 +58,15 @@ pub fn envelope(store: &Store, mut v: Value, assumed: &BTreeSet<String>, notes: 
         );
         m.insert("confidence".into(), json!({"level": confidence, "why": why}));
         m.insert("assumed".into(), json!(assumed));
+        if !recheck.is_empty() {
+            m.insert("recheck".into(), json!(recheck));
+        }
     }
     v
 }
 
-fn assumed_of(r: &rules::RulesReport) -> BTreeSet<String> {
-    r.assumed.iter().filter(|x| x.status == RuleStatus::Assumed).map(|x| x.id.to_string()).collect()
+pub fn assumed_of(r: &rules::RulesReport) -> BTreeSet<String> {
+    r.assumed.iter().map(|x| x.id.to_string()).collect()
 }
 
 /// `{"value": x, "source": ...}` wrappers become `x`; `extra` maps go.
@@ -121,7 +134,7 @@ pub fn realism_arg(v: &Option<Value>) -> Result<Realism, String> {
     }
 }
 
-fn scenario_arg(v: &Value) -> Result<Scenario, String> {
+pub fn scenario_arg(v: &Value) -> Result<Scenario, String> {
     serde_json::from_value(v.clone()).map_err(|e| format!("scenario: {e}"))
 }
 
@@ -338,9 +351,15 @@ pub fn data_status(store: &Store) -> Out {
     let counts = store.counts().map_err(err)?;
     let dv = store.latest_data_version().map_err(err)?;
     let mut by_status = std::collections::BTreeMap::new();
+    let mut recheck = Vec::new();
     for r in rules::RULES {
-        *by_status.entry(format!("{:?}", r.status)).or_insert(0) += 1;
+        *by_status.entry(format!("{:?}", rules::status(r.id))).or_insert(0) += 1;
+        if let Some(w) = rules::override_of(r.id).and_then(|o| o.needs_recheck) {
+            recheck.push(json!({"rule": r.id, "why": w}));
+        }
     }
+    let tests = store.tests(None, 1000).map_err(err)?;
+    let notes = store.patch_notes(1).map_err(err)?;
     let arcanes: i64 =
         store.conn().query_row("SELECT count(*) FROM mods WHERE mod_type = 'ARCANE'", [], |r| r.get(0)).map_err(err)?;
     let v = json!({
@@ -352,6 +371,10 @@ pub fn data_status(store: &Store) -> Out {
         "data": dv.map(|d| json!({"id": d.id, "imported": d.created_at, "export_index": d.index_hash,
                                    "wiki_pages": d.wiki_revisions.len()})),
         "rules": by_status,
+        "rules_needing_recheck": recheck,
+        "tests": {"planned": tests.iter().filter(|t| t.status == "planned").count(),
+                  "recorded": tests.iter().filter(|t| t.status == "recorded").count()},
+        "patch_notes": notes.first().map(|n| json!({"last_read": n.title, "at": n.read_at})),
     });
     Ok(envelope(store, v, &BTreeSet::new(), &[]))
 }
@@ -405,17 +428,56 @@ pub fn list_mechanics(store: &Store, status: Option<&str>) -> Out {
     let s = status.map(str::to_ascii_lowercase);
     let list: Vec<Value> = rules::RULES
         .iter()
+        .filter_map(|r| rules::effective(r.id))
         .filter(|r| {
-            s.as_ref().is_none_or(|s| format!("{:?}", r.status).to_ascii_lowercase().contains(&s.replace('_', "")))
+            let o = rules::override_of(r.id);
+            s.as_ref().is_none_or(|s| {
+                let s = s.replace('_', "");
+                format!("{:?}", r.status).to_ascii_lowercase().contains(&s)
+                    || (s == "needsrecheck" || s == "recheck") && o.as_ref().is_some_and(|o| o.needs_recheck.is_some())
+                    || s == "testable" && rules::alternatives_of(r.id).next().is_some()
+            })
         })
-        .map(|r| json!({"id": r.id, "status": r.status, "statement": r.statement}))
+        .map(|r| {
+            let mut v = json!({"id": r.id, "status": r.status, "statement": r.statement});
+            let alts: Vec<&str> = rules::alternatives_of(r.id).map(|a| a.name).collect();
+            if !alts.is_empty() {
+                v["alternatives"] = json!(alts);
+            }
+            if let Some(o) = rules::override_of(r.id) {
+                if let Some(a) = o.adopted {
+                    v["adopted"] = json!(a);
+                }
+                if let Some(w) = o.needs_recheck {
+                    v["needs_recheck"] = json!(w);
+                }
+            }
+            v
+        })
         .collect();
     Ok(envelope(store, json!({"rules": list}), &BTreeSet::new(), &[]))
 }
 
 pub fn get_mechanic(store: &Store, id: &str) -> Out {
-    match rules::rule(id) {
-        Some(r) => Ok(envelope(store, json!({"rule": r}), &BTreeSet::new(), &[])),
+    match rules::effective(id) {
+        Some(r) => {
+            let alts: Vec<&rules::Alternative> = rules::alternatives_of(id).collect();
+            let tests: Vec<Value> = store
+                .tests(Some(id), 20)
+                .map_err(err)?
+                .into_iter()
+                .map(|t| json!({"test": t.id, "status": t.status, "outcome": t.verdict.as_ref().map(|v| v["outcome"].clone()), "created_at": t.created_at}))
+                .collect();
+            let v = json!({
+                "rule": r,
+                "registry_status": rules::rule(id).map(|x| x.status),
+                "override": rules::override_of(id),
+                "alternatives": alts,
+                "tests": tests,
+                "template": wf_calib::plan::template(id).is_some(),
+            });
+            Ok(envelope(store, v, &BTreeSet::new(), &[]))
+        }
         None => {
             let close: Vec<&str> = rules::RULES.iter().map(|r| r.id).filter(|x| x.contains(id)).collect();
             Err(format!("no rule {id:?}; similar: {}", close.join(", ")))
@@ -428,42 +490,10 @@ pub fn get_mechanic(store: &Store, id: &str) -> Out {
 /// A target: Target JSON, or `{"enemy": "Heavy Gunner", "level": 200,
 /// "steel_path": true, ...}` with any Target field on top.
 pub fn target_arg(store: &Store, v: &Option<Value>, rules: &mut RulesUsed) -> Result<(Target, Vec<String>), String> {
-    let Some(v) = v else { return Ok((Target::default(), vec![])) };
-    let mut notes = Vec::new();
-    let Some(enemy) = v.get("enemy").and_then(Value::as_str) else {
-        return serde_json::from_value(v.clone()).map(|t| (t, notes)).map_err(|e| format!("target: {e}"));
-    };
-    let cat = StoreCatalog(store);
-    let mut es = wf_sim::EnemyCatalog::enemies(&cat, enemy);
-    if es.is_empty() {
-        return Err(format!("no enemy named {enemy:?}"));
+    match v {
+        None => Ok((Target::default(), vec![])),
+        Some(v) => wf_calib::target_from_json(&StoreCatalog(store), v, rules),
     }
-    if es.len() > 1 {
-        notes.push(format!("{} enemies named {enemy:?}; using {}", es.len(), es[0].id));
-    }
-    let e = es.remove(0);
-    let level = v.get("level").and_then(Value::as_f64).unwrap_or(e.base_level.value);
-    let sp = v.get("steel_path").and_then(Value::as_bool).unwrap_or(false);
-    let ex = v.get("eximus").and_then(Value::as_bool).unwrap_or(false);
-    let scaled = wf_sim::scaling::scale(&e, level, ex, sp, rules);
-    let mut t: Target = {
-        let mut rest = v.clone();
-        drop_keys(&mut rest, &["enemy", "level", "steel_path", "eximus"]);
-        serde_json::from_value(rest).map_err(|e| format!("target: {e}"))?
-    };
-    t.faction = Some(scaled.faction.clone());
-    if v.get("armor").is_none() {
-        t.armor = scaled.armor;
-    }
-    notes.push(format!(
-        "target {} level {level}{}: health {:.0}, shield {:.0}, armor {:.0}",
-        scaled.name,
-        if sp { " (Steel Path)" } else { "" },
-        scaled.health,
-        scaled.shield,
-        scaled.armor
-    ));
-    Ok((t, notes))
 }
 
 pub fn compute_hit(store: &Store, build: &Value, target: &Option<Value>, detail: bool) -> Out {
@@ -473,7 +503,7 @@ pub fn compute_hit(store: &Store, build: &Value, target: &Option<Value>, detail:
     let r = calculate_build(&StoreCatalog(store), &b, &t)?;
     notes.extend(r.notes.iter().cloned());
     let mut assumed = assumed_of(&r.rules);
-    assumed.extend(assumed_of(&ru.report()));
+    assumed.extend(assumed_of(&ru.report(&Default::default())));
     let mut v = serde_json::to_value(&r).map_err(err)?;
     if !detail {
         drop_keys(&mut v, &["applied", "unused", "rules", "location"]);
@@ -528,14 +558,28 @@ pub fn evaluate_build(writer: &std::sync::Mutex<Store>, store: &Store, a: &SimAr
     let summary = compact_report(&r, &sc);
     let input = json!({"build": b, "scenario": sc, "realism": a.realism, "runs": a.runs, "seed": a.seed});
     let dv = store.latest_data_version().ok().flatten().map(|d| d.id);
-    let run_id = writer
-        .lock()
-        .map_err(err)?
-        .record_run("evaluate", &input, Some(a.seed), dv, ENGINE, &summary["headline"], None, None)
-        .map_err(err)?;
+    let run_id = {
+        let w = writer.lock().map_err(err)?;
+        let id = w
+            .record_run("evaluate", &input, Some(a.seed), dv, ENGINE, &summary["headline"], None, None)
+            .map_err(err)?;
+        w.record_run_rules(id, &r.rules.used).map_err(err)?;
+        id
+    };
     let mut v = if detail { serde_json::to_value(&r).map_err(err)? } else { tidy(summary) };
     v["run_id"] = json!(run_id);
-    Ok(envelope(store, v, &assumed_of(&r.rules), &r.notes))
+    // How much of the headline rests on rules not yet measured: each
+    // uncertain rule with an alternative, rerun with it (fewer runs, same seed).
+    let cat = StoreCatalog(store);
+    let opts =
+        SimOptions { runs: a.runs.clamp(1, 40), seed: a.seed, trace_seconds: 0.0, realism: realism_arg(&a.realism)? };
+    let stake = wf_calib::sensitivity::simulated(&cat, &cat, &b, &sc, &opts, None, true).ok();
+    let mut out = envelope(store, v, &assumed_of(&r.rules), &r.notes);
+    if let Some(s) = stake {
+        out["confidence"]["at_stake"] = json!((s.at_stake * 1000.0).round() / 1000.0);
+        out["confidence"]["rules_check"] = json!(s.summary);
+    }
+    Ok(out)
 }
 
 pub fn simulate_trace(store: &Store, a: &SimArgs) -> Out {

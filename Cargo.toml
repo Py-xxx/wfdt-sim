@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/wf-core", "crates/wf-store", "crates/wf-import", "crates/wf-engine", "crates/wf-sim", "crates/wf-opt", "crates/wf-mcp", "crates/wf-cli"]
+members = ["crates/wf-core", "crates/wf-store", "crates/wf-import", "crates/wf-engine", "crates/wf-sim", "crates/wf-opt",
+    "crates/wf-calib", "crates/wf-mcp", "crates/wf-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +16,7 @@ wf-import = { path = "crates/wf-import" }
 wf-engine = { path = "crates/wf-engine" }
 wf-sim = { path = "crates/wf-sim" }
 wf-opt = { path = "crates/wf-opt" }
+wf-calib = { path = "crates/wf-calib" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 anyhow = "1"

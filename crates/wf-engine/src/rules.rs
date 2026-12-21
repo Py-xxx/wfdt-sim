@@ -5,10 +5,11 @@
 //! Sources point at the exact wiki revision the rule was read from
 //! (`?oldid=`), checked on 2026-12-21. Wiki text is CC BY-SA 3.0.
 
-use serde::Serialize;
-use std::collections::BTreeSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{LazyLock, RwLock};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuleStatus {
     /// Confirmed by our own in-game measurement.
@@ -19,6 +20,16 @@ pub enum RuleStatus {
     /// Our best guess where no source states it. Listed in every result
     /// that depends on it.
     Assumed,
+    /// A test contradicted the rule and every alternative we have: the
+    /// engine still uses it, and results that depend on it are flagged.
+    Contradicted,
+}
+
+impl RuleStatus {
+    /// Results that depend on a rule with this status are flagged.
+    pub fn uncertain(self) -> bool {
+        matches!(self, RuleStatus::Assumed | RuleStatus::Contradicted)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -389,6 +400,171 @@ pub fn rule(id: &str) -> Option<&'static Rule> {
     RULES.iter().find(|r| r.id == id)
 }
 
+// ------------------------------------------------------------ alternatives
+
+/// Another reading of a rule that the engine can run instead, so a test can
+/// tell the two apart and a sensitivity check can show what is at stake.
+#[derive(Debug, Clone, Serialize)]
+pub struct Alternative {
+    pub rule: &'static str,
+    pub name: &'static str,
+    pub statement: &'static str,
+}
+
+macro_rules! alt {
+    ($rule:literal, $name:literal, $statement:literal) => {
+        Alternative { rule: $rule, name: $name, statement: $statement }
+    };
+}
+
+pub static ALTERNATIVES: &[Alternative] = &[
+    alt!("dot.first_tick", "on_proc", "The first DoT tick lands when the proc is applied, so 6 s gives 7 ticks."),
+    alt!("status.distribution_quantized", "unrounded", "Proc weights use the damage values before 1/32 rounding."),
+    alt!("timing.magazine_rounding", "floor", "Modded magazine capacity rounds down."),
+    alt!(
+        "defense.armor_strip",
+        "additive",
+        "Strips add up: net armor = armor × (1 − (ability strip + Corrosive strip + Heat strip))."
+    ),
+    alt!("elements.buffs_after_mods", "before_mods", "Elemental damage from buffs joins the order before all mods."),
+    alt!("tau.which_physical", "last", "Tau pairs with the last modded physical type in slot order."),
+    alt!(
+        "elements.multi_stat_mod",
+        "listed_order",
+        "A mod with several element stats places them in the order they are listed."
+    ),
+    alt!(
+        "defense.shield_modifier",
+        "health_only",
+        "Faction damage-type modifiers apply to health only, not to shields or Overguard."
+    ),
+    alt!(
+        "timing.burst_delay_unmodded",
+        "scaled",
+        "Fire rate bonuses shorten the delay between shots inside a burst too."
+    ),
+    alt!(
+        "electricity.stops_on_death",
+        "continues",
+        "An Electricity proc keeps ticking where its host died, like a Gas cloud."
+    ),
+    alt!(
+        "mods.sim_triggers",
+        "refresh_all",
+        "Each new stack of a triggered mod or arcane refreshes the timer of all its stacks."
+    ),
+];
+
+pub fn alternatives_of(rule: &str) -> impl Iterator<Item = &'static Alternative> + '_ {
+    ALTERNATIVES.iter().filter(move |a| a.rule == rule)
+}
+
+fn find_alternative(rule: &str, name: &str) -> Option<&'static Alternative> {
+    ALTERNATIVES.iter().find(|a| a.rule == rule && a.name == name)
+}
+
+/// Checks a build's `assume` map: every key a rule with that alternative.
+pub fn check_alternatives(assume: &BTreeMap<String, String>) -> Result<(), String> {
+    for (rule_id, name) in assume {
+        if rule(rule_id).is_none() {
+            return Err(format!("unknown rule {rule_id}"));
+        }
+        if name != "default" && find_alternative(rule_id, name).is_none() {
+            let known: Vec<_> = alternatives_of(rule_id).map(|a| a.name).collect();
+            return Err(format!(
+                "rule {rule_id} has no alternative \"{name}\" (known: default{})",
+                known.iter().map(|k| format!(", {k}")).collect::<String>()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The alternative in effect for `id`: the build's choice ("default" forces
+/// the registry's rule), else one a test adopted, else none.
+pub fn alt(assume: &BTreeMap<String, String>, id: &str) -> Option<&'static str> {
+    if let Some(name) = assume.get(id) {
+        return find_alternative(id, name).map(|a| a.name);
+    }
+    let o = OVERRIDES.read().ok()?;
+    o.get(id).and_then(|x| x.adopted.as_deref()).and_then(|n| find_alternative(id, n)).map(|a| a.name)
+}
+
+// ------------------------------------------------------------ overrides
+
+/// What tests have established about a rule, stored in the database and
+/// loaded at start-up. It takes precedence over the registry's status.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Override {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<RuleStatus>,
+    /// An alternative a test showed to be right; the engine uses it by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adopted: Option<String>,
+    /// Why the rule must be checked again (a patch touched it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_recheck: Option<String>,
+    /// Data version the deciding test ran on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_version: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<i64>,
+}
+
+static OVERRIDES: LazyLock<RwLock<BTreeMap<String, Override>>> = LazyLock::new(Default::default);
+
+/// Replaces the overrides in effect (from the database).
+pub fn set_overrides(map: BTreeMap<String, Override>) {
+    if let Ok(mut o) = OVERRIDES.write() {
+        *o = map;
+    }
+}
+
+pub fn override_of(id: &str) -> Option<Override> {
+    OVERRIDES.read().ok()?.get(id).cloned()
+}
+
+/// The status in effect: a test's verdict, else the registry's.
+pub fn status(id: &str) -> RuleStatus {
+    override_of(id).and_then(|o| o.status).or_else(|| rule(id).map(|r| r.status)).unwrap_or(RuleStatus::Assumed)
+}
+
+/// The rule as in effect: status from tests, statement of the adopted
+/// alternative if a test adopted one.
+pub fn effective(id: &str) -> Option<Rule> {
+    let mut r = rule(id)?.clone();
+    if let Some(o) = override_of(id) {
+        if let Some(s) = o.status {
+            r.status = s;
+        }
+        if let Some(a) = o.adopted.as_deref().and_then(|n| find_alternative(id, n)) {
+            r.statement = a.statement;
+        }
+    }
+    Some(r)
+}
+
+/// Builds the report for a set of rule ids under a build's alternatives.
+pub fn report_for<'a>(ids: impl IntoIterator<Item = &'a str>, assume: &BTreeMap<String, String>) -> RulesReport {
+    let mut out = RulesReport::default();
+    for id in ids {
+        let Some(r) = effective(id) else { continue };
+        out.used.push(r.id);
+        if let Some(a) = alt(assume, r.id) {
+            out.alternatives.insert(r.id, a);
+        }
+        let recheck = override_of(r.id).and_then(|o| o.needs_recheck);
+        let flagged = r.status.uncertain() || recheck.is_some();
+        if let Some(why) = recheck {
+            out.recheck.insert(r.id, why);
+        }
+        if flagged {
+            out.assumed.push(r);
+        }
+    }
+    out
+}
+
 /// The rules one calculation used, in a stable order.
 #[derive(Debug, Clone, Default)]
 pub struct RulesUsed(BTreeSet<&'static str>);
@@ -403,29 +579,48 @@ impl RulesUsed {
         self.0.iter().copied()
     }
 
-    pub fn report(&self) -> RulesReport {
-        let mut out = RulesReport::default();
-        for id in &self.0 {
-            let r = rule(id).expect("registered rule");
-            out.used.push(r.id);
-            if r.status == RuleStatus::Assumed {
-                out.assumed.push(r.clone());
-            }
-        }
-        out
+    pub fn report(&self, assume: &BTreeMap<String, String>) -> RulesReport {
+        report_for(self.ids(), assume)
+    }
+
+    /// Adds `id` and returns the alternative in effect for it, if any.
+    pub fn alt(&mut self, assume: &BTreeMap<String, String>, id: &'static str) -> Option<&'static str> {
+        self.add(id);
+        alt(assume, id)
     }
 }
 
-/// What a result carries: every rule id used, plus the assumed ones in full.
+/// What a result carries: every rule id used, the uncertain ones (assumed or
+/// contradicted) in full, alternatives in effect and rules a patch touched.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct RulesReport {
     pub used: Vec<&'static str>,
     pub assumed: Vec<Rule>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub alternatives: BTreeMap<&'static str, &'static str>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recheck: BTreeMap<&'static str, String>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alternatives_name_known_rules() {
+        let mut seen = BTreeSet::new();
+        for a in ALTERNATIVES {
+            assert!(rule(a.rule).is_some(), "{} is not a rule", a.rule);
+            assert!(seen.insert((a.rule, a.name)), "duplicate {}={}", a.rule, a.name);
+            assert_ne!(a.name, "default");
+        }
+        let mut m = BTreeMap::new();
+        m.insert("dot.first_tick".to_string(), "on_proc".to_string());
+        assert!(check_alternatives(&m).is_ok());
+        assert_eq!(alt(&m, "dot.first_tick"), Some("on_proc"));
+        m.insert("dot.first_tick".to_string(), "sometimes".to_string());
+        assert!(check_alternatives(&m).is_err());
+    }
 
     #[test]
     fn ids_are_unique_and_sourced() {

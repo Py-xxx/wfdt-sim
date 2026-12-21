@@ -555,6 +555,15 @@ impl<'a> Run<'a> {
 
     // ------------------------------------------------------------ mod stacks
 
+    /// Delay before a new DoT's first tick (rule dot.first_tick).
+    fn first_tick(&mut self) -> f64 {
+        if self.rules.alt(&self.s.build.assume, "dot.first_tick") == Some("on_proc") {
+            0.0
+        } else {
+            1.0
+        }
+    }
+
     fn tracker_count(&mut self, i: usize) -> u32 {
         let t = self.t;
         let tr = &mut self.trackers[i];
@@ -577,6 +586,7 @@ impl<'a> Run<'a> {
             if spec.chance < 1.0 && !self.rng.chance(spec.chance) {
                 continue;
             }
+            let refresh_all = self.rules.alt(&self.s.build.assume, "mods.sim_triggers") == Some("refresh_all");
             let spec = &self.s.trackers[i];
             let expiry = spec.duration.map(|d| self.t + d).unwrap_or(f64::INFINITY);
             let max = spec.max_stacks.max(1) as usize;
@@ -585,6 +595,11 @@ impl<'a> Run<'a> {
             tr.expire(t);
             if tr.stacks.len() >= max {
                 tr.drop_oldest(t);
+            }
+            if refresh_all {
+                for s in tr.stacks.iter_mut() {
+                    s.1 = expiry;
+                }
             }
             tr.stacks.push_back((t, expiry));
             if expiry.is_infinite() {
@@ -897,7 +912,8 @@ impl<'a> Run<'a> {
                 });
                 *self.units[u].dots.entry(dt.clone()).or_default() += 1;
                 let id = self.dots.len() - 1;
-                self.push(t + 1.0, EvKind::DotTick(id));
+                let first = self.first_tick();
+                self.push(t + first, EvKind::DotTick(id));
             }
             DamageType::Heat => {
                 let Some(spec) = p.dot(dt) else { return };
@@ -922,7 +938,8 @@ impl<'a> Run<'a> {
                             step: 0.5 * sd,
                             recovery_step: 1.5 * sd,
                         };
-                        self.push(t + 1.0, EvKind::HeatTick(u));
+                        let first = self.first_tick();
+                        self.push(t + first, EvKind::HeatTick(u));
                     }
                 }
             }
@@ -1201,8 +1218,12 @@ impl<'a> Run<'a> {
                 }
                 self.player.burst_left -= 1;
                 if self.player.burst_left > 0 {
-                    self.rules.add("timing.burst_delay_unmodded");
-                    (0.0, tm.burst_delay.unwrap_or(1.0 / fr))
+                    let delay = tm.burst_delay.unwrap_or(1.0 / fr);
+                    if self.rules.alt(&self.s.build.assume, "timing.burst_delay_unmodded") == Some("scaled") {
+                        (0.0, delay * tm.burst_delay_scale)
+                    } else {
+                        (0.0, delay)
+                    }
                 } else {
                     (0.0, 1.0 / fr)
                 }
@@ -1426,8 +1447,7 @@ impl<'a> Run<'a> {
                 }
             }
             DamageType::Electricity => {
-                if !host_alive {
-                    self.rules.add("electricity.stops_on_death");
+                if !host_alive && self.rules.alt(&self.s.build.assume, "electricity.stops_on_death").is_none() {
                     finish(self, id);
                     return;
                 }

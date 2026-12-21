@@ -3,6 +3,7 @@
 //! Usage: `wfsim-mcp [--db data/wfsim.db]` (or `WFSIM_DB`). Run `wfsim sync`
 //! first so the database has game data.
 
+mod calib;
 mod catalog;
 mod tools;
 
@@ -104,13 +105,87 @@ struct SearchModsArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct SensitivityArgs {
+    /// Build JSON or a saved build's name.
+    build: Value,
+    /// A scenario (see evaluate_build) to measure the simulated result; omit to measure one hit.
+    #[serde(default)]
+    scenario: Option<Value>,
+    /// Target for the one-hit version (see compute_hit).
+    #[serde(default)]
+    target: Option<Value>,
+    #[serde(default)]
+    realism: Option<Value>,
+    #[serde(default = "d_sens_runs")]
+    runs: u32,
+    #[serde(default = "d_seed")]
+    seed: u64,
+}
+
+fn d_sens_runs() -> u32 {
+    60
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct PlanTestArgs {
+    /// A rule id to test (list_mechanics with status "testable" lists rules with alternatives).
+    #[serde(default)]
+    rule: Option<String>,
+    /// The setup: build JSON or a saved name. Optional for rules with a built-in setup.
+    #[serde(default)]
+    build: Option<Value>,
+    /// Simulacrum target, e.g. {"enemy": "Heavy Gunner", "level": 100, "statuses": {"corrosive": 3}}.
+    #[serde(default)]
+    target: Option<Value>,
+    /// Optional scenario for a stopwatch time-to-kill check (rules only the simulator uses).
+    #[serde(default)]
+    scenario: Option<Value>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct RecordTestArgs {
+    /// The test id from plan_test.
+    test: i64,
+    /// What was seen: [{"key": "dot.Slash.ticks", "value": 7}, {"key": "procs.Toxin.share", "value": 41,
+    /// "samples": 100}, {"key": "arsenal.elements", "value": ["Viral"]}]. Keys come from the plan's observe list.
+    observations: Value,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ListTestsArgs {
+    /// A rule id or weapon name.
+    #[serde(default)]
+    subject: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct TestIdArgs {
+    test: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct LimitArgs {
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct WatchArgs {
+    /// How many of the newest update pages to read (1-5).
+    #[serde(default)]
+    pages: Option<usize>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct IdArgs {
     id: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct ListMechanicsArgs {
-    /// measured, wiki_stated or assumed.
+    /// measured, wiki_stated, assumed, contradicted, needs_recheck, or testable (has alternatives).
     #[serde(default)]
     status: Option<String>,
 }
@@ -411,6 +486,54 @@ impl Server {
         .await
     }
 
+    #[tool(description = "How much a result depends on unconfirmed rules: reruns the build (same seed) with each \
+        rule it used switched to its alternative readings and reports the change. With a scenario it measures the \
+        simulated objective; without, one hit's damage per shot.")]
+    async fn sensitivity(&self, Parameters(a): Parameters<SensitivityArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| calib::sensitivity(s, &a.build, &a.scenario, &a.target, &a.realism, a.runs, a.seed)).await
+    }
+
+    #[tool(description = "Plan a Simulacrum test. For a rule: a setup (built in, or the build and target given), \
+        steps, what to read on screen, and the number each reading of the rule predicts, keeping only what tells \
+        them apart. For a build: the engine's predictions for the arsenal and damage numbers. Saved as a test id.")]
+    async fn plan_test(&self, Parameters(a): Parameters<PlanTestArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, s| calib::plan_test(&st.writer, s, a.rule, a.build, a.target, a.scenario)).await
+    }
+
+    #[tool(description = "Record what was seen for a planned test. Convert the user's words into observations \
+        keyed like the plan. The engine judges which reading fits: one alone fits -> the rule becomes measured \
+        (an alternative is adopted as the engine's default); none fits -> contradicted; several -> inconclusive.")]
+    async fn record_test(&self, Parameters(a): Parameters<RecordTestArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, s| calib::record_test(&st.writer, s, a.test, a.observations)).await
+    }
+
+    #[tool(description = "Tests planned and recorded, newest first, optionally for one rule or weapon.")]
+    async fn list_tests(&self, Parameters(a): Parameters<ListTestsArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| calib::list_tests(s, a.subject.as_deref(), a.limit.unwrap_or(50).clamp(1, 500))).await
+    }
+
+    #[tool(description = "One test in full: plan, observations and verdict.")]
+    async fn get_test(&self, Parameters(a): Parameters<TestIdArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| calib::get_test(s, a.test)).await
+    }
+
+    #[tool(description = "Stored runs whose results may be out of date: a rule they used was measured, \
+        changed reading, contradicted or flagged by patch notes since, or the game data changed.")]
+    async fn stale_results(&self, Parameters(a): Parameters<LimitArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| calib::stale_results(s, a.limit.unwrap_or(100).clamp(1, 1000))).await
+    }
+
+    #[tool(description = "Read the newest updates' patch notes on the wiki and flag the rules that new balance \
+        or mechanics lines mention as needing a re-check. The first run records a baseline.")]
+    async fn watch_patches(&self, Parameters(a): Parameters<WatchArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, s| calib::watch_patches(&st.writer, s, a.pages.unwrap_or(2))).await
+    }
+
+    #[tool(description = "Clear what tests and patch notes set on a rule, back to the registry's status.")]
+    async fn reset_rule(&self, Parameters(a): Parameters<IdArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, s| calib::reset_rule(&st.writer, s, &a.id)).await
+    }
+
     #[tool(description = "List saved builds.")]
     async fn list_builds(&self) -> Result<CallToolResult, ErrorData> {
         self.read(|st, _| {
@@ -482,7 +605,11 @@ fn start_optimize(state: Arc<State>, request: Value) -> Out {
                     "best": v["builds"][0]["build"], "value": v["builds"][0]["value"], "objective": v["objective"],
                 });
                 w(&|s| {
-                    s.record_run("optimize", &request, Some(req.seed), dv, tools::ENGINE, &head, None, Some(id))?;
+                    let run =
+                        s.record_run("optimize", &request, Some(req.seed), dv, tools::ENGINE, &head, None, Some(id))?;
+                    let used: Vec<&str> =
+                        v["assumed"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                    s.record_run_rules(run, &used)?;
                     s.job_finished(id, JobStatus::Done, Some(&v), None)
                 });
             }
@@ -518,7 +645,16 @@ fn replay(state: Arc<State>, run_id: i64) -> Out {
             let (_, sc, r) = tools::run_sim(&store, &args)?;
             let now = tools::compact_report(&r, &sc)["headline"].clone();
             let same = close(&now, &run.summary);
+            // Rules whose status or reading changed since the run.
+            let changed: Vec<Value> = store
+                .rule_overrides()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|(_, _, at)| at.as_str() >= run.created_at.as_str())
+                .map(|(id, v, at)| json!({"rule": id, "now": v, "since": at}))
+                .collect();
             Ok(json!({
+                "rules_changed_since": changed,
                 "run": run_id, "matches": same, "then": run.summary, "now": now,
                 "data_version_then": run.data_version, "data_version_now": now_dv, "data_changed": data_changed,
                 "engine_then": run.engine, "engine_now": tools::ENGINE,
@@ -565,6 +701,10 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     let writer = Store::open(&db)?;
+    let n = wf_calib::load_overrides(&writer)?;
+    if n > 0 {
+        eprintln!("wfsim-mcp: {n} rule override(s) from tests and patch notes in effect");
+    }
     let stale = writer.interrupt_stale_jobs()?;
     if stale > 0 {
         eprintln!("wfsim-mcp: marked {stale} unfinished job(s) as interrupted");

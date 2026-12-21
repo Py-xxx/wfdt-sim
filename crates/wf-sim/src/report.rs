@@ -5,7 +5,7 @@ use crate::scaling::Scaled;
 use crate::scenario::{Realism, Scenario};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use wf_engine::rules::{rule, RuleStatus, RulesReport};
+use wf_engine::rules::RulesReport;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct Spread {
@@ -123,14 +123,8 @@ pub fn aggregate(
     let n = runs.len().max(1) as f64;
     let pellets: u64 = runs.iter().map(|r| r.direct_pellets).sum();
     let direct: f64 = runs.iter().map(|r| r.direct_damage).sum();
-    let mut report = RulesReport::default();
-    for id in rules {
-        let r = rule(id).expect("registered rule");
-        report.used.push(r.id);
-        if r.status == RuleStatus::Assumed {
-            report.assumed.push(r.clone());
-        }
-    }
+    // Alternatives are added by the caller, which has the build.
+    let report = wf_engine::rules::report_for(rules, &BTreeMap::new());
     SimReport {
         weapon,
         attack,

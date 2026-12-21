@@ -140,10 +140,9 @@ fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
     for m in mods {
         // A mod with several element stats places its last-listed one first.
         let elements = m.stats.iter().filter(|s| matches!(s.stat, Stat::Element(_))).count();
-        if elements > 1 {
-            ctx.rules.add("elements.multi_stat_mod");
-        }
-        for s in m.stats.iter().rev() {
+        let listed = elements > 1 && ctx.rules.alt(&ctx.build.assume, "elements.multi_stat_mod").is_some();
+        let stats: Vec<_> = if listed { m.stats.iter().collect() } else { m.stats.iter().rev().collect() };
+        for s in stats {
             let cond = condition::parse(s);
             if let Some(kind) = &cond.applies_to {
                 if !resolve::weapon_is(ctx.weapon, kind) {
@@ -196,6 +195,7 @@ fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
             }
         }
     }
+    let from_mods = t.elements.len();
     for b in &ctx.build.buffs {
         let v = b.value;
         let label = b.label.clone();
@@ -249,6 +249,10 @@ fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
             }
         }
         t.applied.push(Applied { source: label, stat: format!("{:?}", b.kind), value: v, condition: None });
+    }
+    let from_buffs = t.elements.len() - from_mods;
+    if from_buffs > 0 && ctx.rules.alt(&ctx.build.assume, "elements.buffs_after_mods") == Some("before_mods") {
+        t.elements.rotate_right(from_buffs);
     }
     t
 }
@@ -458,6 +462,8 @@ pub struct Timing {
     pub charge_time: Option<f64>,
     pub burst_count: Option<f64>,
     pub burst_delay: Option<f64>,
+    /// 1 / (1 + fire rate bonus): what a fire rate bonus does to a delay.
+    pub burst_delay_scale: f64,
     /// Rounds per magazine.
     pub magazine: Option<f64>,
     /// Seconds for a full reload (Normal/Holster/ByRound).
@@ -490,8 +496,13 @@ fn timing(ctx: &mut Ctx, t: &Totals) -> Timing {
     });
     // A magazine of 0 means none (Exalted weapons fire on energy).
     let magazine = v(&w.magazine).filter(|m| *m > 0.0).map(|m| {
-        ctx.rules.add("timing.magazine_rounding");
-        (m * (1.0 + t.magazine)).round().max(1.0)
+        let raw = m * (1.0 + t.magazine);
+        let r = if ctx.rules.alt(&ctx.build.assume, "timing.magazine_rounding") == Some("floor") {
+            raw.floor()
+        } else {
+            raw.round()
+        };
+        r.max(1.0)
     });
     let reload_time = v(&w.reload_time).map(|r| {
         ctx.rules.add("timing.reload");
@@ -503,6 +514,7 @@ fn timing(ctx: &mut Ctx, t: &Totals) -> Timing {
         charge_time,
         burst_count: a.burst.as_ref().map(|b| b.value.count),
         burst_delay: a.burst.as_ref().and_then(|b| b.value.delay),
+        burst_delay_scale: 1.0 / (1.0 + t.fire_rate).max(0.05),
         magazine,
         reload_time,
         reload_style: Some(w.reload_style.value.clone()),
@@ -701,7 +713,11 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
         .iter()
         .map(|(dt, v)| Contribution { damage_type: dt.clone(), amount: b * v, innate: false })
         .collect();
-    let combined = elements::combine(&base, &contributions, &physical, &t.physical_order);
+    let tau_last = (t.elements.iter().any(|(d, _)| *d == DamageType::Tau) || base.contains_key(&DamageType::Tau))
+        && ctx.rules.alt(&ctx.build.assume, "tau.which_physical") == Some("last");
+    let order: Vec<DamageType> =
+        if tau_last { t.physical_order.iter().rev().cloned().collect() } else { t.physical_order.clone() };
+    let combined = elements::combine(&base, &contributions, &physical, &order);
     ctx.rules.add("quantization.types");
     if !t.elements.is_empty() {
         ctx.rules.add("elements.slot_order");
@@ -726,6 +742,8 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
         .map(|(dt, v)| (dt.clone(), quant::damage_type(*v, b)))
         .filter(|(_, v)| *v != 0.0)
         .collect();
+    let unrounded: DamageMap =
+        combined.damage.iter().filter(|(_, v)| **v != 0.0).map(|(d, v)| (d.clone(), *v)).collect();
 
     // 2, 6, 7. Base damage bonus, faction and weapon-side multipliers apply
     // to the rounded values.
@@ -808,7 +826,7 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
     let status_chance_on_target = status_chance * target.statuses.tau_multiplier();
 
     // Defenses used for every damage instance.
-    let defense = Defense::new(target, &t.vulnerabilities, &mut ctx.rules);
+    let defense = Defense::new(target, &t.vulnerabilities, &ctx.build.assume, &mut ctx.rules);
 
     let mut tier_hits = Vec::new();
     let mut expected = Expected::default();
@@ -853,6 +871,7 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
         &mut ctx,
         &StatusInputs {
             quantized: &quantized,
+            unrounded: &unrounded,
             status_chance: status_chance_on_target,
             multishot,
             seed_base: b * pre_crit * body,
@@ -900,7 +919,7 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
         inactive: t.inactive,
         unused: t.unused,
         notes,
-        rules: ctx.rules.report(),
+        rules: ctx.rules.report(&ctx.build.assume),
     }
 }
 
@@ -935,20 +954,27 @@ struct Defense<'a> {
     vulnerabilities: &'a [Vulnerability],
     armor_multiplier: f64,
     armored: bool,
+    /// Faction type modifiers apply to shields and Overguard.
+    shield_type_mod: bool,
     viral: f64,
     magnetic: f64,
 }
 
 impl<'a> Defense<'a> {
-    fn new(target: &'a Target, vulnerabilities: &'a [Vulnerability], rules: &mut RulesUsed) -> Self {
+    fn new(
+        target: &'a Target,
+        vulnerabilities: &'a [Vulnerability],
+        assume: &BTreeMap<String, String>,
+        rules: &mut RulesUsed,
+    ) -> Self {
         rules.add("defense.type_modifier");
         rules.add("defense.shields");
-        let armored = target.net_armor() > 0.0;
+        let mut additive = false;
         if target.armor > 0.0 {
             rules.add("defense.armor");
             rules.add("defense.armor_min_one");
             if target.armor_strip > 0.0 || target.statuses.corrosive > 0 || target.statuses.heat {
-                rules.add("defense.armor_strip");
+                additive = rules.alt(assume, "defense.armor_strip") == Some("additive");
             }
             if target.statuses.corrosive > 0 {
                 rules.add("status.corrosive");
@@ -957,9 +983,8 @@ impl<'a> Defense<'a> {
                 rules.add("status.heat");
             }
         }
-        if target.faction.is_some() {
-            rules.add("defense.shield_modifier");
-        }
+        let shield_type_mod =
+            !(target.faction.is_some() && rules.alt(assume, "defense.shield_modifier") == Some("health_only"));
         rules.add("defense.overguard");
         if target.statuses.viral > 0 {
             rules.add("status.viral");
@@ -970,8 +995,9 @@ impl<'a> Defense<'a> {
         Defense {
             target,
             vulnerabilities,
-            armor_multiplier: target.armor_multiplier(),
-            armored,
+            armor_multiplier: target.armor_multiplier_with(additive),
+            armored: target.net_armor_with(additive) > 0.0,
+            shield_type_mod,
             viral: target.statuses.viral_multiplier(),
             magnetic: target.statuses.magnetic_multiplier(),
         }
@@ -1009,11 +1035,12 @@ impl<'a> Defense<'a> {
         };
         health *= self.viral;
         let toxin = *dt == DamageType::Toxin;
+        let sv = if self.shield_type_mod || type_mod == 0.0 { v } else { v / type_mod };
         Layers {
             health,
-            shield: if toxin { 0.0 } else { v * self.magnetic },
+            shield: if toxin { 0.0 } else { sv * self.magnetic },
             shield_bypass: if toxin { health } else { 0.0 },
-            overguard: v * self.magnetic,
+            overguard: sv * self.magnetic,
         }
     }
 }
@@ -1033,11 +1060,13 @@ pub fn defend(target: &Target, build: &Build, damage_type: &DamageType, amount: 
         })
         .collect();
     let mut rules = RulesUsed::default();
-    Defense::new(target, &vulns, &mut rules).apply(damage_type, amount)
+    Defense::new(target, &vulns, &build.assume, &mut rules).apply(damage_type, amount)
 }
 
 struct StatusInputs<'a> {
     quantized: &'a DamageMap,
+    /// The same damage before 1/32 rounding.
+    unrounded: &'a DamageMap,
     status_chance: f64,
     multishot: f64,
     /// Modded base damage × base bonus × faction × weapon multipliers × body part.
@@ -1058,9 +1087,13 @@ fn has_status(dt: &DamageType) -> bool {
 fn status_report(ctx: &mut Ctx, s: &StatusInputs) -> StatusReport {
     let mut r = StatusReport::default();
     ctx.rules.add("status.distribution");
-    ctx.rules.add("status.distribution_quantized");
+    let source = if ctx.rules.alt(&ctx.build.assume, "status.distribution_quantized") == Some("unrounded") {
+        s.unrounded
+    } else {
+        s.quantized
+    };
     let weights: Vec<(&DamageType, f64)> =
-        s.quantized.iter().filter(|(k, v)| has_status(k) && **v > 0.0).map(|(k, v)| (k, *v)).collect();
+        source.iter().filter(|(k, v)| has_status(k) && **v > 0.0).map(|(k, v)| (k, *v)).collect();
     let total: f64 = weights.iter().map(|(_, v)| v).sum();
     let mut per_type: BTreeMap<DamageType, f64> = BTreeMap::new();
     if total > 0.0 {
@@ -1088,8 +1121,19 @@ fn status_report(ctx: &mut Ctx, s: &StatusInputs) -> StatusReport {
 
     let seed = |tier: u32| s.seed_base * (s.tier_multiplier)(tier) * (1.0 + s.status_damage);
     let duration = 6.0 * (1.0 + s.status_duration);
-    // Status DoTs tick once per second, first tick after 1 s.
-    let ticks = tick_count(1.0, duration, 1.0);
+    // Status DoTs tick once per second, first tick after 1 s (or on proc).
+    let first = if per_type.keys().any(|d| {
+        matches!(
+            d,
+            DamageType::Slash | DamageType::Heat | DamageType::Electricity | DamageType::Toxin | DamageType::Gas
+        )
+    }) && ctx.rules.alt(&ctx.build.assume, "dot.first_tick") == Some("on_proc")
+    {
+        0.0
+    } else {
+        1.0
+    };
+    let ticks = tick_count(1.0, duration, first);
     for (dt, procs) in &per_type {
         let (coef, tick_type, bonus) = match dt {
             DamageType::Slash => (0.35f32, DamageType::Cinematic, 0.0),
@@ -1101,7 +1145,6 @@ fn status_report(ctx: &mut Ctx, s: &StatusInputs) -> StatusReport {
         ctx.rules.add("dot.tick");
         ctx.rules.add("dot.seed");
         ctx.rules.add("dot.ticks");
-        ctx.rules.add("dot.first_tick");
         if s.faction != 0.0 {
             ctx.rules.add("faction.dot_twice");
         }

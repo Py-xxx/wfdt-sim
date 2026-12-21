@@ -15,13 +15,14 @@ use wf_core::{
     SourceKind, SourceRef, Warframe, Weapon,
 };
 
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 const SCHEMA_V1: &str = include_str!("schema.sql");
 const SCHEMA_V2: &str = include_str!("schema_v2.sql");
 const SCHEMA_V3: &str = include_str!("schema_v3.sql");
+const SCHEMA_V4: &str = include_str!("schema_v4.sql");
 
 pub mod app;
-pub use app::{Job, JobStatus, RunRecord, SavedBuild};
+pub use app::{Job, JobStatus, PatchNote, RunRecord, SavedBuild, TestRecord};
 
 pub const WIKI_ATTRIBUTION: &str = "Weapon, mod and Warframe data from the WARFRAME Wiki \
 (wiki.warframe.com) data modules, by its contributors, licensed CC BY-SA. \
@@ -141,6 +142,12 @@ impl Store {
             let tx = self.conn.transaction()?;
             tx.execute_batch(SCHEMA_V3)?;
             tx.pragma_update(None, "user_version", 3)?;
+            tx.commit()?;
+        }
+        if v < 4 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(SCHEMA_V4)?;
+            tx.pragma_update(None, "user_version", 4)?;
             tx.commit()?;
         }
         Ok(())

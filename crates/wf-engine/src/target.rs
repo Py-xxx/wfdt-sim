@@ -185,17 +185,30 @@ impl Target {
     /// Armor after strips: total-armor strips, then Corrosive and Heat on
     /// what remains.
     pub fn net_armor(&self) -> f64 {
-        let mut a = self.armor * (1.0 - self.armor_strip.clamp(0.0, 1.0));
-        a *= 1.0 - self.statuses.corrosive_strip();
-        if self.statuses.heat {
-            a *= 0.5;
-        }
+        self.net_armor_with(false)
+    }
+
+    /// Net armor; `additive` sums the strips instead of multiplying them
+    /// (the `additive` alternative of rule defense.armor_strip).
+    pub fn net_armor_with(&self, additive: bool) -> f64 {
+        let ability = self.armor_strip.clamp(0.0, 1.0);
+        let corrosive = self.statuses.corrosive_strip();
+        let heat = if self.statuses.heat { 0.5 } else { 0.0 };
+        let a = if additive {
+            self.armor * (1.0 - (ability + corrosive + heat)).max(0.0)
+        } else {
+            self.armor * (1.0 - ability) * (1.0 - corrosive) * (1.0 - heat)
+        };
         a.max(0.0)
     }
 
     /// Health damage multiplier from armor.
     pub fn armor_multiplier(&self) -> f64 {
-        let ar = self.net_armor();
+        self.armor_multiplier_with(false)
+    }
+
+    pub fn armor_multiplier_with(&self, additive: bool) -> f64 {
+        let ar = self.net_armor_with(additive);
         if ar <= 0.0 {
             1.0
         } else if ar <= 2700.0 {

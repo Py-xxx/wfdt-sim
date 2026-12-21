@@ -35,6 +35,11 @@ pub struct Build {
     /// For ability-scaled weapons (Exalted): 1.0 = 100%.
     #[serde(default)]
     pub ability_strength: Option<f64>,
+    /// Run a rule as one of its alternatives, by rule id ("default" forces
+    /// the registry's version over one a test adopted). For tests and
+    /// sensitivity checks; see `rules::ALTERNATIVES`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub assume: BTreeMap<String, String>,
     /// Melee combo multiplier, for Blood Rush style bonuses.
     #[serde(default)]
     pub combo_multiplier: Option<f64>,

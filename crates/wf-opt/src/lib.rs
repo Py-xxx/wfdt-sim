@@ -27,7 +27,7 @@ use std::time::Instant;
 use wf_core::{Enemy, Mod, Stat};
 use wf_engine::calc::ResolvedMod;
 use wf_engine::resolve::{mod_slot, slot_mod_type};
-use wf_engine::rules::{RuleStatus, RulesUsed};
+use wf_engine::rules::RulesUsed;
 use wf_engine::target::Target;
 use wf_engine::{resolve, Build, BuildMod, Catalog, Resolved};
 use wf_sim::{lookup_units, simulate_resolved, EnemyCatalog, RealismInput, Scenario, ScenarioKind, SimOptions};
@@ -614,7 +614,7 @@ pub fn optimize(
     let mut assumed = BTreeSet::new();
     for (rank, (c, s, f, r, m)) in simulated.iter().take(req.return_top.max(req.analyze_top)).enumerate() {
         for rule in &r.rules.assumed {
-            if rule.status == RuleStatus::Assumed {
+            if rule.status.uncertain() {
                 assumed.insert(rule.id.to_string());
             }
         }

@@ -291,10 +291,184 @@ impl Store {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TestRecord {
+    pub id: i64,
+    pub kind: String,
+    pub subject: String,
+    pub plan: Value,
+    pub status: String,
+    pub observations: Option<Value>,
+    pub verdict: Option<Value>,
+    pub data_version: Option<i64>,
+    pub created_at: String,
+    pub recorded_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PatchNote {
+    pub id: i64,
+    pub data_version: Option<i64>,
+    pub title: String,
+    pub url: String,
+    pub flagged: Value,
+    pub read_at: String,
+}
+
+fn test_row(r: &Row) -> rusqlite::Result<TestRecord> {
+    Ok(TestRecord {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        subject: r.get(2)?,
+        plan: json(Some(r.get(3)?))?.unwrap_or(Value::Null),
+        status: r.get(4)?,
+        observations: json(r.get(5)?)?,
+        verdict: json(r.get(6)?)?,
+        data_version: r.get(7)?,
+        created_at: r.get(8)?,
+        recorded_at: r.get(9)?,
+    })
+}
+
+const TEST_COLS: &str = "id, kind, subject, plan, status, observations, verdict, data_version, created_at, recorded_at";
+
+impl Store {
+    // ---- calibration ------------------------------------------------------
+
+    /// Rule overrides as stored: rule id -> (JSON value, updated_at).
+    pub fn rule_overrides(&self) -> Result<Vec<(String, Value, String)>> {
+        let mut st = self.conn.prepare("SELECT rule_id, value, updated_at FROM rule_overrides ORDER BY rule_id")?;
+        let rows = st.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, json(Some(r.get(1)?))?.unwrap_or(Value::Null), r.get::<_, String>(2)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_rule_override(&self, rule_id: &str, value: Option<&Value>) -> Result<()> {
+        match value {
+            Some(v) => self.conn.execute(
+                "INSERT INTO rule_overrides(rule_id, value, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(rule_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                params![rule_id, v.to_string(), now()],
+            )?,
+            None => self.conn.execute("DELETE FROM rule_overrides WHERE rule_id = ?1", params![rule_id])?,
+        };
+        Ok(())
+    }
+
+    pub fn create_test(&self, kind: &str, subject: &str, plan: &Value, data_version: Option<i64>) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO tests(kind, subject, plan, status, data_version, created_at) VALUES (?1, ?2, ?3, 'planned', ?4, ?5)",
+            params![kind, subject, plan.to_string(), data_version, now()],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn test(&self, id: i64) -> Result<Option<TestRecord>> {
+        Ok(self
+            .conn
+            .query_row(&format!("SELECT {TEST_COLS} FROM tests WHERE id = ?1"), params![id], test_row)
+            .optional()?)
+    }
+
+    /// Tests, newest first; `subject` filters to one rule or build.
+    pub fn tests(&self, subject: Option<&str>, limit: usize) -> Result<Vec<TestRecord>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {TEST_COLS} FROM tests WHERE ?1 IS NULL OR subject = ?1 ORDER BY id DESC LIMIT ?2"
+        ))?;
+        let rows = st.query_map(params![subject, limit as i64], test_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn record_test(&self, id: i64, observations: &Value, verdict: &Value, data_version: Option<i64>) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE tests SET status = 'recorded', observations = ?2, verdict = ?3, data_version = ?4, recorded_at = ?5
+             WHERE id = ?1",
+            params![id, observations.to_string(), verdict.to_string(), data_version, now()],
+        )?;
+        if n == 0 {
+            bail!("no test {id}");
+        }
+        Ok(())
+    }
+
+    pub fn record_run_rules(&self, run_id: i64, rules: &[&str]) -> Result<()> {
+        let mut st = self.conn.prepare("INSERT OR IGNORE INTO run_rules(run_id, rule_id) VALUES (?1, ?2)")?;
+        for r in rules {
+            st.execute(params![run_id, r])?;
+        }
+        Ok(())
+    }
+
+    /// Stored runs that used any of `rules`, with the rules they used from
+    /// that list, newest first.
+    pub fn runs_using(&self, rules: &[String], limit: usize) -> Result<Vec<(RunRecord, Vec<String>)>> {
+        let mut out: Vec<(RunRecord, Vec<String>)> = Vec::new();
+        if rules.is_empty() {
+            return Ok(out);
+        }
+        let marks = vec!["?"; rules.len()].join(",");
+        let mut st = self.conn.prepare(&format!(
+            "SELECT run_id, group_concat(rule_id, ',') FROM run_rules WHERE rule_id IN ({marks})
+             GROUP BY run_id ORDER BY run_id DESC LIMIT {limit}"
+        ))?;
+        let rows: Vec<(i64, String)> = st
+            .query_map(rusqlite::params_from_iter(rules.iter()), |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, list) in rows {
+            if let Some(run) = self.run(id)? {
+                out.push((run, list.split(',').map(str::to_string).collect()));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn add_patch_note(&self, data_version: Option<i64>, title: &str, url: &str, flagged: &Value) -> Result<bool> {
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO patch_notes(data_version, title, url, flagged, read_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![data_version, title, url, flagged.to_string(), now()],
+        )?;
+        Ok(n > 0)
+    }
+
+    pub fn patch_notes(&self, limit: usize) -> Result<Vec<PatchNote>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, data_version, title, url, flagged, read_at FROM patch_notes ORDER BY id DESC LIMIT ?1",
+        )?;
+        let rows = st.query_map(params![limit as i64], |r| {
+            Ok(PatchNote {
+                id: r.get(0)?,
+                data_version: r.get(1)?,
+                title: r.get(2)?,
+                url: r.get(3)?,
+                flagged: json(Some(r.get(4)?))?.unwrap_or(Value::Null),
+                read_at: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn calibration_round_trip() {
+        let s = Store::open_in_memory().unwrap();
+        s.set_rule_override("dot.first_tick", Some(&json!({"status": "measured"}))).unwrap();
+        assert_eq!(s.rule_overrides().unwrap()[0].0, "dot.first_tick");
+        let t = s.create_test("rule", "dot.first_tick", &json!({"steps": []}), Some(1)).unwrap();
+        s.record_test(t, &json!([{"what": "ticks", "value": 7}]), &json!({"verdict": "alternative"}), Some(1)).unwrap();
+        assert_eq!(s.test(t).unwrap().unwrap().status, "recorded");
+        let run = s.record_run("evaluate", &json!({}), Some(1), Some(1), "e", &json!({}), None, None).unwrap();
+        s.record_run_rules(run, &["dot.first_tick", "dot.tick"]).unwrap();
+        let hit = s.runs_using(&["dot.first_tick".into()], 10).unwrap();
+        assert_eq!((hit.len(), hit[0].1.clone()), (1, vec!["dot.first_tick".to_string()]));
+        assert!(s.add_patch_note(Some(1), "Update 41", "https://x", &json!([])).unwrap());
+        assert!(!s.add_patch_note(Some(1), "Update 41", "https://x", &json!([])).unwrap());
+    }
 
     #[test]
     fn builds_jobs_and_runs_round_trip() {
