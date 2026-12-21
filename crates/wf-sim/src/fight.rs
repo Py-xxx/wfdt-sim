@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::rc::Rc;
 use wf_core::{DamageType, Falloff, ReloadStyle, ShotType, TriggerType, Weapon};
 use wf_engine::calc::{calculate, defend, Layers, ResolvedMod, Timing};
+use wf_engine::exalted;
 use wf_engine::rules::RulesUsed;
 use wf_engine::{Build, Location, Part, Statuses, Target};
 
@@ -34,22 +35,30 @@ pub struct Template {
     pub count: u32,
 }
 
-/// A mod whose stacks the fight drives (`mods.sim_triggers`).
+/// A mod or arcane whose stacks the fight drives (`mods.sim_triggers`).
 #[derive(Debug, Clone)]
 pub struct TrackerSpec {
     pub mod_name: String,
     pub trigger: Trigger,
     pub duration: Option<f64>,
     pub max_stacks: u32,
+    /// Chance a trigger grants a stack (Arcane Velocity: 0.9).
+    pub chance: f64,
+    /// All stacks clear after this many Big Critical Hits (Secondary Enervate).
+    pub reset_after_big_crits: Option<u32>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trigger {
     Kill,
     HeadKill,
     Hit,
     HeadHit,
     Reload,
+    /// A hit with at least one critical pellet.
+    Crit,
+    /// A hit that applied this status at least once.
+    Status(DamageType),
 }
 
 impl Trigger {
@@ -61,10 +70,28 @@ impl Trigger {
             "on hit" => Trigger::Hit,
             "on headshot" | "on weak point hit" => Trigger::HeadHit,
             "on reload" | "on reload from empty" => Trigger::Reload,
+            "on critical hit" | "on crit" => Trigger::Crit,
             _ if s.starts_with("on weak point hits") => Trigger::HeadHit,
-            _ => return None,
+            _ => {
+                // "On Heat Status Effect", "On Heat Proc"
+                let rest = s.strip_prefix("on ")?;
+                let name = rest.strip_suffix(" status effect").or_else(|| rest.strip_suffix(" proc"))?;
+                let dt = DamageType::parse_name(name);
+                if matches!(dt, DamageType::Other(_)) {
+                    return None;
+                }
+                Trigger::Status(dt)
+            }
         })
     }
+}
+
+/// What one hit did, for the triggers that follow it.
+#[derive(Debug, Default)]
+struct HitOutcome {
+    crit: bool,
+    big_crits: u32,
+    procs: Vec<DamageType>,
 }
 
 /// Everything a run needs that does not change between runs.
@@ -82,6 +109,8 @@ pub struct Setup {
     /// Attacks that follow a hit (explosions), by parent attack index.
     pub children: BTreeMap<usize, Vec<usize>>,
     pub trackers: Vec<TrackerSpec>,
+    /// The weapon ramps like Peacemaker (`exalted.peacemaker`).
+    pub peacemaker: bool,
     /// Mods with `When Aiming` effects.
     pub aiming_mods: Vec<String>,
 }
@@ -121,6 +150,10 @@ pub struct RunResult {
     pub reloads: u32,
     pub out_of_ammo_at: Option<f64>,
     pub buff_uptime: BTreeMap<String, f64>,
+    /// Time-averaged stack count per driven mod.
+    pub buff_stacks: BTreeMap<String, f64>,
+    /// Enemies pulled by Bind on death (`bind.pull`).
+    pub bind_pulls: u32,
     /// Damage per whole second of the fight.
     pub timeline: Vec<f64>,
     pub trace: Vec<TraceLine>,
@@ -197,6 +230,8 @@ struct Strip {
 struct Unit {
     template: usize,
     spawn_t: f64,
+    /// When the unit started walking from `pos0` (spawn, or a Bind pull).
+    move_t: f64,
     pos0: (f64, f64),
     speed: f64,
     stop: f64,
@@ -228,9 +263,42 @@ struct Dot {
 
 #[derive(Debug, Clone, Default)]
 struct Tracker {
-    stacks: VecDeque<f64>,
+    /// (gained, expires) per stack; untimed stacks expire at infinity.
+    stacks: VecDeque<(f64, f64)>,
     covered_until: f64,
     covered: f64,
+    /// Since when untimed stacks have been up.
+    active_from: Option<f64>,
+    /// Stack-seconds of stacks that are gone.
+    stack_time: f64,
+    big_crits: u32,
+}
+
+impl Tracker {
+    fn expire(&mut self, t: f64) {
+        while let Some(&(from, until)) = self.stacks.front() {
+            if until > t {
+                break;
+            }
+            self.stack_time += until - from;
+            self.stacks.pop_front();
+        }
+    }
+
+    fn drop_oldest(&mut self, t: f64) {
+        if let Some((from, until)) = self.stacks.pop_front() {
+            self.stack_time += until.min(t) - from;
+        }
+    }
+
+    fn clear(&mut self, t: f64) {
+        while !self.stacks.is_empty() {
+            self.drop_oldest(t);
+        }
+        if let Some(from) = self.active_from.take() {
+            self.covered += t - from;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -249,6 +317,11 @@ struct Player {
     fire_accum: f64,
     first_shot: Option<f64>,
     first_reload: Option<f64>,
+    /// Ramping weapons (Peacemaker): shots since the ramp started, and when
+    /// continuous fire began and last fired.
+    ramp_shots: u32,
+    fire_since: f64,
+    last_shot: f64,
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -262,6 +335,7 @@ struct Key {
     stacks: Vec<u32>,
     aiming: bool,
     splash: bool,
+    ramp: u32,
 }
 
 pub struct Run<'a> {
@@ -346,6 +420,20 @@ impl<'a> Run<'a> {
             ended: false,
         };
         r.player.incarnon_form = s.normal_attack.is_some();
+        // Peacemaker starts fully ramped (sustained use) unless the build
+        // says how many bursts it has fired.
+        match s.build.ramp_bursts {
+            None => {
+                r.player.ramp_shots = exalted::PEACEMAKER_RAMP_BURSTS * exalted::PEACEMAKER_BURST_SHOTS;
+                r.player.fire_since = f64::NEG_INFINITY;
+                r.player.last_shot = 0.0;
+            }
+            Some(n) => {
+                r.player.ramp_shots = n.saturating_sub(1) * exalted::PEACEMAKER_BURST_SHOTS;
+                r.player.fire_since = 0.0;
+                r.player.last_shot = f64::NEG_INFINITY;
+            }
+        }
         r
     }
 
@@ -370,7 +458,7 @@ impl<'a> Run<'a> {
         }
         let (x, y) = un.pos0;
         let d0 = (x * x + y * y).sqrt();
-        let travel = (un.speed * (self.t - un.spawn_t).max(0.0)).min((d0 - un.stop).max(0.0));
+        let travel = (un.speed * (self.t - un.move_t).max(0.0)).min((d0 - un.stop).max(0.0));
         if d0 <= 0.0 || travel <= 0.0 {
             return un.pos0;
         }
@@ -469,11 +557,9 @@ impl<'a> Run<'a> {
 
     fn tracker_count(&mut self, i: usize) -> u32 {
         let t = self.t;
-        let q = &mut self.trackers[i].stacks;
-        while q.front().is_some_and(|e| *e <= t) {
-            q.pop_front();
-        }
-        q.len() as u32
+        let tr = &mut self.trackers[i];
+        tr.expire(t);
+        tr.stacks.len() as u32
     }
 
     fn fire_trigger(&mut self, trig: Trigger) {
@@ -483,18 +569,27 @@ impl<'a> Run<'a> {
                 continue;
             }
             self.rules.add("mods.sim_triggers");
+            match &trig {
+                Trigger::Crit => self.rules.add("arcane.on_crit"),
+                Trigger::Status(_) => self.rules.add("arcane.on_status"),
+                _ => {}
+            }
+            if spec.chance < 1.0 && !self.rng.chance(spec.chance) {
+                continue;
+            }
+            let spec = &self.s.trackers[i];
             let expiry = spec.duration.map(|d| self.t + d).unwrap_or(f64::INFINITY);
             let max = spec.max_stacks.max(1) as usize;
             let t = self.t;
             let tr = &mut self.trackers[i];
-            while tr.stacks.front().is_some_and(|e| *e <= t) {
-                tr.stacks.pop_front();
-            }
+            tr.expire(t);
             if tr.stacks.len() >= max {
-                tr.stacks.pop_front();
+                tr.drop_oldest(t);
             }
-            tr.stacks.push_back(expiry);
-            if t >= tr.covered_until {
+            tr.stacks.push_back((t, expiry));
+            if expiry.is_infinite() {
+                tr.active_from.get_or_insert(t);
+            } else if t >= tr.covered_until {
                 tr.covered += expiry - t;
                 tr.covered_until = expiry;
             } else if expiry > tr.covered_until {
@@ -504,7 +599,44 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Triggers that follow a hit's crits and procs. Big Critical Hits
+    /// count toward resets first (Secondary Enervate), then stacks are added.
+    fn after_hit(&mut self, o: &HitOutcome) {
+        if o.big_crits > 0 {
+            for i in 0..self.s.trackers.len() {
+                if let Some(n) = self.s.trackers[i].reset_after_big_crits {
+                    self.rules.add("arcane.enervate");
+                    let tr = &mut self.trackers[i];
+                    tr.big_crits += o.big_crits;
+                    if tr.big_crits >= n {
+                        tr.big_crits = 0;
+                        tr.clear(self.t);
+                    }
+                }
+            }
+        }
+        if o.crit {
+            self.fire_trigger(Trigger::Crit);
+        }
+        let mut seen: Vec<&DamageType> = Vec::new();
+        for dt in &o.procs {
+            if !seen.contains(&dt) {
+                seen.push(dt);
+                self.fire_trigger(Trigger::Status(dt.clone()));
+            }
+        }
+    }
+
     // ------------------------------------------------------------ profiles
+
+    /// Peacemaker bursts fired, for its damage ramp (0 for other weapons).
+    fn ramp_bursts(&self) -> u32 {
+        if self.s.peacemaker {
+            (self.player.ramp_shots / exalted::PEACEMAKER_BURST_SHOTS + 1).min(exalted::PEACEMAKER_RAMP_BURSTS)
+        } else {
+            0
+        }
+    }
 
     fn profile(&mut self, attack: usize, u: usize, part: Part) -> Rc<Profile> {
         self.profile_hit(attack, u, part, false)
@@ -526,6 +658,7 @@ impl<'a> Run<'a> {
             stacks: stacks.clone(),
             aiming: self.s.realism.aiming,
             splash,
+            ramp: self.ramp_bursts(),
         };
         if let Some(p) = self.cache.get(&key) {
             return p.clone();
@@ -536,6 +669,9 @@ impl<'a> Run<'a> {
         }
         for m in &self.s.aiming_mods {
             build.stacks.insert(m.clone(), if self.s.realism.aiming { 1.0 } else { 0.0 });
+        }
+        if self.s.peacemaker {
+            build.ramp_bursts = Some(self.ramp_bursts());
         }
         let report = calculate(&self.s.weapon, &self.s.weapon.attacks[attack], &self.s.mods, &build, &target);
         for id in &report.rules.used {
@@ -622,6 +758,33 @@ impl<'a> Run<'a> {
         self.fire_trigger(Trigger::Kill);
         if part == Some(Part::Head) {
             self.fire_trigger(Trigger::HeadKill);
+        }
+        // Bind: other enemies within 5 m + 1 m per stack are pulled to the body.
+        let t = self.t;
+        let bind =
+            self.units[u].timed.get(&DamageType::Bind).map(|q| q.iter().filter(|e| **e > t).count()).unwrap_or(0);
+        if bind > 0 {
+            self.rules.add("bind.pull");
+            let r = (5.0 + bind as f64).min(15.0);
+            let mut pulled = 0;
+            for v in 0..self.units.len() {
+                if v == u || !self.units[v].alive {
+                    continue;
+                }
+                let q = self.pos(v);
+                if (q.0 - pos.0).hypot(q.1 - pos.1) <= r {
+                    let a = self.rng.f64() * std::f64::consts::TAU;
+                    let d = self.rng.f64();
+                    let un = &mut self.units[v];
+                    un.pos0 = (pos.0 + d * a.cos(), pos.1 + d * a.sin());
+                    un.move_t = t;
+                    pulled += 1;
+                }
+            }
+            if pulled > 0 {
+                self.out.bind_pulls += pulled;
+                self.trace(|| format!("Bind ({bind} stack(s)) pulls {pulled} enemy(ies) within {r:.0} m"));
+            }
         }
         // Blast stacks go off on death.
         let blast = std::mem::take(&mut self.units[u].blast);
@@ -809,7 +972,8 @@ impl<'a> Run<'a> {
     // ------------------------------------------------------------ hits
 
     /// One attack hitting one unit: pellets, crits, damage, procs.
-    fn hit(&mut self, u: usize, p: &Profile, k: f64, part: Part, source: &str, main: bool) {
+    fn hit(&mut self, u: usize, p: &Profile, k: f64, part: Part, source: &str, main: bool) -> HitOutcome {
+        let mut outcome = HitOutcome::default();
         self.rules.add("multishot.distribution");
         // Falloff does not reduce the Condition Overload part of an Adding hit.
         let k = if k < 1.0 { p.falloff_exempt + (1.0 - p.falloff_exempt) * k } else { k };
@@ -824,6 +988,11 @@ impl<'a> Run<'a> {
                 break;
             }
             let ti = self.rng.pick(&p.crit_weights).unwrap_or(0);
+            let tier = p.tier_numbers.get(ti).copied().unwrap_or(0);
+            outcome.crit |= tier >= 1;
+            if tier >= 2 {
+                outcome.big_crits += 1;
+            }
             let l = p.tiers[ti].scaled(k);
             let d = self.apply(u, &l, source);
             dealt += d;
@@ -836,10 +1005,12 @@ impl<'a> Run<'a> {
                 if let Some(i) = self.rng.pick(&p.type_weights) {
                     let dt = p.types[i].clone();
                     self.proc(u, &dt, p, ti, k);
+                    outcome.procs.push(dt);
                 }
             }
             for dt in p.forced.clone() {
                 self.proc(u, &dt, p, ti, k);
+                outcome.procs.push(dt);
             }
             self.check_death(u, Some(part));
         }
@@ -850,6 +1021,7 @@ impl<'a> Run<'a> {
             let line = self.out.trace.pop().expect("just pushed");
             self.out.trace.insert(mark, line);
         }
+        outcome
     }
 
     fn land(&mut self, l: Landing) {
@@ -858,7 +1030,8 @@ impl<'a> Run<'a> {
             let p = self.profile(l.attack, l.unit, l.part);
             let main = l.attack == self.current_attack();
             let source = if main { "direct".to_string() } else { p.attack_name.clone() };
-            self.hit(l.unit, &p, l.falloff, l.part, &source, main);
+            let outcome = self.hit(l.unit, &p, l.falloff, l.part, &source, main);
+            self.after_hit(&outcome);
             self.fire_trigger(Trigger::Hit);
             if l.part == Part::Head {
                 self.fire_trigger(Trigger::HeadHit);
@@ -893,7 +1066,8 @@ impl<'a> Run<'a> {
                     let p = self.profile_hit(c, v, Part::Body, v != l.unit);
                     self.rules.add("body.aoe");
                     let name = p.attack_name.clone();
-                    self.hit(v, &p, k, Part::Body, &name, false);
+                    let o = self.hit(v, &p, k, Part::Body, &name, false);
+                    self.after_hit(&o);
                 }
             }
         }
@@ -974,7 +1148,15 @@ impl<'a> Run<'a> {
         let attack = self.current_attack();
         let p = self.profile(attack, tgt, Part::Body);
         let tm = p.timing.clone();
-        let fr = tm.fire_rate.max(0.01);
+        let mut fr = tm.fire_rate.max(0.01);
+        if self.s.peacemaker {
+            // Fire rate ramps from 25% over 3.5 s of continuous fire and
+            // resets after 2 s without a shot.
+            if t - self.player.last_shot > exalted::PEACEMAKER_FIRE_RATE_RESET {
+                self.player.fire_since = t;
+            }
+            fr *= exalted::peacemaker_fire_rate_share(t - self.player.fire_since);
+        }
         let cost = if tm.ammo_cost > 0.0 { tm.ammo_cost } else { 1.0 };
         let incarnon_form = self.s.normal_attack.is_some() && self.player.incarnon_form;
         if !incarnon_form && tm.magazine.is_some() && self.player.mag + 1e-9 < cost {
@@ -993,6 +1175,8 @@ impl<'a> Run<'a> {
         self.out.rounds_used += if incarnon_form { 0.0 } else { cost };
         self.player.first_shot.get_or_insert(t);
         self.player.spool += 1;
+        self.player.ramp_shots = self.player.ramp_shots.saturating_add(1);
+        self.player.last_shot = t;
         self.player.fire_accum += next;
         self.fire(attack, tgt, t + fire_delay, &tm);
         self.push(t + next, EvKind::Player);
@@ -1177,6 +1361,7 @@ impl<'a> Run<'a> {
                 self.units.push(Unit {
                     template: ti,
                     spawn_t: self.t,
+                    move_t: self.t,
                     pos0: (sc.distance + ox, oy),
                     speed,
                     stop,
@@ -1354,8 +1539,14 @@ impl<'a> Run<'a> {
         o.kills_per_minute = if end > 0.0 { f64::from(o.kills) * 60.0 / end } else { 0.0 };
         for (i, spec) in self.s.trackers.iter().enumerate() {
             let tr = &self.trackers[i];
-            let covered = tr.covered - (tr.covered_until - end).max(0.0);
-            o.buff_uptime.insert(spec.mod_name.clone(), if end > 0.0 { (covered / end).clamp(0.0, 1.0) } else { 0.0 });
+            let mut covered = tr.covered - (tr.covered_until - end).max(0.0);
+            if let Some(from) = tr.active_from {
+                covered += end - from;
+            }
+            let stack_time = tr.stack_time + tr.stacks.iter().map(|(from, until)| until.min(end) - from).sum::<f64>();
+            let share = |x: f64| if end > 0.0 { x / end } else { 0.0 };
+            o.buff_uptime.insert(spec.mod_name.clone(), share(covered).clamp(0.0, 1.0));
+            o.buff_stacks.insert(spec.mod_name.clone(), share(stack_time));
         }
         o.rules = self.rules.ids().collect();
         self.out

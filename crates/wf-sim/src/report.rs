@@ -74,6 +74,11 @@ pub struct SimReport {
     pub accuracy: Spread,
     pub ammo: AmmoReport,
     pub buff_uptime: BTreeMap<String, Spread>,
+    /// Time-averaged stacks per driven mod or arcane.
+    pub buff_stacks: BTreeMap<String, Spread>,
+    /// Enemies Bind pulled to a body, per run (when any were).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bind_pulls: Option<Spread>,
     /// Median damage per second of fight time.
     pub timeline: Vec<f64>,
     /// The first seconds of run 0, event by event.
@@ -164,6 +169,11 @@ pub fn aggregate(
             out_of_ammo_share: dry.len() as f64 / n,
             out_of_ammo_at: (!dry.is_empty()).then(|| Spread::of(dry.iter().copied())),
         },
+        bind_pulls: runs.iter().any(|r| r.bind_pulls > 0).then(|| s(&|r| f64::from(r.bind_pulls))),
+        buff_stacks: buffs
+            .iter()
+            .map(|k| (k.clone(), Spread::of(runs.iter().map(|r| r.buff_stacks.get(k).copied().unwrap_or(0.0)))))
+            .collect(),
         buff_uptime: buffs
             .into_iter()
             .map(|k| {

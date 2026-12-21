@@ -16,6 +16,24 @@ fn number_re() -> &'static Regex {
     })
 }
 
+/// `90% chance for +120% Fire Rate ...`
+fn chance_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)^(\d+(?:\.\d+)?)% chance (?:for|to (?:gain|grant)) (.*)$").unwrap())
+}
+
+/// `Increase Critical Chance by 10%. Resets after ...` (Secondary Enervate).
+fn increase_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)^increase (.+?) by (\d+(?:\.\d+)?)(%?)\.?\s*(.*)$").unwrap())
+}
+
+/// `On Hit: Increase ...`: a condition and its effect on one line.
+fn inline_condition_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^((?:On|While|When) [^:]{1,60}):\s+(\S.*)$").unwrap())
+}
+
 fn color_tag_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"<[A-Z_]+_COLOR>|<LINE_SEPARATOR>").unwrap())
@@ -164,11 +182,34 @@ pub fn parse_rank(lines: &[String]) -> Vec<StatMod> {
     for raw in lines {
         let text = clean_text(raw);
         let mut condition: Option<String> = None;
-        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            if let Some(c) = line.strip_suffix(':') {
+        for full in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            if let Some(c) = full.strip_suffix(':') {
                 condition = Some(c.trim().to_string());
                 continue;
             }
+            let mut line = full.to_string();
+            if let Some(c) = inline_condition_re().captures(&line.clone()) {
+                condition = Some(c[1].to_string());
+                line = c[2].to_string();
+            }
+            let mut chance = None;
+            if let Some(c) = chance_re().captures(&line.clone()) {
+                chance = c[1].parse::<f64>().ok().map(|v| v / 100.0);
+                line = c[2].to_string();
+            }
+            // "Increase Critical Chance by 10%. Resets after 6 ..." reads as
+            // "+10% Critical Chance absolute. Resets after 6 ...".
+            if let Some(c) = increase_re().captures(&line.clone()) {
+                let rest = c[4].trim();
+                line = format!(
+                    "+{}{} {}{}",
+                    &c[2],
+                    &c[3],
+                    &c[1],
+                    if rest.is_empty() { String::new() } else { format!(" absolute. {rest}") }
+                );
+            }
+            let line = line.as_str();
             let Some(caps) = number_re().captures(line) else {
                 continue;
             };
@@ -193,7 +234,8 @@ pub fn parse_rank(lines: &[String]) -> Vec<StatMod> {
                 percent,
                 condition: squad.or_else(|| condition.clone()),
                 qualifier,
-                raw: line.to_string(),
+                raw: full.to_string(),
+                chance,
             });
         }
     }
@@ -249,6 +291,28 @@ mod tests {
         assert_eq!(one("+100% Energy Max").stat, Stat::Energy);
         assert_eq!(one("+100% Energy Max").qualifier, None);
         assert_eq!(one("+50% to Headshot Multiplier").stat, Stat::HeadshotMultiplier);
+    }
+
+    #[test]
+    fn arcane_wording() {
+        let v = parse_rank(&[
+            "On Critical Hit:\r\n90% chance for +120% Fire Rate to Pistols for 9s\r\n+1 Arcane Revive".into(),
+        ]);
+        assert_eq!((v[0].stat.clone(), v[0].value, v[0].chance), (Stat::FireRate, 1.2, Some(0.9)));
+        assert_eq!(v[0].condition.as_deref(), Some("On Critical Hit"));
+        assert_eq!(v[0].qualifier.as_deref(), Some("to Pistols for 9s"));
+        let e = one("On Hit: Increase Critical Chance by 10%. Resets after 6 Big Critical Hit.");
+        assert_eq!((e.stat, e.value, e.condition.as_deref()), (Stat::CritChance, 0.1, Some("On Hit")));
+        assert_eq!(e.qualifier.as_deref(), Some("absolute. Resets after 6 Big Critical Hit."));
+        let c =
+            parse_rank(&["On <DT_FIRE_COLOR>Heat Status Effect:\r\n+12% Damage for 10s. Stacks up to 480%.".into()]);
+        assert_eq!((c[0].stat.clone(), c[0].condition.as_deref()), (Stat::Damage, Some("On Heat Status Effect")));
+        // Irradiate has no stat line: nothing to parse.
+        assert!(parse_rank(&[
+            "On hitting enemies afflicted by 10 stacks of Radiation: Deal 180% of the hit damage to enemies within 7m."
+                .into()
+        ])
+        .is_empty());
     }
 
     #[test]

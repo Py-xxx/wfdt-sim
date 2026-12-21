@@ -12,6 +12,10 @@ Trimmed copies of real source data, captured 2026-12-21, so tests run offline.
   the listed entries were kept; the content of each entry is unchanged.
   Arca Plasmor and Paris were added to `Weapons_data_primary.lua` on
   2026-12-22 for the Condition Overload tests.
+- `ExportRelicArcane_en.json` (added 2026-12-22): six arcanes and one relic
+  from the export's relic and arcane manifest.
+- `wiki/Arcane_data.lua` (added 2026-12-22): the same six arcanes from
+  `Module:Arcane/data`, same source and licence as the other modules.
 - `wiki/Condition Overload (Mechanic).wiki`: the whole wikitext of that
   article (revision 2826494), same source and licence.
 

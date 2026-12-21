@@ -18,6 +18,7 @@ use crate::elements::{self, Contribution};
 use crate::quant;
 use crate::rules::{RulesReport, RulesUsed};
 use crate::target::{Part, Target};
+use crate::{exalted, resolve};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use wf_core::{
@@ -115,7 +116,12 @@ impl Ctx<'_> {
             1.0
         } else {
             self.rules.add("mods.conditional");
-            let cap = f64::from(cond.max_stacks.unwrap_or(1));
+            // Stacks that only end on a reset (Secondary Enervate) have no cap.
+            let cap = if cond.reset_after_big_crits.is_some() {
+                f64::INFINITY
+            } else {
+                f64::from(cond.max_stacks.unwrap_or(1))
+            };
             self.stacks_for(mod_name).clamp(0.0, cap)
         };
         if cond.per_status_type {
@@ -139,6 +145,12 @@ fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
         }
         for s in m.stats.iter().rev() {
             let cond = condition::parse(s);
+            if let Some(kind) = &cond.applies_to {
+                if !resolve::weapon_is(ctx.weapon, kind) {
+                    t.inactive.push(format!("{}: {} (only {kind} weapons)", m.name, s.raw));
+                    continue;
+                }
+            }
             let k = ctx.factor(&m.name, &cond);
             if k == 0.0 {
                 t.inactive.push(format!("{}: {}", m.name, s.raw));
@@ -165,7 +177,14 @@ fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
                 });
                 continue;
             }
-            if apply_stat(ctx, &mut t, &s.stat, v, &m.name) {
+            let applied = if cond.absolute && s.stat == Stat::CritChance {
+                ctx.rules.add("crit.absolute_bonus");
+                t.crit_chance_flat += v;
+                true
+            } else {
+                apply_stat(ctx, &mut t, &s.stat, v, &m.name)
+            };
+            if applied {
                 t.applied.push(Applied {
                     source: m.name.clone(),
                     stat: s.raw.clone(),
@@ -223,6 +242,10 @@ fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
             BuffKind::CritTierUp => {
                 ctx.rules.add("crit.tier_up");
                 t.tier_up += v
+            }
+            BuffKind::FireRate => {
+                ctx.rules.add("timing.fire_rate");
+                t.fire_rate += v
             }
         }
         t.applied.push(Applied { source: label, stat: format!("{:?}", b.kind), value: v, condition: None });
@@ -619,15 +642,39 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
     let aoe = attack.shot_type.as_ref().is_some_and(|s| s.value == ShotType::AoE);
     let mut ctx = Ctx { attack, weapon, build, target, aoe, rules: RulesUsed::default() };
     let mut notes = Vec::new();
-    let t = collect(&mut ctx, mods);
+    let mut t = collect(&mut ctx, mods);
     let timing = timing(&mut ctx, &t);
 
-    // 1. Base damage × ability strength.
+    // 1. Base damage and Ability Strength, as the weapon's ability says.
     let strength = build.ability_strength.unwrap_or(1.0);
-    if build.ability_strength.is_some() {
-        ctx.rules.add("damage.ability_strength");
-    }
-    let base: DamageMap = ctx.attack.damage.iter().map(|(k, v)| (k.clone(), v * strength)).collect();
+    let base_scale = match exalted::scaling(weapon) {
+        exalted::StrengthScaling::BaseMultiplier { rule } => {
+            if build.ability_strength.is_some() {
+                ctx.rules.add(rule);
+            }
+            strength
+        }
+        exalted::StrengthScaling::Peacemaker => {
+            ctx.rules.add("exalted.peacemaker");
+            let pool = exalted::PEACEMAKER_STRENGTH_POOL * strength;
+            t.base_damage += pool;
+            t.applied.push(Applied {
+                source: "Peacemaker".into(),
+                stat: format!("+{:.0}% damage (1.5 × Ability Strength)", pool * 100.0),
+                value: pool,
+                condition: None,
+            });
+            let bursts = build.ramp_bursts.unwrap_or(exalted::PEACEMAKER_RAMP_BURSTS);
+            let ramp = exalted::peacemaker_ramp(bursts);
+            t.weapon_multipliers.push(("Peacemaker ramp".into(), ramp - 1.0));
+            notes.push(format!(
+                "Peacemaker ramp ×{ramp:.3} after {bursts} burst(s){}; fire rate shown at full ramp (it starts at 25% and reaches full after 3.5 s of firing).",
+                if build.ramp_bursts.is_none() { " (sustained use: fully ramped)" } else { "" }
+            ));
+            1.0
+        }
+    };
+    let base: DamageMap = ctx.attack.damage.iter().map(|(k, v)| (k.clone(), v * base_scale)).collect();
     let b = total_damage(&base);
 
     // 3. Physical, Tau and elements, then rounding to 1/32 of base.

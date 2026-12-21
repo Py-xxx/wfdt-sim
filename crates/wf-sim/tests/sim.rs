@@ -83,6 +83,7 @@ impl W {
             id: ItemId::new("/Test/Weapon"),
             name: "Test Weapon".into(),
             slot: s(WeaponSlot::Primary),
+            mods_as: None,
             class: None,
             trigger: Some(s(self.trigger.clone())),
             trigger_modes: vec![],
@@ -117,6 +118,7 @@ impl W {
                     stats: parse_rank(&lines.iter().map(|l| l.to_string()).collect::<Vec<_>>()),
                 })
                 .collect(),
+            mod_count: mods.len(),
             notes: vec![],
         }
     }
@@ -620,4 +622,104 @@ fn braton_incarnon_explosion_is_linked() {
     assert!(r.damage_by_source["Incarnon Form AoE"].median > 0.0, "{:?}", r.damage_by_source.keys());
     assert!(r.rules.used.contains(&"sim.aoe_parent_inferred"));
     assert!(r.notes.iter().any(|n| n.contains("\"Incarnon Form AoE\" follows \"Incarnon Form\"")), "{:?}", r.notes);
+}
+
+// ------------------------------------------------------------ arcanes, Peacemaker, Bind
+
+fn on_secondary(mut r: Resolved) -> Resolved {
+    r.weapon.slot = s(WeaponSlot::Secondary);
+    r
+}
+
+fn sim_with(res: &Resolved, b: &Build, sc: &Scenario, units: &[Enemy]) -> SimReport {
+    simulate_resolved(res, b, units, sc, &opts(5, steady(true))).unwrap()
+}
+
+/// Arcane Velocity: every hit crits, so +120% fire rate is up almost all
+/// the time and the weapon fires about 2.2× as fast.
+#[test]
+fn arcane_velocity_on_crit() {
+    let w = W { cc: 1.0, magazine: 1e6, fire_rate: 2.0, ..W::auto(100.0) };
+    let target = [enemy("Dummy", 1.0, 0.0)];
+    let plain = sim_with(&on_secondary(w.resolved(&[])), &build(), &dummy(30.0), &target);
+    let velocity = [("Arcane Velocity", &["On Critical Hit:\r\n90% chance for +120% Fire Rate to Pistols for 9s"][..])];
+    let fast = sim_with(&on_secondary(w.resolved(&velocity)), &build(), &dummy(30.0), &target);
+    let ratio = fast.burst_dps.median / plain.burst_dps.median;
+    assert!(ratio > 2.1 && ratio < 2.21, "{ratio}");
+    assert!(fast.rules.used.contains(&"arcane.on_crit"));
+    // "to Pistols": no effect on a primary.
+    let primary = sim_with(&w.resolved(&velocity), &build(), &dummy(30.0), &target);
+    assert!(close(primary.burst_dps.median, plain.burst_dps.median, 1e-9));
+}
+
+/// Secondary Enervate: +10% absolute crit chance per hit, all stacks lost
+/// after N Big Critical Hits. Resetting sooner keeps the average lower.
+#[test]
+fn secondary_enervate_builds_and_resets() {
+    let w = W { magazine: 1e6, ..W::auto(100.0) };
+    let target = [enemy("Dummy", 1.0, 0.0)];
+    let enervate = |n: u32| {
+        let line = format!("On Hit: Increase Critical Chance by 10%. Resets after {n} Big Critical Hit.");
+        let res = w.resolved(&[("Secondary Enervate", &[line.as_str()][..])]);
+        sim_with(&res, &build(), &dummy(60.0), &target).burst_dps.median
+    };
+    let plain = sim_with(&w.resolved(&[]), &build(), &dummy(60.0), &target).burst_dps.median;
+    let (one, six) = (enervate(1), enervate(6));
+    assert!(plain < one && one < six, "{plain} {one} {six}");
+    // With crits ×2, the average multiplier stays well under the ×3 of
+    // permanent red crits.
+    assert!(six < 2.5 * plain, "{six} vs {plain}");
+}
+
+/// Cascadia Flare: a forced Heat proc on every hit stacks +12% damage up
+/// to 40 stacks (+480%): direct damage climbs toward ×5.8.
+#[test]
+fn cascadia_flare_stacks_on_heat() {
+    let w = W { forced: vec!["Heat".into()], magazine: 1e6, fire_rate: 10.0, ..W::auto(100.0) };
+    let target = [enemy("Dummy", 1.0, 0.0)];
+    let flare =
+        [("Cascadia Flare", &["On <DT_FIRE_COLOR>Heat Status Effect:\r\n+12% Damage for 10s. Stacks up to 480%."][..])];
+    let r = sim_with(&w.resolved(&flare), &build(), &dummy(20.0), &target);
+    let plain = sim_with(&w.resolved(&[]), &build(), &dummy(20.0), &target);
+    let ratio = r.damage_by_source["direct"].median / plain.damage_by_source["direct"].median;
+    // 40 stacks after 4 s of a 20 s fight.
+    assert!(ratio > 5.0 && ratio < 5.8, "{ratio}");
+    assert!(r.rules.used.contains(&"arcane.on_status"));
+}
+
+/// Peacemaker from a fresh cast: damage ramps over 20 bursts and fire rate
+/// from 25% over 3.5 s; sustained use starts fully ramped.
+#[test]
+fn peacemaker_ramps_from_a_fresh_cast() {
+    let w = W { magazine: 1e6, fire_rate: 10.0, ..W::auto(50.0) };
+    let mut res = w.resolved(&[]);
+    res.weapon.name = "Regulators".into();
+    let target = [enemy("Dummy", 1.0, 0.0)];
+    let warm = sim_with(&res, &build(), &dummy(2.0), &target);
+    let cold = sim_with(&res, &Build { ramp_bursts: Some(1), ..build() }, &dummy(2.0), &target);
+    // Warm: 2 s at full rate ×2.5 damage. Cold: at most ~0.6 of the shots,
+    // each well under ×2.5.
+    assert!(warm.damage_by_source["direct"].median > 4.0 * cold.damage_by_source["direct"].median);
+    assert!(warm.rules.used.contains(&"exalted.peacemaker"));
+}
+
+/// Bind: killing an enemy with Bind status pulls the others within
+/// 5 m + 1 m per stack to its body.
+#[test]
+fn bind_pulls_on_death() {
+    let sc = Scenario {
+        kind: ScenarioKind::Room,
+        enemies: vec![Spawn { unit: "Tank".into(), count: 4, eximus: false }],
+        spread: 5.0,
+        moving: false,
+        duration: 5.0,
+        ..Scenario::single("Tank", 1.0)
+    };
+    let units = [enemy("Tank", 50.0, 0.0)];
+    let bind = W { forced: vec!["Bind".into()], magazine: 1e6, fire_rate: 1.0, ..W::auto(100.0) };
+    let r = sim_with(&bind.resolved(&[]), &build(), &sc, &units);
+    assert!(r.bind_pulls.as_ref().is_some_and(|p| p.p90 >= 1.0), "{:?}", r.bind_pulls);
+    assert!(r.rules.used.contains(&"bind.pull"));
+    let plain = W { magazine: 1e6, fire_rate: 1.0, ..W::auto(100.0) };
+    assert!(sim_with(&plain.resolved(&[]), &build(), &sc, &units).bind_pulls.is_none());
 }

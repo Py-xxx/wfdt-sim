@@ -57,6 +57,14 @@ const PUNCH: &str = "https://wiki.warframe.com/w/Punch_Through?oldid=2833624";
 const FALLOFF: &str = "https://wiki.warframe.com/w/Damage_Falloff?oldid=2779672";
 const OVERGUARD: &str = "https://wiki.warframe.com/w/Overguard?oldid=2826527";
 const CO: &str = "https://wiki.warframe.com/w/Condition_Overload_(Mechanic)?oldid=2826494";
+const POLARITY: &str = "https://wiki.warframe.com/w/Polarity?oldid=2835634";
+const CATALYST: &str = "https://wiki.warframe.com/w/Orokin_Catalyst?oldid=2825405";
+const RAZORWING: &str = "https://wiki.warframe.com/w/Razorwing?oldid=2822521";
+const PEACEMAKER: &str = "https://wiki.warframe.com/w/Peacemaker?oldid=2821492";
+const ENERVATE: &str = "https://wiki.warframe.com/w/Secondary_Enervate?oldid=2822784";
+const VELOCITY: &str = "https://wiki.warframe.com/w/Arcane_Velocity?oldid=2807672";
+const CASCADIA: &str = "https://wiki.warframe.com/w/Cascadia_Flare?oldid=2827729";
+const BIND: &str = "https://wiki.warframe.com/w/Damage/Bind_Damage";
 const NONE: &str = "";
 
 macro_rules! rule {
@@ -70,6 +78,33 @@ macro_rules! rule {
 
 pub static RULES: &[Rule] = &[
     // Base damage and quantization
+    rule!("exalted.razorwing", WikiStated, RAZORWING,
+        "Dex Pixia's base damage is multiplied by Ability Strength, so weapon damage mods multiply with Strength."),
+    rule!("exalted.peacemaker", WikiStated, PEACEMAKER,
+        "Regulators keep a fixed base (50) and add 1.5 × Ability Strength to the base damage bonus, alongside mods like Hornet Strike; each burst of 2 shots adds +7.5% (the first burst included) up to +150% after 20 bursts, multiplying all other bonuses; fire rate ramps from 25% to 100% over 3.5 s of firing and resets after 2 s without a shot.",
+        "The damage ramp resets when Peacemaker ends; the simulator starts it fully ramped unless the build gives ramp_bursts."),
+    rule!("crit.absolute_bonus", WikiStated, ENERVATE,
+        "Secondary Enervate's critical chance is absolute: each stack adds 10 percentage points after relative bonuses."),
+    rule!("arcane.enervate", WikiStated, ENERVATE,
+        "Secondary Enervate gains a stack per hit (a hitscan shot with multishot counts once, an AoE once) and loses all stacks after N Big Critical Hits (orange or red, tier 2+).",
+        "We count Big Critical Hits per pellet; whether several pellets of one shot count once is not stated."),
+    rule!("arcane.on_crit", WikiStated, VELOCITY,
+        "On Critical Hit arcanes roll their chance once per hit that crits; Arcane Velocity's fire rate adds to fire rate mods."),
+    rule!("arcane.on_status", WikiStated, CASCADIA,
+        "On <Status> Effect arcanes (Cascadia Flare) gain one stack per hit that applies that status, however many procs the hit makes; each stack has its own timer, up to the cap (40 for Cascadia Flare)."),
+    rule!("capacity.polarity", WikiStated, POLARITY,
+        "A mod costs its base drain + rank; in a slot of its polarity half that, rounded up; in a slot of another polarity 25% more, rounded up."),
+    rule!("capacity.catalyst", WikiStated, CATALYST,
+        "A weapon at rank 30 with an Orokin Catalyst has 60 mod capacity."),
+    rule!("opt.polarity_slots", Assumed, NONE,
+        "The optimizer treats a weapon's innate polarities as slots it can put any mod in, and counts a Forma for each slot it changes.",
+        "The data lists innate polarities without their slot positions, and mod order decides elements; a build may need a Forma more to keep both."),
+    rule!("opt.screening", Assumed, NONE,
+        "Search screens builds with the hit calculator: health damage per shot × sustained shots per second against the scenario's first enemy, with status stacks estimated as procs per second × 6 s × (1 + status duration), capped at 10, timed mod and arcane effects at full stacks, and reset-on-big-crit arcanes at 5 stacks.",
+        "Only decides which builds reach the simulator; the ranking comes from simulating them."),
+    rule!("bind.pull", WikiStated, BIND,
+        "When an enemy with Bind status dies, other enemies within 5 m + 1 m per Bind stack (15 m at 10) are pulled to its body.",
+        "How close to the body they land is not stated; the simulator puts them within 1 m."),
     rule!("damage.ability_strength", Assumed, NONE,
         "Weapons scaled by an ability (Exalted weapons) multiply base damage by Ability Strength before anything else.",
         "Spec step 1. Which weapons scale, and whether all damage types scale equally, needs a Simulacrum check."),
@@ -345,7 +380,7 @@ pub static RULES: &[Rule] = &[
     rule!("realism.accuracy_range", Assumed, NONE,
         "Hit chance is the preset accuracy up to 15 m, then falls as 15 / distance."),
     rule!("mods.sim_triggers", Assumed, NONE,
-        "On Kill, On Hit, On Headshot, On Weak Point and On Reload stacks are gained by those events, each stack with its own timer; When Aiming is on while firing; other triggers use the build's fixed stacks.",
+        "On Kill, On Hit, On Headshot, On Weak Point, On Reload, On Critical Hit and On <Status> Effect stacks are gained by those events, each stack with its own timer; When Aiming is on while firing; other triggers use the build's fixed stacks.",
         "Some mods refresh all stacks instead; measure Galvanized mods."),
 
 ];

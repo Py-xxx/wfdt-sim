@@ -15,6 +15,11 @@ pub struct Weapon {
     pub id: ItemId,
     pub name: String,
     pub slot: Sourced<WeaponSlot>,
+    /// For Exalted weapons: the slot whose mods and arcanes they take (the
+    /// wiki's `Slot`: Secondary for Dex Pixia and Regulators, Melee for
+    /// Exalted Blade).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mods_as: Option<Sourced<WeaponSlot>>,
     /// Wiki class: Rifle, Shotgun, Bow, Pistol, Exalted Weapon, Nikana, ...
     pub class: Option<Sourced<String>>,
     /// Main trigger (first mode).

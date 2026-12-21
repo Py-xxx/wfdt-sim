@@ -10,9 +10,11 @@ pub const MANIFEST_BASE: &str = "http://content.warframe.com/PublicExport/Manife
 pub const WEAPONS: &str = "ExportWeapons_en.json";
 pub const UPGRADES: &str = "ExportUpgrades_en.json";
 pub const WARFRAMES: &str = "ExportWarframes_en.json";
+/// Relics and arcanes; arcanes are the entries with `levelStats`.
+pub const ARCANES: &str = "ExportRelicArcane_en.json";
 
-/// Manifests this milestone imports.
-pub const NEEDED: [&str; 3] = [WEAPONS, UPGRADES, WARFRAMES];
+/// Manifests the importer reads.
+pub const NEEDED: [&str; 4] = [WEAPONS, UPGRADES, WARFRAMES, ARCANES];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexEntry {
@@ -100,9 +102,11 @@ pub struct ExportBundle {
     pub upgrades: Vec<Value>,
     pub mod_sets: Vec<Value>,
     pub warframes: Vec<Value>,
+    pub arcanes: Vec<Value>,
     pub weapons_loc: String,
     pub upgrades_loc: String,
     pub warframes_loc: String,
+    pub arcanes_loc: String,
 }
 
 impl ExportBundle {
@@ -117,16 +121,23 @@ impl ExportBundle {
         let (weapons_loc, w) = get(WEAPONS)?;
         let (upgrades_loc, u) = get(UPGRADES)?;
         let (warframes_loc, f) = get(WARFRAMES)?;
+        let (arcanes_loc, a) = get(ARCANES)?;
         let bundle = ExportBundle {
             weapons: list(&w, "ExportWeapons"),
             upgrades: list(&u, "ExportUpgrades"),
             mod_sets: list(&u, "ExportModSet"),
             warframes: list(&f, "ExportWarframes"),
+            arcanes: list(&a, "ExportRelicArcane"),
             weapons_loc,
             upgrades_loc,
             warframes_loc,
+            arcanes_loc,
         };
-        if bundle.weapons.is_empty() || bundle.upgrades.is_empty() || bundle.warframes.is_empty() {
+        if bundle.weapons.is_empty()
+            || bundle.upgrades.is_empty()
+            || bundle.warframes.is_empty()
+            || bundle.arcanes.is_empty()
+        {
             bail!("a manifest had no entries; the export format may have changed");
         }
         Ok(bundle)

@@ -38,6 +38,14 @@ pub struct Build {
     /// Melee combo multiplier, for Blood Rush style bonuses.
     #[serde(default)]
     pub combo_multiplier: Option<f64>,
+    /// Arcanes: the weapon's own arcane and Warframe arcanes that affect
+    /// it (Arcane Velocity). Same format as mods; rank defaults to max.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arcanes: Vec<BuildMod>,
+    /// Bursts a ramping weapon has fired (Peacemaker). `None`: fully ramped,
+    /// as in sustained use. The simulator counts bursts itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ramp_bursts: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -47,8 +55,10 @@ pub enum AttackRef {
     Name(String),
 }
 
+/// A mod in a build: `"Serration"`, `{"mod": "Serration", "rank": 5}` or
+/// `{"custom": {...}}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, from = "BuildModIn")]
 pub enum BuildMod {
     Named {
         #[serde(rename = "mod")]
@@ -60,6 +70,31 @@ pub enum BuildMod {
     Custom {
         custom: CustomMod,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum BuildModIn {
+    Plain(String),
+    Named {
+        #[serde(rename = "mod")]
+        name: String,
+        #[serde(default)]
+        rank: Option<u32>,
+    },
+    Custom {
+        custom: CustomMod,
+    },
+}
+
+impl From<BuildModIn> for BuildMod {
+    fn from(m: BuildModIn) -> Self {
+        match m {
+            BuildModIn::Plain(name) => BuildMod::Named { name, rank: None },
+            BuildModIn::Named { name, rank } => BuildMod::Named { name, rank },
+            BuildModIn::Custom { custom } => BuildMod::Custom { custom },
+        }
+    }
 }
 
 impl BuildMod {
@@ -137,4 +172,6 @@ pub enum BuffKind {
     WeakPointDamage,
     /// Chance to raise a crit's tier by one (Vigilante pieces give 0.05 each).
     CritTierUp,
+    /// Adds to fire rate mods (Mesa's passive gives secondaries +15%).
+    FireRate,
 }

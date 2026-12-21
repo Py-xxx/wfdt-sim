@@ -15,9 +15,13 @@ use wf_core::{
     SourceKind, SourceRef, Warframe, Weapon,
 };
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 const SCHEMA_V1: &str = include_str!("schema.sql");
 const SCHEMA_V2: &str = include_str!("schema_v2.sql");
+const SCHEMA_V3: &str = include_str!("schema_v3.sql");
+
+pub mod app;
+pub use app::{Job, JobStatus, RunRecord, SavedBuild};
 
 pub const WIKI_ATTRIBUTION: &str = "Weapon, mod and Warframe data from the WARFRAME Wiki \
 (wiki.warframe.com) data modules, by its contributors, licensed CC BY-SA. \
@@ -64,7 +68,7 @@ pub struct Store {
     conn: Connection,
 }
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
@@ -83,7 +87,28 @@ impl Store {
         Self::init(Connection::open_in_memory()?)
     }
 
+    /// Opens an existing database that this connection can never write to,
+    /// for running SQL other people (or Claude) wrote.
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Store> {
+        use rusqlite::OpenFlags;
+        let conn = Connection::open_with_flags(
+            path.as_ref(),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI,
+        )
+        .with_context(|| format!("opening {} read-only", path.as_ref().display()))?;
+        conn.pragma_update(None, "query_only", "ON")?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        let v: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if v != SCHEMA_VERSION {
+            bail!(
+                "database schema version {v}; this build expects {SCHEMA_VERSION} (open it once read-write to migrate)"
+            );
+        }
+        Ok(Store { conn })
+    }
+
     fn init(conn: Connection) -> Result<Store> {
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         let mut store = Store { conn };
@@ -110,6 +135,12 @@ impl Store {
             let tx = self.conn.transaction()?;
             tx.execute_batch(SCHEMA_V2)?;
             tx.pragma_update(None, "user_version", 2)?;
+            tx.commit()?;
+        }
+        if v < 3 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(SCHEMA_V3)?;
+            tx.pragma_update(None, "user_version", 3)?;
             tx.commit()?;
         }
         Ok(())
@@ -442,6 +473,11 @@ impl Store {
         self.records("SELECT record FROM mods WHERE name = ?1 COLLATE NOCASE ORDER BY id", name)
     }
 
+    /// Every mod of one export type (`SECONDARY`, `PRIMARY`, `MELEE`, ...).
+    pub fn mods_of_type(&self, mod_type: &str) -> Result<Vec<Mod>> {
+        self.records("SELECT record FROM mods WHERE mod_type = ?1 COLLATE NOCASE ORDER BY name, id", mod_type)
+    }
+
     pub fn warframe(&self, id: &ItemId) -> Result<Option<Warframe>> {
         Ok(self.records("SELECT record FROM warframes WHERE id = ?1", id.as_str())?.pop())
     }
@@ -557,6 +593,7 @@ mod tests {
             id: ItemId::new("/Lotus/Weapons/Tenno/Rifle/Rifle"),
             name: "Braton".into(),
             slot: s(WeaponSlot::Primary),
+            mods_as: None,
             class: Some(Sourced::new("Rifle".into(), SourceKind::Wiki)),
             trigger: Some(s(TriggerType::Auto)),
             trigger_modes: vec![TriggerType::Auto],

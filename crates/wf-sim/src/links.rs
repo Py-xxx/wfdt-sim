@@ -102,6 +102,7 @@ mod tests {
             id: wf_core::ItemId::new("/Test"),
             name: "Test".into(),
             slot: s(slot),
+            mods_as: None,
             class: None,
             trigger: None,
             trigger_modes: vec![],

@@ -5,11 +5,13 @@
 //! document is recorded in `field_provenance`; if another source offered a
 //! value that does not agree, a `Conflict` is logged.
 
+mod arcanes;
 mod enemies;
 mod frames;
 mod mods;
 mod weapons;
 
+pub use arcanes::merge_arcanes;
 pub use enemies::merge_enemies;
 pub use frames::merge_frames;
 pub use mods::merge_mods;

@@ -117,8 +117,8 @@ fn resync_only_when_export_hashes_change() {
 
     let r = imported(sync(&mut store, &f, SyncOptions::default()).unwrap());
     assert_eq!(r.data_version.id, 1);
-    assert_eq!(r.changed_export.len(), 3);
-    assert_eq!(r.downloaded.len(), 3 + wiki::all_pages().len());
+    assert_eq!(r.changed_export.len(), export::NEEDED.len());
+    assert_eq!(r.downloaded.len(), export::NEEDED.len() + wiki::all_pages().len());
     f.take_requests();
 
     // Same hashes: one index request, nothing else.
@@ -216,6 +216,37 @@ fn condition_overload_behaviour_per_attack() {
     assert!(braton.co.is_none());
     assert_eq!((braton.co_bonus().behavior, braton.co_bonus().ratio), (CoBehavior::Adding, 1.0));
     assert_eq!(attack("Akarius", "Rocket Detonation").co_bonus().behavior, CoBehavior::None);
+}
+
+/// Arcanes come from the export's relic/arcane manifest (stats per rank)
+/// with the wiki's Type for what they are equipped on.
+#[test]
+fn arcanes_import_like_mods() {
+    let (store, _) = synced();
+    let one = |n: &str| {
+        let v = store.mods_named(n).unwrap();
+        assert_eq!(v.len(), 1, "{n}");
+        v.into_iter().next().unwrap()
+    };
+    let enervate = one("Secondary Enervate");
+    assert_eq!(enervate.arcane.as_deref(), Some("Secondary"));
+    assert_eq!(enervate.mod_type.as_deref(), Some("ARCANE"));
+    assert_eq!(enervate.ranks.len(), 6);
+    let s = &enervate.ranks[5].stats[0];
+    assert_eq!((s.stat.clone(), s.value, s.condition.as_deref()), (Stat::CritChance, 0.1, Some("On Hit")));
+    assert!(s.qualifier.as_deref().unwrap().contains("Resets after 6 Big Critical Hit"));
+
+    let velocity = one("Arcane Velocity");
+    assert_eq!(velocity.arcane.as_deref(), Some("Warframe"));
+    let s = &velocity.ranks[5].stats[0];
+    assert_eq!((s.stat.clone(), s.value, s.chance), (Stat::FireRate, 1.2, Some(0.9)));
+    assert_eq!(velocity.ranks[0].stats[0].value, 0.2);
+
+    let flare = one("Cascadia Flare");
+    assert_eq!(flare.ranks[5].stats[0].condition.as_deref(), Some("On Heat Status Effect"));
+    assert!(store.mods_named("Requiem Eterna Relic").unwrap().is_empty(), "relics are not arcanes");
+    // Ordinary mods are not arcanes.
+    assert!(store.mods_named("Serration").unwrap().iter().all(|m| m.arcane.is_none()));
 }
 
 #[test]

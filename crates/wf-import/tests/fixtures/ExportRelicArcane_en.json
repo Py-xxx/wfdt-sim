@@ -1,0 +1,295 @@
+{
+ "ExportRelicArcane": [
+  {
+   "uniqueName": "/Lotus/Upgrades/CosmeticEnhancers/Defensive/CritChanceOnDamage",
+   "name": "Arcane Avenger",
+   "codexSecret": true,
+   "rarity": "RARE",
+   "levelStats": [
+    {
+     "stats": [
+      "On Damaged:\r\n21% chance for +7.5% Critical Chance for 12s"
+     ]
+    },
+    {
+     "stats": [
+      "On Damaged:\r\n21% chance for +15% Critical Chance for 12s"
+     ]
+    },
+    {
+     "stats": [
+      "On Damaged:\r\n21% chance for +22.5% Critical Chance for 12s"
+     ]
+    },
+    {
+     "stats": [
+      "On Damaged:\r\n21% chance for +30% Critical Chance for 12s\r\n+1 Arcane Revive",
+      "+1 Arcane Revive"
+     ]
+    },
+    {
+     "stats": [
+      "On Damaged:\r\n21% chance for +37.5% Critical Chance for 12s\r\n+1 Arcane Revive",
+      "+1 Arcane Revive"
+     ]
+    },
+    {
+     "stats": [
+      "On Damaged:\r\n21% chance for +45% Critical Chance for 12s\r\n+1 Arcane Revive",
+      "+1 Arcane Revive"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/CosmeticEnhancers/Offensive/GolemArcanePistolSpeedOnCrit",
+   "name": "Arcane Velocity",
+   "codexSecret": true,
+   "rarity": "UNCOMMON",
+   "levelStats": [
+    {
+     "stats": [
+      "On Critical Hit:\r\n90% chance for +20% Fire Rate to Pistols for 9s"
+     ]
+    },
+    {
+     "stats": [
+      "On Critical Hit:\r\n90% chance for +40% Fire Rate to Pistols for 9s"
+     ]
+    },
+    {
+     "stats": [
+      "On Critical Hit:\r\n90% chance for +60% Fire Rate to Pistols for 9s"
+     ]
+    },
+    {
+     "stats": [
+      "On Critical Hit:\r\n90% chance for +80% Fire Rate to Pistols for 9s\r\n+1 Arcane Revive",
+      "+1 Arcane Revive"
+     ]
+    },
+    {
+     "stats": [
+      "On Critical Hit:\r\n90% chance for +100% Fire Rate to Pistols for 9s\r\n+1 Arcane Revive",
+      "+1 Arcane Revive"
+     ]
+    },
+    {
+     "stats": [
+      "On Critical Hit:\r\n90% chance for +120% Fire Rate to Pistols for 9s\r\n+1 Arcane Revive",
+      "+1 Arcane Revive"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/CosmeticEnhancers/Offensive/PrimaryDamageOnKill",
+   "name": "Primary Merciless",
+   "codexSecret": true,
+   "rarity": "RARE",
+   "levelStats": [
+    {
+     "stats": [
+      "On Kill:\r\n+5% Damage for 4s. Stacks up to 12x."
+     ]
+    },
+    {
+     "stats": [
+      "On Kill:\r\n+10% Damage for 4s. Stacks up to 12x."
+     ]
+    },
+    {
+     "stats": [
+      "On Kill:\r\n+15% Damage for 4s. Stacks up to 12x."
+     ]
+    },
+    {
+     "stats": [
+      "On Kill:\r\n+20% Damage for 4s. Stacks up to 12x."
+     ]
+    },
+    {
+     "stats": [
+      "On Kill:\r\n+25% Damage for 4s. Stacks up to 12x."
+     ]
+    },
+    {
+     "stats": [
+      "On Kill:\r\n+30% Damage for 4s. Stacks up to 12x.\r\n+30% Reload Speed",
+      "+30% Reload Speed"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/CosmeticEnhancers/Offensive/RadialDamageOnMaxRadiationStackHit",
+   "name": "Secondary Irradiate",
+   "codexSecret": true,
+   "rarity": "RARE",
+   "levelStats": [
+    {
+     "stats": [
+      "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 80% of the hit damage to enemies within 4.5m."
+     ]
+    },
+    {
+     "stats": [
+      "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 100% of the hit damage to enemies within 5m."
+     ]
+    },
+    {
+     "stats": [
+      "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 120% of the hit damage to enemies within 5.5m."
+     ]
+    },
+    {
+     "stats": [
+      "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 140% of the hit damage to enemies within 6m."
+     ]
+    },
+    {
+     "stats": [
+      "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 160% of the hit damage to enemies within 6.5m."
+     ]
+    },
+    {
+     "stats": [
+      "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 180% of the hit damage to enemies within 7m."
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/CosmeticEnhancers/Offensive/SecondaryCritOnHit",
+   "name": "Secondary Enervate",
+   "codexSecret": true,
+   "rarity": "RARE",
+   "levelStats": [
+    {
+     "stats": [
+      "On Hit: Increase Critical Chance by 10%. Resets after 1 Big Critical Hit."
+     ]
+    },
+    {
+     "stats": [
+      "On Hit: Increase Critical Chance by 10%. Resets after 2 Big Critical Hit."
+     ]
+    },
+    {
+     "stats": [
+      "On Hit: Increase Critical Chance by 10%. Resets after 3 Big Critical Hit."
+     ]
+    },
+    {
+     "stats": [
+      "On Hit: Increase Critical Chance by 10%. Resets after 4 Big Critical Hit."
+     ]
+    },
+    {
+     "stats": [
+      "On Hit: Increase Critical Chance by 10%. Resets after 5 Big Critical Hit."
+     ]
+    },
+    {
+     "stats": [
+      "On Hit: Increase Critical Chance by 10%. Resets after 6 Big Critical Hit."
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/CosmeticEnhancers/Offensive/SecondaryDamageOnHeatProc",
+   "name": "Cascadia Flare",
+   "codexSecret": true,
+   "rarity": "RARE",
+   "levelStats": [
+    {
+     "stats": [
+      "On <DT_FIRE_COLOR>Heat Status Effect:\r\n+2% Damage for 10s. Stacks up to 80%."
+     ]
+    },
+    {
+     "stats": [
+      "On <DT_FIRE_COLOR>Heat Status Effect:\r\n+4% Damage for 10s. Stacks up to 160%."
+     ]
+    },
+    {
+     "stats": [
+      "On <DT_FIRE_COLOR>Heat Status Effect:\r\n+6% Damage for 10s. Stacks up to 240%."
+     ]
+    },
+    {
+     "stats": [
+      "On <DT_FIRE_COLOR>Heat Status Effect:\r\n+8% Damage for 10s. Stacks up to 320%."
+     ]
+    },
+    {
+     "stats": [
+      "On <DT_FIRE_COLOR>Heat Status Effect:\r\n+10% Damage for 10s. Stacks up to 400%."
+     ]
+    },
+    {
+     "stats": [
+      "On <DT_FIRE_COLOR>Heat Status Effect:\r\n+12% Damage for 10s. Stacks up to 480%."
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Types/Game/Projections/T5VoidProjectionImmortalOmniA",
+   "name": "Requiem Eterna Relic",
+   "codexSecret": false,
+   "description": "Holds Requiem Mods and other mysteries.",
+   "relicRewards": [
+    {
+     "rewardName": "/Lotus/StoreItems/Upgrades/Mods/Immortal/ImmortalOneMod",
+     "rarity": "COMMON",
+     "tier": 0,
+     "itemCount": 1
+    },
+    {
+     "rewardName": "/Lotus/StoreItems/Upgrades/Mods/Immortal/ImmortalTwoMod",
+     "rarity": "COMMON",
+     "tier": 0,
+     "itemCount": 1
+    },
+    {
+     "rewardName": "/Lotus/StoreItems/Upgrades/Mods/Immortal/ImmortalThreeMod",
+     "rarity": "COMMON",
+     "tier": 0,
+     "itemCount": 1
+    },
+    {
+     "rewardName": "/Lotus/StoreItems/Upgrades/Mods/Immortal/ImmortalFourMod",
+     "rarity": "COMMON",
+     "tier": 0,
+     "itemCount": 1
+    },
+    {
+     "rewardName": "/Lotus/StoreItems/Upgrades/Mods/Immortal/ImmortalFiveMod",
+     "rarity": "COMMON",
+     "tier": 0,
+     "itemCount": 1
+    },
+    {
+     "rewardName": "/Lotus/StoreItems/Upgrades/Mods/Immortal/ImmortalSixMod",
+     "rarity": "COMMON",
+     "tier": 0,
+     "itemCount": 1
+    },
+    {
+     "rewardName": "/Lotus/StoreItems/Upgrades/Mods/Immortal/ImmortalSevenMod",
+     "rarity": "COMMON",
+     "tier": 0,
+     "itemCount": 1
+    },
+    {
+     "rewardName": "/Lotus/StoreItems/Upgrades/Mods/Immortal/ImmortalEightMod",
+     "rarity": "COMMON",
+     "tier": 0,
+     "itemCount": 1
+    }
+   ]
+  }
+ ]
+}

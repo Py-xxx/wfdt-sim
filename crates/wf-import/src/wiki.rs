@@ -20,6 +20,7 @@ pub const WEAPON_PAGES: [&str; 8] = [
 ];
 pub const MODS_PAGE: &str = "Module:Mods/data";
 pub const WARFRAMES_PAGE: &str = "Module:Warframes/data";
+pub const ARCANES_PAGE: &str = "Module:Arcane/data";
 /// Enemy modules, one per faction. Milestone 3 imports Grineer only.
 pub const ENEMY_PAGES: [&str; 1] = ["Module:Enemies/data/grineer"];
 
@@ -27,6 +28,7 @@ pub fn all_pages() -> Vec<&'static str> {
     let mut v = WEAPON_PAGES.to_vec();
     v.push(MODS_PAGE);
     v.push(WARFRAMES_PAGE);
+    v.push(ARCANES_PAGE);
     v.extend(ENEMY_PAGES);
     v.push(crate::co::CO_PAGE);
     v
@@ -167,6 +169,7 @@ pub struct WikiBundle {
     pub mods: Vec<WikiEntry>,
     pub mod_sets: Vec<WikiEntry>,
     pub frames: Vec<WikiEntry>,
+    pub arcanes: Vec<WikiEntry>,
     pub enemies: Vec<WikiEntry>,
     /// Rows of the Condition Overload (Mechanic) attack catalog.
     pub co_rows: Vec<crate::co::CoRow>,
@@ -206,6 +209,9 @@ impl WikiBundle {
         for group in ["Warframes", "Archwings", "Necramechs"] {
             entries(WARFRAMES_PAGE, Some(group), &v[group], &mut b.frames, rev);
         }
+        let (rev, src) = docs.get(ARCANES_PAGE).with_context(|| format!("missing wiki page {ARCANES_PAGE}"))?;
+        let v = eval_module(ARCANES_PAGE, src)?;
+        entries(ARCANES_PAGE, Some("Arcanes"), &v["Arcanes"], &mut b.arcanes, rev);
         for page in ENEMY_PAGES {
             let (rev, src) = docs.get(page).with_context(|| format!("missing wiki page {page}"))?;
             let v = eval_module(page, src)?;

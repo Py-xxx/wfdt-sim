@@ -104,6 +104,11 @@ fn wiki_slot(w: &Value) -> Option<WeaponSlot> {
     if string(w, "Class").is_some_and(|c| c.to_ascii_lowercase().contains("exalted")) {
         return Some(WeaponSlot::Exalted);
     }
+    wiki_listed_slot(w)
+}
+
+/// The wiki's `Slot` as written, even for Exalted weapons.
+fn wiki_listed_slot(w: &Value) -> Option<WeaponSlot> {
     let slot = string(w, "Slot")?;
     Some(match slot.to_ascii_lowercase().as_str() {
         "primary" => WeaponSlot::Primary,
@@ -338,6 +343,11 @@ fn build_weapon(
         slot_c.push((s, wv.and_then(wiki_slot)));
     }
     let slot = ctx.pick_or(K, id, "slot", slot_c, any_src, WeaponSlot::Other("Unknown".into()));
+    let mods_as = if *slot == WeaponSlot::Exalted {
+        ws.and_then(|s| ctx.pick(K, id, "mods_as", vec![(s, wv.and_then(wiki_listed_slot))]))
+    } else {
+        None
+    };
 
     let class = ws.and_then(|s| ctx.pick(K, id, "class", vec![(s, wv.and_then(|w| string(w, "Class")))]));
 
@@ -433,6 +443,7 @@ fn build_weapon(
         id: id.clone(),
         name,
         slot,
+        mods_as,
         class,
         trigger,
         trigger_modes,

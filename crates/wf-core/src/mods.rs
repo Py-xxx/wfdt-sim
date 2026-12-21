@@ -35,6 +35,10 @@ pub struct Mod {
     pub description: Option<String>,
     /// One entry per rank, 0..=max_rank.
     pub ranks: Vec<ModRank>,
+    /// For arcanes: what they are equipped on, as the wiki names it
+    /// (`Secondary`, `Primary`, `Melee`, `Warframe`, ...). `None` for mods.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arcane: Option<String>,
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
@@ -73,6 +77,10 @@ pub struct StatMod {
     /// condition parsing is modelled in Milestone 2.
     pub qualifier: Option<String>,
     pub raw: String,
+    /// Chance the effect happens when its condition fires (Arcane Velocity's
+    /// `90% chance for ...`); `None` means always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chance: Option<f64>,
 }
 
 /// Stats a mod can change. Text that does not match a known stat is kept

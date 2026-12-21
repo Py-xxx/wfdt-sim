@@ -16,6 +16,15 @@ pub struct Condition {
     pub per_status_type: bool,
     /// Scales with (combo multiplier − 1), like Blood Rush.
     pub combo_scaled: bool,
+    /// Chance the trigger grants the effect (Arcane Velocity: 0.9).
+    pub chance: Option<f64>,
+    /// Added after relative bonuses (Secondary Enervate's critical chance).
+    pub absolute: bool,
+    /// Stacks clear after this many Big Critical Hits (Secondary Enervate).
+    pub reset_after_big_crits: Option<u32>,
+    /// Only for this weapon kind (`to Pistols`): primary, secondary, melee,
+    /// or a class like rifle, shotgun, bow.
+    pub applies_to: Option<String>,
 }
 
 impl Condition {
@@ -49,6 +58,33 @@ pub fn parse(stat: &StatMod) -> Condition {
     }
     if let Some(n) = number_after(&lower, "stacks up to ", "x") {
         c.max_stacks = Some(n as u32);
+    } else if let Some(cap) = number_after(&lower, "stacks up to ", "%") {
+        // Cascadia Flare: "+12% Damage ... Stacks up to 480%" is 40 stacks.
+        let per = stat.value.abs() * 100.0;
+        if per > 0.0 {
+            c.max_stacks = Some((cap / per).round() as u32);
+        }
+    }
+    c.chance = stat.chance;
+    if lower.starts_with("absolute") {
+        c.absolute = true;
+    }
+    if let Some(n) = number_after(&lower, "resets after ", " big critical hit") {
+        c.reset_after_big_crits = Some(n as u32);
+    }
+    for (word, kind) in [
+        ("to pistols", "secondary"),
+        ("to secondary", "secondary"),
+        ("to primary", "primary"),
+        ("to rifles", "rifle"),
+        ("to shotguns", "shotgun"),
+        ("to bows", "bow"),
+        ("to melee", "melee"),
+    ] {
+        if lower.starts_with(word) || lower.contains(&format!(" {word}")) {
+            c.applies_to = Some(kind.to_string());
+            break;
+        }
     }
     // A duration alone means the effect is triggered by something the text
     // names elsewhere; keep it conditional.
@@ -96,6 +132,21 @@ mod tests {
         assert!(c[0].per_status_type);
         assert_eq!(c[0].max_stacks, Some(3));
         assert_eq!(c[0].duration, Some(14.0));
+    }
+
+    #[test]
+    fn arcanes() {
+        let v = cond(&["On Critical Hit:\r\n90% chance for +120% Fire Rate to Pistols for 9s"]);
+        assert_eq!(
+            (v[0].trigger.as_deref(), v[0].chance, v[0].duration),
+            (Some("On Critical Hit"), Some(0.9), Some(9.0))
+        );
+        assert_eq!(v[0].applies_to.as_deref(), Some("secondary"));
+        let e = cond(&["On Hit: Increase Critical Chance by 10%. Resets after 6 Big Critical Hit."]);
+        assert!(e[0].absolute);
+        assert_eq!((e[0].reset_after_big_crits, e[0].max_stacks), (Some(6), None));
+        let f = cond(&["On <DT_FIRE_COLOR>Heat Status Effect:\r\n+12% Damage for 10s. Stacks up to 480%."]);
+        assert_eq!((f[0].max_stacks, f[0].duration), (Some(40), Some(10.0)));
     }
 
     #[test]

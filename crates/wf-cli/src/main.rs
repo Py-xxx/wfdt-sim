@@ -365,6 +365,9 @@ fn print_sim(r: &SimReport) {
     }
     for (k, v) in &r.buff_uptime {
         println!("uptime {:<10} {}", k, spread(v));
+        if let Some(st) = r.buff_stacks.get(k) {
+            println!("  avg stacks      {}", spread(st));
+        }
     }
     if !r.timeline.is_empty() {
         let t: Vec<String> = r.timeline.iter().take(20).map(|d| num1(*d)).collect();

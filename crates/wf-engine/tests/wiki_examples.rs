@@ -90,6 +90,7 @@ impl W {
             id: ItemId::new("/Test/Weapon"),
             name: "Test Weapon".into(),
             slot: s(self.slot.clone()),
+            mods_as: None,
             class: None,
             trigger: None,
             trigger_modes: vec![],
@@ -709,4 +710,55 @@ fn condition_overload_feeds_dots() {
     let with = galvanized(&w, Build::default(), two_statuses());
     within(with.status.dots[0].per_proc / base.status.dots[0].per_proc, 1.8, 0.005);
     assert!(with.rules.used.contains(&"co.dots"));
+}
+
+// ------------------------------------------------------------ Peacemaker
+
+/// Peacemaker's worked example: maxed Intensify (+30% Strength), Hornet
+/// Strike (+220%), Convulsion (+90% Electricity), 8th burst:
+/// 50 × (1 + 150% × 8/20) × (1 + 1.5 × 1.3 + 2.2) × (1 + 0.9) = 782.8.
+/// The engine also rounds each damage type to 1/32 of base (Electricity
+/// 45 → 45.3125), which the example skips: 785.375, 0.33% above.
+#[test]
+fn peacemaker_example() {
+    let w = W::new(&[(Impact, 25.0), (Puncture, 12.5), (Slash, 12.5)]).crit(0.0, 3.0);
+    let mut weapon = w.build();
+    weapon.name = "Regulators".into();
+    let build = Build { ability_strength: Some(1.3), ramp_bursts: Some(8), ..Default::default() };
+    let mods = [m("Hornet Strike", &["+220% Damage"]), m("Convulsion", &["+90% Electricity"])];
+    let r = calculate(&weapon, &weapon.attacks[0], &mods, &build, &Target::default());
+    exact(r.expected.per_pellet.health, (50.0 / 32.0) * 61.0 * 1.6 * 5.15);
+    within(r.expected.per_pellet.health, 782.8, 0.004);
+    assert!(r.rules.used.contains(&"exalted.peacemaker"));
+    assert!(!r.rules.used.contains(&"damage.ability_strength"), "Regulators do not multiply base by Strength");
+
+    // Fully ramped when the build does not say: ×2.5.
+    let full = calculate(
+        &weapon,
+        &weapon.attacks[0],
+        &mods,
+        &Build { ability_strength: Some(1.3), ..Default::default() },
+        &Target::default(),
+    );
+    exact(full.expected.per_pellet.health / r.expected.per_pellet.health, 2.5 / 1.6);
+}
+
+/// Razorwing: Dex Pixia's base × Ability Strength, so Hornet Strike
+/// multiplies with it (wiki-stated, not the generic assumption).
+#[test]
+fn razorwing_multiplies_base() {
+    let w = W::new(&[(Impact, 16.0), (Puncture, 16.0), (Slash, 128.0)]).crit(0.0, 2.0);
+    let mut weapon = w.build();
+    weapon.name = "Dex Pixia".into();
+    let mods = [m("Hornet Strike", &["+220% Damage"])];
+    let b1 = calculate(&weapon, &weapon.attacks[0], &mods, &Build::default(), &Target::default());
+    let b2 = calculate(
+        &weapon,
+        &weapon.attacks[0],
+        &mods,
+        &Build { ability_strength: Some(2.0), ..Default::default() },
+        &Target::default(),
+    );
+    exact(b2.expected.per_pellet.health, 2.0 * b1.expected.per_pellet.health);
+    assert!(b2.rules.used.contains(&"exalted.razorwing"));
 }

@@ -53,8 +53,17 @@ pub fn simulate(
     opts: &SimOptions,
 ) -> Result<SimReport, String> {
     let resolved = resolve(catalog, build)?;
-    let mut units = Vec::new();
     let mut notes = resolved.notes.clone();
+    let (units, unit_notes) = lookup_units(enemies, scenario)?;
+    notes.extend(unit_notes);
+    let mut report = simulate_resolved(&resolved, build, &units, scenario, opts)?;
+    report.notes.splice(0..0, notes);
+    Ok(report)
+}
+
+/// The scenario's enemies, one per spawn entry, with notes on ambiguous names.
+pub fn lookup_units(enemies: &dyn EnemyCatalog, scenario: &Scenario) -> Result<(Vec<Enemy>, Vec<String>), String> {
+    let (mut units, mut notes) = (Vec::new(), Vec::new());
     for s in &scenario.enemies {
         let mut found = enemies.enemies(&s.unit);
         if found.is_empty() {
@@ -65,9 +74,7 @@ pub fn simulate(
         }
         units.push(found.remove(0));
     }
-    let mut report = simulate_resolved(&resolved, build, &units, scenario, opts)?;
-    report.notes.splice(0..0, notes);
-    Ok(report)
+    Ok((units, notes))
 }
 
 /// Simulates with the weapon, mods and enemies already looked up; `units`
@@ -149,7 +156,13 @@ pub fn simulate_resolved(
                         mod_name: m.name.clone(),
                         trigger: t,
                         duration: c.duration,
-                        max_stacks: c.max_stacks.unwrap_or(1),
+                        max_stacks: if c.reset_after_big_crits.is_some() {
+                            u32::MAX
+                        } else {
+                            c.max_stacks.unwrap_or(1)
+                        },
+                        chance: c.chance.unwrap_or(1.0),
+                        reset_after_big_crits: c.reset_after_big_crits,
                     });
                 }
                 None => {
@@ -178,6 +191,7 @@ pub fn simulate_resolved(
         normal_attack,
         children,
         trackers,
+        peacemaker: wf_engine::exalted::scaling(&resolved.weapon) == wf_engine::exalted::StrengthScaling::Peacemaker,
         aiming_mods,
     };
     let n = opts.runs.max(1);

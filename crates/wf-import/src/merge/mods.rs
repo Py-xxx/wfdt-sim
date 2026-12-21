@@ -225,6 +225,7 @@ pub fn merge_mods(
                 .unwrap_or(false),
             description: wv.and_then(|w| string(w, "Description")).or_else(|| e.and_then(|e| string(e, "description"))),
             ranks,
+            arcane: None,
             extra,
             id,
         }

@@ -2,7 +2,7 @@
 
 use crate::export::{self, ExportBundle, IndexEntry};
 use crate::fetch::{fnv1a, Fetcher};
-use crate::merge::{merge_enemies, merge_frames, merge_mods, merge_weapons, Ctx, Merged};
+use crate::merge::{merge_arcanes, merge_enemies, merge_frames, merge_mods, merge_weapons, Ctx, Merged};
 use crate::wiki::{self, WikiBundle};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
@@ -46,7 +46,8 @@ pub fn merge_all(ex: &ExportBundle, wk: &WikiBundle) -> Merged {
     let mut records = Vec::new();
     let mut weapons = merge_weapons(&mut ctx, &ex.weapons, &ex.weapons_loc, &wk.weapons, &mut records);
     crate::co::apply(&mut ctx, &mut weapons, &wk.co_rows, &wk.co_locator);
-    let mods = merge_mods(&mut ctx, &ex.upgrades, &ex.mod_sets, &ex.upgrades_loc, &wk.mods, &mut records);
+    let mut mods = merge_mods(&mut ctx, &ex.upgrades, &ex.mod_sets, &ex.upgrades_loc, &wk.mods, &mut records);
+    mods.extend(merge_arcanes(&mut ctx, &ex.arcanes, &ex.arcanes_loc, &wk.arcanes, &mut records));
     let warframes = merge_frames(&mut ctx, &ex.warframes, &ex.warframes_loc, &wk.frames, &mut records);
     let enemies = merge_enemies(&mut ctx, &wk.enemies, &mut records);
     Merged { weapons, mods, warframes, enemies, ctx, source_records: records }

@@ -7,6 +7,7 @@ pub mod build;
 pub mod calc;
 pub mod condition;
 pub mod elements;
+pub mod exalted;
 pub mod quant;
 pub mod resolve;
 pub mod rules;

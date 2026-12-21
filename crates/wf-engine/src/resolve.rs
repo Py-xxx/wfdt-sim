@@ -18,7 +18,10 @@ pub trait Catalog {
 pub struct Resolved {
     pub weapon: Weapon,
     pub attack_index: usize,
+    /// Mods in slot order, then arcanes.
     pub mods: Vec<ResolvedMod>,
+    /// How many of `mods` are mods (the rest are arcanes).
+    pub mod_count: usize,
     pub notes: Vec<String>,
 }
 
@@ -43,8 +46,14 @@ pub fn resolve(catalog: &dyn Catalog, build: &Build) -> Result<Resolved, String>
     for m in &build.mods {
         mods.push(match m {
             BuildMod::Named { name, rank } => {
-                let candidates = catalog.mods(name);
-                let chosen = pick_mod(&weapon, candidates).ok_or_else(|| format!("no mod named {name:?}"))?;
+                let candidates: Vec<Mod> = catalog.mods(name).into_iter().filter(|m| m.arcane.is_none()).collect();
+                let chosen = pick_mod(&weapon, candidates).ok_or_else(|| {
+                    if catalog.mods(name).iter().any(|m| m.arcane.is_some()) {
+                        format!("{name:?} is an arcane: list it under \"arcanes\", not \"mods\"")
+                    } else {
+                        format!("no mod named {name:?}")
+                    }
+                })?;
                 let max = chosen.ranks.len().saturating_sub(1) as u32;
                 let r = rank.unwrap_or(max);
                 if r > max {
@@ -59,7 +68,84 @@ pub fn resolve(catalog: &dyn Catalog, build: &Build) -> Result<Resolved, String>
             }
         });
     }
-    Ok(Resolved { weapon, attack_index, mods, notes })
+    let mod_count = mods.len();
+    let (mut weapon_arcanes, mut frame_arcanes) = (0, 0);
+    for a in &build.arcanes {
+        let r = match a {
+            BuildMod::Named { name, rank } => {
+                let found: Vec<Mod> = catalog.mods(name).into_iter().filter(|m| m.arcane.is_some()).collect();
+                let chosen = found.into_iter().next().ok_or_else(|| format!("no arcane named {name:?}"))?;
+                let on = chosen.arcane.clone().unwrap_or_default();
+                if on.eq_ignore_ascii_case("warframe") {
+                    frame_arcanes += 1;
+                } else {
+                    if !arcane_fits(&weapon, &on) {
+                        return Err(format!("{} is a {on} arcane; it does not fit {}", chosen.name, weapon.name));
+                    }
+                    weapon_arcanes += 1;
+                }
+                let max = chosen.ranks.len().saturating_sub(1) as u32;
+                let r = rank.unwrap_or(max).min(max);
+                let raw = chosen.ranks.get(r as usize).map(|x| x.raw.clone()).unwrap_or_default();
+                let stats = parse_rank(&raw);
+                if stats.iter().all(|s| matches!(s.stat, wf_core::Stat::Unparsed(_))) {
+                    notes.push(format!(
+                        "{}: no effect the engine models yet ({})",
+                        chosen.name,
+                        raw.join(" ").replace(['\r', '\n'], " ")
+                    ));
+                }
+                ResolvedMod { name: chosen.name.clone(), rank: Some(r), stats }
+            }
+            BuildMod::Custom { custom } => {
+                ResolvedMod { name: custom.name.clone(), rank: None, stats: parse_rank(&custom.lines) }
+            }
+        };
+        mods.push(r);
+    }
+    if weapon_arcanes > 1 {
+        return Err(format!("a weapon takes one arcane; the build lists {weapon_arcanes}"));
+    }
+    if frame_arcanes > 2 {
+        return Err(format!("a Warframe takes two arcanes; the build lists {frame_arcanes}"));
+    }
+    Ok(Resolved { weapon, attack_index, mods, mod_count, notes })
+}
+
+/// The slot whose mods and arcanes a weapon takes: its own, or for Exalted
+/// weapons the wiki's Slot (Dex Pixia and Regulators take secondary mods).
+pub fn mod_slot(weapon: &Weapon) -> WeaponSlot {
+    match (&*weapon.slot, &weapon.mods_as) {
+        (WeaponSlot::Exalted, Some(s)) => s.value.clone(),
+        (s, _) => s.clone(),
+    }
+}
+
+/// Whether a weapon is of a kind an effect names: `primary`, `secondary`,
+/// `melee`, or its class (`rifle`, `shotgun`, `bow`, `pistol`, ...).
+pub fn weapon_is(weapon: &Weapon, kind: &str) -> bool {
+    let kind = kind.to_ascii_lowercase();
+    let slot = match mod_slot(weapon) {
+        WeaponSlot::Primary => "primary",
+        WeaponSlot::Secondary => "secondary",
+        WeaponSlot::Melee => "melee",
+        _ => "",
+    };
+    let class = weapon.class.as_ref().map(|c| c.value.to_ascii_lowercase()).unwrap_or_default();
+    kind == slot || (!class.is_empty() && class.contains(&kind)) || (kind == "pistol" && slot == "secondary")
+}
+
+/// Whether an arcane for `on` (the wiki's Type) fits this weapon.
+pub fn arcane_fits(weapon: &Weapon, on: &str) -> bool {
+    match on.to_ascii_lowercase().as_str() {
+        "primary" => mod_slot(weapon) == WeaponSlot::Primary,
+        "secondary" => mod_slot(weapon) == WeaponSlot::Secondary,
+        "melee" => mod_slot(weapon) == WeaponSlot::Melee,
+        "shotgun" | "bow" => weapon_is(weapon, on),
+        "kitgun" => weapon.compat_tags.iter().any(|t| t.contains("KITGUN")) || weapon.name.contains("Kitgun"),
+        "zaw" => weapon.compat_tags.iter().any(|t| t.contains("ZAW")),
+        _ => false,
+    }
 }
 
 fn pick_attack(weapon: &Weapon, build: &Build) -> Result<usize, String> {
@@ -89,7 +175,7 @@ fn pick_attack(weapon: &Weapon, build: &Build) -> Result<usize, String> {
     }
 }
 
-fn slot_mod_type(slot: &WeaponSlot) -> Option<&'static str> {
+pub fn slot_mod_type(slot: &WeaponSlot) -> Option<&'static str> {
     Some(match slot {
         WeaponSlot::Primary => "PRIMARY",
         WeaponSlot::Secondary => "SECONDARY",
@@ -103,7 +189,7 @@ fn slot_mod_type(slot: &WeaponSlot) -> Option<&'static str> {
 /// Among mods sharing a name, picks the one a player would equip on this
 /// weapon: the right slot type, not Flawed, not a beginner/expert copy.
 pub fn pick_mod(weapon: &Weapon, mut candidates: Vec<Mod>) -> Option<Mod> {
-    if let Some(t) = slot_mod_type(&weapon.slot) {
+    if let Some(t) = slot_mod_type(&mod_slot(weapon)) {
         let fits: Vec<Mod> = candidates
             .iter()
             .filter(|m| m.mod_type.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(t)))
