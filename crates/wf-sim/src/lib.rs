@@ -7,6 +7,7 @@
 //! change. Every rule used, from both layers, is listed in the report.
 
 pub mod fight;
+pub mod links;
 pub mod profile;
 pub mod report;
 pub mod rng;
@@ -19,7 +20,6 @@ pub use scenario::{Preset, Realism, RealismInput, Scenario, ScenarioKind, Spawn}
 
 use fight::{Run, Setup, Template, TrackerSpec, Trigger};
 use rayon::prelude::*;
-use std::collections::BTreeMap;
 use wf_core::{AttackForm, Enemy};
 use wf_engine::rules::RulesUsed;
 use wf_engine::{condition, resolve, Build, Catalog, Resolved};
@@ -110,11 +110,15 @@ pub fn simulate_resolved(
     } else {
         None
     };
-    let mut children: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (i, a) in weapon.attacks.iter().enumerate() {
-        if let Some(p) = a.parent {
-            if let Some(pi) = weapon.attacks.iter().position(|x| x.index == p) {
-                children.entry(pi).or_default().push(i);
+    let (children, link_notes) = links::children(&weapon);
+    // Only links that matter for this fight: from an attack the player uses.
+    let used: Vec<usize> = [Some(main_attack), normal_attack].into_iter().flatten().collect();
+    for &p in &used {
+        for &c in children.get(&p).into_iter().flatten() {
+            if weapon.attacks[c].parent.is_none() {
+                rules.add("sim.aoe_parent_inferred");
+                let a = &weapon.attacks[c].name;
+                notes.extend(link_notes.iter().filter(|n| n.contains(&format!("\"{a}\" follows"))).cloned());
             }
         }
     }

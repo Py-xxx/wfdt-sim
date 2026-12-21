@@ -602,3 +602,22 @@ fn missing_enemy_is_an_error() {
     let e = simulate(&f, &f, &b, &sc, &SimOptions::default()).unwrap_err();
     assert!(e.contains("Nobody"));
 }
+
+/// Braton's "Incarnon Form AoE" has no parent in the wiki data; the
+/// simulator links it to "Incarnon Form" by name, so it goes off where
+/// Incarnon shots land, and says so.
+#[test]
+fn braton_incarnon_explosion_is_linked() {
+    let f = fixtures();
+    let b: Build = serde_json::from_str(r#"{"weapon": "Braton", "incarnon": true}"#).unwrap();
+    let sc: Scenario = serde_json::from_str(
+        r#"{"kind": "room", "level": 10, "duration": 20, "spread": 1, "moving": false,
+            "enemies": [{"unit": "Lancer", "count": 4}]}"#,
+    )
+    .unwrap();
+    let o = SimOptions { runs: 5, realism: Realism::preset(Preset::Perfect), ..Default::default() };
+    let r = simulate(&f, &f, &b, &sc, &o).unwrap();
+    assert!(r.damage_by_source["Incarnon Form AoE"].median > 0.0, "{:?}", r.damage_by_source.keys());
+    assert!(r.rules.used.contains(&"sim.aoe_parent_inferred"));
+    assert!(r.notes.iter().any(|n| n.contains("\"Incarnon Form AoE\" follows \"Incarnon Form\"")), "{:?}", r.notes);
+}
