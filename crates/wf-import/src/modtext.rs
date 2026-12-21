@@ -1,0 +1,210 @@
+//! Parses the Public Export's mod rank text (`+165% Damage`,
+//! `On Kill:\r\n+30% Multishot for 20s. Stacks up to 4x.`) into stats.
+//! Lines that carry no number are kept only as raw text; numeric lines with
+//! an unknown stat name become `Stat::Unparsed`.
+
+use regex::Regex;
+use std::sync::OnceLock;
+use wf_core::num::clean_f32_noise;
+use wf_core::{DamageType, Stat, StatMod};
+
+fn number_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^(?:(Squad receives)\s+)?([+-]\d+(?:\.\d+)?)(%|m\b|s\b)?\s*(?:to\s+)?(.*)$").unwrap())
+}
+
+fn color_tag_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"<[A-Z_]+_COLOR>|<LINE_SEPARATOR>").unwrap())
+}
+
+/// Known stat phrases; matched longest first so `Critical Damage` wins over `Damage`.
+const PHRASES: &[(&str, fn() -> Stat)] = &[
+    ("Heavy Attack Wind Up Speed", || Stat::HeavyAttackWindUp),
+    ("Shield Recharge Delay", || Stat::ShieldRechargeDelay),
+    ("Weak Point Critical Chance", || Stat::WeakPointCritChance),
+    ("Final Status Chance", || Stat::StatusChance),
+    ("Headshot Multiplier", || Stat::HeadshotMultiplier),
+    ("Slam Attack Damage", || Stat::SlamDamage),
+    ("Weak Point Damage", || Stat::WeakPointDamage),
+    ("Weakpoint Damage", || Stat::WeakPointDamage),
+    ("Shield Recharge", || Stat::ShieldRecharge),
+    ("Finisher Damage", || Stat::FinisherDamage),
+    ("Status Damage", || Stat::StatusDamage),
+    ("Overguard Max", || Stat::Overguard),
+    ("Accuracy", || Stat::Accuracy),
+    ("Energy", || Stat::Energy),
+    ("Heavy Attack Efficiency", || Stat::HeavyAttackEfficiency),
+    ("Critical Chance on Weak Points", || Stat::WeakPointCritChance),
+    ("Magazine Capacity", || Stat::MagazineCapacity),
+    ("Projectile Flight Speed", || Stat::ProjectileSpeed),
+    ("Ability Efficiency", || Stat::AbilityEfficiency),
+    ("Ability Duration", || Stat::AbilityDuration),
+    ("Ability Strength", || Stat::AbilityStrength),
+    ("Projectile Speed", || Stat::ProjectileSpeed),
+    ("Critical Chance", || Stat::CritChance),
+    ("Critical Damage", || Stat::CritDamage),
+    ("Status Duration", || Stat::StatusDuration),
+    ("Shield Capacity", || Stat::Shield),
+    ("Headshot Damage", || Stat::HeadshotDamage),
+    ("Combo Duration", || Stat::ComboDuration),
+    ("Initial Combo", || Stat::InitialCombo),
+    ("Ability Range", || Stat::AbilityRange),
+    ("Casting Speed", || Stat::CastingSpeed),
+    ("Status Chance", || Stat::StatusChance),
+    ("Direct Damage", || Stat::DirectDamage),
+    ("Weapon Recoil", || Stat::Recoil),
+    ("Punch Through", || Stat::PunchThrough),
+    ("Ammo Maximum", || Stat::AmmoMax),
+    ("Melee Damage", || Stat::MeleeDamage),
+    ("Attack Speed", || Stat::AttackSpeed),
+    ("Reload Speed", || Stat::ReloadSpeed),
+    ("Sprint Speed", || Stat::SprintSpeed),
+    ("Energy Max", || Stat::Energy),
+    ("Multishot", || Stat::Multishot),
+    ("Fire Rate", || Stat::FireRate),
+    ("Ammo Max", || Stat::AmmoMax),
+    ("Recoil", || Stat::Recoil),
+    ("Health", || Stat::Health),
+    ("Shields", || Stat::Shield),
+    ("Damage", || Stat::Damage),
+    ("Armor", || Stat::Armor),
+    ("Range", || Stat::Range),
+    ("Zoom", || Stat::Zoom),
+];
+
+const ELEMENTS: &[&str] = &[
+    "Impact", "Puncture", "Slash", "Heat", "Cold", "Electricity", "Toxin", "Blast", "Radiation", "Gas",
+    "Magnetic", "Viral", "Corrosive", "Void", "Tau",
+];
+
+const FACTIONS: &[&str] = &["Grineer", "Corpus", "Infested", "Corrupted", "Orokin", "Sentient", "Murmur", "The Murmur", "Narmer", "Scaldra", "Techrot"];
+
+/// Strips the game's color tags and normalises line endings.
+pub fn clean_text(s: &str) -> String {
+    color_tag_re().replace_all(s, "").replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Matches the stat name at the start of `rest`; returns it and the remainder.
+fn match_stat(rest: &str) -> (Stat, Option<String>) {
+    let lower = rest.to_ascii_lowercase();
+    let tail = |n: usize| {
+        let t = rest[n..].trim().trim_start_matches(',').trim();
+        (!t.is_empty()).then(|| t.to_string())
+    };
+    // "Damage to Grineer"
+    if let Some(after) = lower.strip_prefix("damage to ") {
+        for f in FACTIONS {
+            if after.starts_with(&f.to_ascii_lowercase()) {
+                let name = f.trim_start_matches("The ").to_string();
+                return (Stat::FactionDamage(name), tail("damage to ".len() + f.len()));
+            }
+        }
+    }
+    for e in ELEMENTS {
+        let el = e.to_ascii_lowercase();
+        if lower.starts_with(&format!("{el} resistance")) {
+            return (Stat::Resistance(DamageType::parse_name(e)), tail(el.len() + " resistance".len()));
+        }
+        if lower.starts_with(&el) && lower[el.len()..].chars().next().is_none_or(|c| !c.is_alphanumeric()) {
+            return (Stat::Element(DamageType::parse_name(e)), tail(el.len()));
+        }
+    }
+    let mut phrases: Vec<&(&str, fn() -> Stat)> = PHRASES.iter().collect();
+    phrases.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
+    for (phrase, make) in phrases {
+        let p = phrase.to_ascii_lowercase();
+        if lower.starts_with(&p) && lower[p.len()..].chars().next().is_none_or(|c| !c.is_alphanumeric()) {
+            return (make(), tail(p.len()));
+        }
+    }
+    (Stat::Unparsed(rest.trim().to_string()), None)
+}
+
+/// Parses one rank's lines into stats.
+pub fn parse_rank(lines: &[String]) -> Vec<StatMod> {
+    let mut out = Vec::new();
+    for raw in lines {
+        let text = clean_text(raw);
+        let mut condition: Option<String> = None;
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            if let Some(c) = line.strip_suffix(':') {
+                condition = Some(c.trim().to_string());
+                continue;
+            }
+            let Some(caps) = number_re().captures(line) else { continue };
+            let Ok(n) = caps[2].parse::<f64>() else { continue };
+            let unit = caps.get(3).map(|m| m.as_str());
+            let percent = unit == Some("%");
+            let (stat, qualifier) = match_stat(&caps[4]);
+            let squad = caps.get(1).map(|_| "Squad".to_string());
+            out.push(StatMod {
+                stat,
+                value: clean_f32_noise(if percent { n / 100.0 } else { n }),
+                percent,
+                condition: squad.or_else(|| condition.clone()),
+                qualifier,
+                raw: line.to_string(),
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(s: &str) -> StatMod {
+        let v = parse_rank(&[s.to_string()]);
+        assert_eq!(v.len(), 1, "{s}: {v:?}");
+        v.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn plain_percent() {
+        let s = one("+165% Damage");
+        assert_eq!((s.stat, s.value, s.percent), (Stat::Damage, 1.65, true));
+    }
+
+    #[test]
+    fn conditional_with_qualifier() {
+        let v = parse_rank(&[
+            "+110% Multishot".into(),
+            "On Kill:\r\n+30% Multishot for 20s. Stacks up to 4x.".into(),
+        ]);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].condition, None);
+        assert_eq!(v[1].stat, Stat::Multishot);
+        assert_eq!(v[1].value, 0.3);
+        assert_eq!(v[1].condition.as_deref(), Some("On Kill"));
+        assert_eq!(v[1].qualifier.as_deref(), Some("for 20s. Stacks up to 4x."));
+    }
+
+    #[test]
+    fn elements_resistances_factions_squad() {
+        assert_eq!(one("+90% <DT_SLASH_COLOR>Slash").stat, Stat::Element(DamageType::Slash));
+        assert_eq!(one("+90% <DT_FIRE_COLOR>Heat").stat, Stat::Element(DamageType::Heat));
+        assert_eq!(one("+11% <DT_SENTIENT_COLOR>Tau Resistance").stat, Stat::Resistance(DamageType::Tau));
+        assert_eq!(one("+30% Damage to Grineer").stat, Stat::FactionDamage("Grineer".into()));
+        let s = one("Squad receives +60% Melee Damage");
+        assert_eq!((s.stat, s.condition.as_deref()), (Stat::MeleeDamage, Some("Squad")));
+        assert_eq!(one("+60% Critical Damage").stat, Stat::CritDamage);
+    }
+
+    #[test]
+    fn units_and_longest_phrase() {
+        let s = one("+30m Enemy Radar");
+        assert_eq!((s.value, s.percent), (30.0, false));
+        assert_eq!(one("+2s Combo Duration").stat, Stat::ComboDuration);
+        assert_eq!(one("+100% Energy Max").stat, Stat::Energy);
+        assert_eq!(one("+100% Energy Max").qualifier, None);
+        assert_eq!(one("+50% to Headshot Multiplier").stat, Stat::HeadshotMultiplier);
+    }
+
+    #[test]
+    fn unknown_stat_is_kept() {
+        assert_eq!(one("+5 Widgets").stat, Stat::Unparsed("Widgets".into()));
+        assert!(parse_rank(&["Enhance mods in this set.".into()]).is_empty());
+    }
+}

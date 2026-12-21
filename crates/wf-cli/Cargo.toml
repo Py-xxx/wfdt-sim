@@ -1,0 +1,17 @@
+[package]
+name = "wf-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "wfsim"
+path = "src/main.rs"
+
+[dependencies]
+wf-core.workspace = true
+wf-store.workspace = true
+wf-import.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+clap.workspace = true

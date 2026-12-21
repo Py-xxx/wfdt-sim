@@ -1,0 +1,26 @@
+# Docs and specs stay local
+/docs/
+
+# Claude files
+CLAUDE.md
+CLAUDE.local.md
+claude.md
+HANDOFF.md
+handoff.md
+.claude/
+.mcp.json
+
+# Rust
+/target/
+
+# Local data: SQLite store and downloaded source cache
+/data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/

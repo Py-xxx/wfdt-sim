@@ -1,0 +1,14 @@
+# Test fixtures
+
+Trimmed copies of real source data, captured 2026-12-21, so tests run offline.
+
+- `Export*_en.json`: entries from DE's Public Export
+  (`origin.warframe.com/PublicExport`), cut down to a few weapons, mods and
+  Warframes.
+- `wiki/*.lua`: entries from the WARFRAME Wiki data modules
+  (`Module:Weapons/data/*`, `Module:Mods/data`, `Module:Warframes/data`) at
+  wiki.warframe.com, by the wiki's contributors, licensed **CC BY-SA**. Only
+  the listed entries were kept; the content of each entry is unchanged.
+
+Regenerate from fresh downloads with the script used to make them (not in the
+repo); expected values in `tests/import.rs` must then be re-checked.

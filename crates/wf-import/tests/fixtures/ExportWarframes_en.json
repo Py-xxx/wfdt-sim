@@ -1,0 +1,126 @@
+{
+ "ExportWarframes": [
+  {
+   "uniqueName": "/Lotus/Powersuits/Fairy/Fairy",
+   "name": "Titania",
+   "parentName": "/Lotus/Powersuits/Fairy/FairyBaseSuit",
+   "description": "Titania\u2019s fairy-like appearance belies her formidable regal power. The enchantress deals high damage and provides crowd control. She forces opponents to pay homage or perish.",
+   "health": 270,
+   "shield": 270,
+   "armor": 105,
+   "stamina": 3,
+   "power": 175,
+   "codexSecret": false,
+   "masteryReq": 0,
+   "sprintSpeed": 1,
+   "passiveDescription": "Titania generates Health for herself and nearby allies every time she casts an Ability.",
+   "exalted": [
+    "/Lotus/Powersuits/Fairy/FlightPistols",
+    "/Lotus/Powersuits/Fairy/FlightSword"
+   ],
+   "abilities": [
+    {
+     "abilityUniqueName": "/Lotus/Powersuits/Fairy/Abilities/FairyDustAbility",
+     "abilityName": "Spellbind",
+     "description": "Enemies fumble their weapons as they are whisked into the air. Nearby allies become immune to Status Effects. Hold the ability to cast the immunity onto Titania."
+    },
+    {
+     "abilityUniqueName": "/Lotus/Powersuits/Fairy/Abilities/FairySoulAbility",
+     "abilityName": "Tribute",
+     "description": "Cycle through and extract one of the four Buffs when cast on an enemy. Thorns reduces incoming damage. Dust degrades enemy accuracy. Full Moon increases companion damage. Entangle slows enemies within range."
+    },
+    {
+     "abilityUniqueName": "/Lotus/Powersuits/Fairy/Abilities/FairyLightAbility",
+     "abilityName": "Lantern",
+     "description": "Create a swarm of razorflies that transform an enemy into an irresistible floating beacon, attracting witless comrades before exploding on command."
+    },
+    {
+     "abilityUniqueName": "/Lotus/Powersuits/Fairy/Abilities/FairyFlightAbility",
+     "abilityName": "Razorwing",
+     "description": "Shrink down and take flight, while razorflies attack nearby enemies and amplify the damage they take."
+    }
+   ],
+   "productCategory": "Suits"
+  },
+  {
+   "uniqueName": "/Lotus/Powersuits/Cowgirl/Cowgirl",
+   "name": "Mesa",
+   "parentName": "/Lotus/Powersuits/Cowgirl/CowgirlBaseSuit",
+   "description": "The gunslinger has a steady deadly hand. Each shot deals high damage. Mesa is the fastest draw in the realm.",
+   "health": 365,
+   "shield": 180,
+   "armor": 105,
+   "stamina": 3,
+   "power": 100,
+   "codexSecret": false,
+   "masteryReq": 0,
+   "sprintSpeed": 1.1,
+   "passiveDescription": "Shoot dual-wielded sidearms |SPEED|% faster and reload single-handed sidearms |RELOAD|% more rapidly. Gain |HEALTH| Bonus Health when not using Melee Weapons.",
+   "exalted": [
+    "/Lotus/Powersuits/Cowgirl/SlingerPistols"
+   ],
+   "abilities": [
+    {
+     "abilityUniqueName": "/Lotus/Powersuits/Cowgirl/Abilities/BallisticBatteryAbility",
+     "abilityName": "Ballistic Battery",
+     "description": "When activated, this power stores damage caused by guns. When triggered again, that damage is channelled through the next gunshot."
+    },
+    {
+     "abilityUniqueName": "/Lotus/Powersuits/Cowgirl/Abilities/RussianRouletteAbility",
+     "abilityName": "Shooting Gallery",
+     "description": "Gives an ally Extra Damage while jamming the guns of nearby enemies. This power shifts between team members."
+    },
+    {
+     "abilityUniqueName": "/Lotus/Powersuits/Cowgirl/Abilities/RicochetArmorAbility",
+     "abilityName": "Shatter Shield",
+     "description": "Envelops Mesa in a barrier of energy, reflecting back incoming bullet damage."
+    },
+    {
+     "abilityUniqueName": "/Lotus/Powersuits/Cowgirl/Abilities/GunFuAbility",
+     "abilityName": "Peacemaker",
+     "description": "With intense focus, Mesa draws her Regulator pistols, shooting down her foes in rapid succession."
+    }
+   ],
+   "productCategory": "Suits"
+  },
+  {
+   "uniqueName": "/Lotus/Powersuits/AntiMatter/Anti",
+   "name": "Nova",
+   "parentName": "/Lotus/Powersuits/AntiMatter/NovaBaseSuit",
+   "description": "Harness antimatter. Nova uses antiparticles to provide crowd control and amplify damage output. She obliterates enemies by destabilizing matter itself.",
+   "health": 270,
+   "shield": 180,
+   "armor": 105,
+   "stamina": 3,
+   "power": 175,
+   "codexSecret": false,
+   "masteryReq": 0,
+   "sprintSpeed": 1.2,
+   "passiveDescription": "Enemies killed while slowed down have |CHANCE|% to drop health orbs. Enemies killed while sped up have |CHANCE|% to drop energy orbs.",
+   "abilities": [
+    {
+     "abilityUniqueName": "/Lotus/Powersuits/AntiMatter/Abilities/NullStarAbility",
+     "abilityName": "Null Star",
+     "description": "Creates antimatter particles that orbit Nova and attack nearby targets. Each active particle reduces damage to Nova's Health and Shields."
+    },
+    {
+     "abilityUniqueName": "/Lotus/Powersuits/AntiMatter/Abilities/AntiMatterDrop",
+     "abilityName": "Antimatter Drop",
+     "description": "Launch a large particle of charged antimatter that will detonate on contact. Direct the particle by aiming, shoot it to charge it further. Deals <DT_EXPLOSION_COLOR>Blast Damage with a guaranteed Status Effect."
+    },
+    {
+     "abilityUniqueName": "/Lotus/Powersuits/AntiMatter/Abilities/WormHoleAbility",
+     "abilityName": "Wormhole",
+     "description": "Creates a wormhole allowing instantaneous travel. Hold the ability to visualize placement."
+    },
+    {
+     "abilityUniqueName": "/Lotus/Powersuits/AntiMatter/Abilities/MolecularPrimeAbility",
+     "abilityName": "Molecular Prime",
+     "description": "Primes all enemies in an expanding radius with volatile antimatter. Press the ability to slow down enemy movement, hold the ability to speed them up."
+    }
+   ],
+   "productCategory": "Suits"
+  }
+ ],
+ "ExportAbilities": []
+}

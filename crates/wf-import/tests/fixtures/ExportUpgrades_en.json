@@ -1,0 +1,942 @@
+{
+ "ExportUpgrades": [
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Shotgun/WeaponFireIterationsSPMod",
+   "name": "Galvanized Hell",
+   "polarity": "AP_ATTACK",
+   "rarity": "RARE",
+   "codexSecret": false,
+   "baseDrain": 6,
+   "fusionLimit": 10,
+   "compatName": "Shotgun",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+10% Multishot",
+      "On Kill:\r\n+2.7% Multishot for 20s. Stacks up to 4x."
+     ]
+    },
+    {
+     "stats": [
+      "+20% Multishot",
+      "On Kill:\r\n+5.5% Multishot for 20s. Stacks up to 4x."
+     ]
+    },
+    {
+     "stats": [
+      "+30% Multishot",
+      "On Kill:\r\n+8.2% Multishot for 20s. Stacks up to 4x."
+     ]
+    },
+    {
+     "stats": [
+      "+40% Multishot",
+      "On Kill:\r\n+10.9% Multishot for 20s. Stacks up to 4x."
+     ]
+    },
+    {
+     "stats": [
+      "+50% Multishot",
+      "On Kill:\r\n+13.6% Multishot for 20s. Stacks up to 4x."
+     ]
+    },
+    {
+     "stats": [
+      "+60% Multishot",
+      "On Kill:\r\n+16.4% Multishot for 20s. Stacks up to 4x."
+     ]
+    },
+    {
+     "stats": [
+      "+70% Multishot",
+      "On Kill:\r\n+19.1% Multishot for 20s. Stacks up to 4x."
+     ]
+    },
+    {
+     "stats": [
+      "+80% Multishot",
+      "On Kill:\r\n+21.8% Multishot for 20s. Stacks up to 4x."
+     ]
+    },
+    {
+     "stats": [
+      "+90% Multishot",
+      "On Kill:\r\n+24.5% Multishot for 20s. Stacks up to 4x."
+     ]
+    },
+    {
+     "stats": [
+      "+100% Multishot",
+      "On Kill:\r\n+27.3% Multishot for 20s. Stacks up to 4x."
+     ]
+    },
+    {
+     "stats": [
+      "+110% Multishot",
+      "On Kill:\r\n+30% Multishot for 20s. Stacks up to 4x."
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Shotgun/WeaponFireIterationsMod",
+   "name": "Hell's Chamber",
+   "polarity": "AP_ATTACK",
+   "rarity": "RARE",
+   "codexSecret": false,
+   "baseDrain": 10,
+   "fusionLimit": 5,
+   "compatName": "Shotgun",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+20% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+40% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+60% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+80% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+100% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+120% Multishot"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Sets/Augur/WarframeAugurMessageMod",
+   "name": "Augur Message",
+   "polarity": "AP_TACTIC",
+   "rarity": "COMMON",
+   "codexSecret": false,
+   "baseDrain": 2,
+   "fusionLimit": 5,
+   "compatName": "WARFRAME",
+   "type": "WARFRAME",
+   "levelStats": [
+    {
+     "stats": [
+      "+4% Ability Duration"
+     ]
+    },
+    {
+     "stats": [
+      "+8% Ability Duration"
+     ]
+    },
+    {
+     "stats": [
+      "+12% Ability Duration"
+     ]
+    },
+    {
+     "stats": [
+      "+16% Ability Duration"
+     ]
+    },
+    {
+     "stats": [
+      "+20% Ability Duration"
+     ]
+    },
+    {
+     "stats": [
+      "+24% Ability Duration"
+     ]
+    }
+   ],
+   "modSet": "/Lotus/Upgrades/Mods/Sets/Augur/AugurSetMod"
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Rifle/WeaponFireIterationsMod",
+   "name": "Split Chamber",
+   "polarity": "AP_ATTACK",
+   "rarity": "RARE",
+   "codexSecret": false,
+   "baseDrain": 10,
+   "fusionLimit": 5,
+   "compatName": "Rifle",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+15% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+30% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+45% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+60% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+75% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+90% Multishot"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Rifle/WeaponDamageAmountMod",
+   "name": "Serration",
+   "polarity": "AP_ATTACK",
+   "rarity": "UNCOMMON",
+   "codexSecret": false,
+   "baseDrain": 4,
+   "fusionLimit": 10,
+   "compatName": "Rifle",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+15% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+30% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+45% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+60% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+75% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+90% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+105% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+120% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+135% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+150% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+165% Damage"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Rifle/WeaponCritChanceMod",
+   "name": "Point Strike",
+   "polarity": "AP_ATTACK",
+   "rarity": "COMMON",
+   "codexSecret": false,
+   "baseDrain": 4,
+   "fusionLimit": 5,
+   "compatName": "Rifle",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+25% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+50% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+75% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+100% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+125% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+150% Critical Chance"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Pistol/WeaponStatusChanceSPMod",
+   "name": "Galvanized Shot",
+   "polarity": "AP_DEFENSE",
+   "rarity": "RARE",
+   "codexSecret": false,
+   "baseDrain": 2,
+   "fusionLimit": 10,
+   "compatName": "Pistol",
+   "type": "SECONDARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+7.3% Status Chance",
+      "On Kill:\r\n+3.6% Direct Damage per Status Type affecting the target for 14s. Stacks up to 3x."
+     ]
+    },
+    {
+     "stats": [
+      "+14.5% Status Chance",
+      "On Kill:\r\n+7.3% Direct Damage per Status Type affecting the target for 14s. Stacks up to 3x."
+     ]
+    },
+    {
+     "stats": [
+      "+21.8% Status Chance",
+      "On Kill:\r\n+10.9% Direct Damage per Status Type affecting the target for 14s. Stacks up to 3x."
+     ]
+    },
+    {
+     "stats": [
+      "+29.1% Status Chance",
+      "On Kill:\r\n+14.5% Direct Damage per Status Type affecting the target for 14s. Stacks up to 3x."
+     ]
+    },
+    {
+     "stats": [
+      "+36.4% Status Chance",
+      "On Kill:\r\n+18.2% Direct Damage per Status Type affecting the target for 14s. Stacks up to 3x."
+     ]
+    },
+    {
+     "stats": [
+      "+43.6% Status Chance",
+      "On Kill:\r\n+21.8% Direct Damage per Status Type affecting the target for 14s. Stacks up to 3x."
+     ]
+    },
+    {
+     "stats": [
+      "+50.9% Status Chance",
+      "On Kill:\r\n+25.5% Direct Damage per Status Type affecting the target for 14s. Stacks up to 3x."
+     ]
+    },
+    {
+     "stats": [
+      "+58.2% Status Chance",
+      "On Kill:\r\n+29.1% Direct Damage per Status Type affecting the target for 14s. Stacks up to 3x."
+     ]
+    },
+    {
+     "stats": [
+      "+65.5% Status Chance",
+      "On Kill:\r\n+32.7% Direct Damage per Status Type affecting the target for 14s. Stacks up to 3x."
+     ]
+    },
+    {
+     "stats": [
+      "+72.7% Status Chance",
+      "On Kill:\r\n+36.4% Direct Damage per Status Type affecting the target for 14s. Stacks up to 3x."
+     ]
+    },
+    {
+     "stats": [
+      "+80% Status Chance",
+      "On Kill:\r\n+40% Direct Damage per Status Type affecting the target for 14s. Stacks up to 3x."
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Pistol/WeaponDamageAmountMod",
+   "name": "Hornet Strike",
+   "polarity": "AP_ATTACK",
+   "rarity": "UNCOMMON",
+   "codexSecret": false,
+   "baseDrain": 4,
+   "fusionLimit": 10,
+   "compatName": "Pistol",
+   "type": "SECONDARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+20% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+40% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+60% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+80% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+100% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+120% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+140% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+160% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+180% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+200% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+220% Damage"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Pistol/Beginner/WeaponDamageAmountModBeginner",
+   "name": "Hornet Strike",
+   "polarity": "AP_ATTACK",
+   "rarity": "UNCOMMON",
+   "codexSecret": true,
+   "baseDrain": 2,
+   "fusionLimit": 3,
+   "compatName": "Pistol",
+   "type": "SECONDARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+10% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+20% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+30% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+40% Damage"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Pistol/Intermediate/WeaponDamageAmountModIntermediate",
+   "name": "Hornet Strike",
+   "polarity": "AP_ATTACK",
+   "rarity": "UNCOMMON",
+   "codexSecret": false,
+   "baseDrain": 4,
+   "fusionLimit": 5,
+   "compatName": "Pistol",
+   "type": "SECONDARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+20% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+40% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+60% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+80% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+100% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+120% Damage"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Rifle/Beginner/WeaponCritChanceModBeginner",
+   "name": "Point Strike",
+   "polarity": "AP_ATTACK",
+   "rarity": "COMMON",
+   "codexSecret": false,
+   "baseDrain": 2,
+   "fusionLimit": 3,
+   "compatName": "Rifle",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+15% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+30% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+45% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+60% Critical Chance"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Rifle/Beginner/WeaponDamageAmountModBeginner",
+   "name": "Serration",
+   "polarity": "AP_ATTACK",
+   "rarity": "UNCOMMON",
+   "codexSecret": true,
+   "baseDrain": 2,
+   "fusionLimit": 3,
+   "compatName": "Rifle",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+10% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+20% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+30% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+40% Damage"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Rifle/Beginner/WeaponFireIterationsModBeginner",
+   "name": "Split Chamber",
+   "polarity": "AP_ATTACK",
+   "rarity": "RARE",
+   "codexSecret": false,
+   "baseDrain": 4,
+   "fusionLimit": 3,
+   "compatName": "Rifle",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+5% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+10% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+15% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+20% Multishot"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Rifle/Expert/WeaponCritChanceModExpert",
+   "name": "Point Strike",
+   "polarity": "AP_ATTACK",
+   "rarity": "COMMON",
+   "codexSecret": false,
+   "baseDrain": 4,
+   "fusionLimit": 10,
+   "compatName": "Rifle",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+25% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+50% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+75% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+100% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+125% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+150% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+175% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+200% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+225% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+250% Critical Chance"
+     ]
+    },
+    {
+     "stats": [
+      "+275% Critical Chance"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Rifle/Expert/WeaponFireIterationsModExpert",
+   "name": "Split Chamber",
+   "polarity": "AP_ATTACK",
+   "rarity": "RARE",
+   "codexSecret": false,
+   "baseDrain": 10,
+   "fusionLimit": 10,
+   "compatName": "Rifle",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+15% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+30% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+45% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+60% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+75% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+90% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+105% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+120% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+135% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+150% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+165% Multishot"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Rifle/Intermediate/WeaponDamageAmountModIntermediate",
+   "name": "Serration",
+   "polarity": "AP_ATTACK",
+   "rarity": "UNCOMMON",
+   "codexSecret": false,
+   "baseDrain": 4,
+   "fusionLimit": 5,
+   "compatName": "Rifle",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+15% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+30% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+45% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+60% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+75% Damage"
+     ]
+    },
+    {
+     "stats": [
+      "+90% Damage"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Shotgun/Beginner/WeaponFireIterationsModBeginner",
+   "name": "Hell's Chamber",
+   "polarity": "AP_ATTACK",
+   "rarity": "RARE",
+   "codexSecret": false,
+   "baseDrain": 4,
+   "fusionLimit": 3,
+   "compatName": "Shotgun",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+10% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+20% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+30% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+40% Multishot"
+     ]
+    }
+   ]
+  },
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Shotgun/Expert/WeaponFireIterationsModExpert",
+   "name": "Hell's Chamber",
+   "polarity": "AP_ATTACK",
+   "rarity": "RARE",
+   "codexSecret": true,
+   "baseDrain": 10,
+   "fusionLimit": 10,
+   "compatName": "Shotgun",
+   "type": "PRIMARY",
+   "levelStats": [
+    {
+     "stats": [
+      "+20% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+40% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+60% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+80% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+100% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+120% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+140% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+160% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+180% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+200% Multishot"
+     ]
+    },
+    {
+     "stats": [
+      "+220% Multishot"
+     ]
+    }
+   ]
+  }
+ ],
+ "ExportModSet": [
+  {
+   "uniqueName": "/Lotus/Upgrades/Mods/Sets/Augur/AugurSetMod",
+   "numUpgradesInSet": 6,
+   "stats": [
+    "40% Energy spent on abilities is converted to Shields.",
+    "80% Energy spent on abilities is converted to Shields.",
+    "120% Energy spent on abilities is converted to Shields.",
+    "160% Energy spent on abilities is converted to Shields.",
+    "200% Energy spent on abilities is converted to Shields.",
+    "240% Energy spent on abilities is converted to Shields."
+   ]
+  }
+ ],
+ "ExportAvionics": [],
+ "ExportFocusUpgrades": []
+}
