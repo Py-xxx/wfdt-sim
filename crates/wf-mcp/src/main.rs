@@ -1,0 +1,596 @@
+//! `wfsim-mcp`: the simulator as an MCP server over stdio.
+//!
+//! Usage: `wfsim-mcp [--db data/wfsim.db]` (or `WFSIM_DB`). Run `wfsim sync`
+//! first so the database has game data.
+
+mod catalog;
+mod tools;
+
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData, ServerHandler, ServiceExt};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tools::{Out, SimArgs};
+use wf_store::{JobStatus, Store};
+
+struct State {
+    db: PathBuf,
+    /// The one connection that writes (jobs, runs, saved builds).
+    writer: Mutex<Store>,
+    cancels: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+}
+
+#[derive(Clone)]
+struct Server {
+    state: Arc<State>,
+    tool_router: ToolRouter<Self>,
+}
+
+fn reply(out: Out) -> Result<CallToolResult, ErrorData> {
+    Ok(match out {
+        Ok(v) => CallToolResult::success(vec![ContentBlock::text(v.to_string())]),
+        Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
+    })
+}
+
+impl Server {
+    /// Runs blocking work off the async runtime, on its own read-only connection.
+    async fn read<F>(&self, f: F) -> Result<CallToolResult, ErrorData>
+    where
+        F: FnOnce(&State, &Store) -> Out + Send + 'static,
+    {
+        let state = self.state.clone();
+        let out = tokio::task::spawn_blocking(move || {
+            let store = tools::open(&state.db)?;
+            f(&state, &store)
+        })
+        .await
+        .unwrap_or_else(|e| Err(format!("internal error: {e}")));
+        reply(out)
+    }
+}
+
+// ---------------------------------------------------------------- parameters
+
+fn d_limit() -> usize {
+    20
+}
+fn d_runs() -> u32 {
+    200
+}
+fn d_seed() -> u64 {
+    1
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SearchItemsArgs {
+    /// Part of a name, e.g. "pixia".
+    query: String,
+    /// weapon, mod, arcane, warframe or enemy.
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default = "d_limit")]
+    limit: usize,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct GetItemArgs {
+    /// Exact name (case-insensitive) or uniqueName.
+    name: String,
+    #[serde(default)]
+    kind: Option<String>,
+    /// Full record with per-field sources and source conflicts.
+    #[serde(default)]
+    detail: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SearchModsArgs {
+    /// Only mods and arcanes this weapon can use.
+    #[serde(default)]
+    weapon: Option<String>,
+    /// Text in the name or the max-rank effect, e.g. "multishot" or "On Kill".
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default = "d_limit")]
+    limit: usize,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct IdArgs {
+    id: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ListMechanicsArgs {
+    /// measured, wiki_stated or assumed.
+    #[serde(default)]
+    status: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ComputeHitArgs {
+    /// Build: {"weapon": "Dex Pixia", "mods": ["Serration", ...], "arcanes": [...],
+    /// "ability_strength": 2.0, "buffs": [...], "stacks": {"Galvanized Shot": 3}}, or a saved build's name.
+    build: Value,
+    /// {"enemy": "Heavy Gunner", "level": 200, "steel_path": true, "statuses": {"viral": 10}}
+    /// or a raw Target (faction, armor, statuses, location). Omit for no target.
+    #[serde(default)]
+    target: Option<Value>,
+    #[serde(default)]
+    detail: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct EvaluateArgs {
+    /// Build JSON or a saved build's name (see compute_hit).
+    build: Value,
+    /// {"kind": "room"|"single_target"|"dummy", "level": 200, "steel_path": true,
+    /// "enemies": [{"unit": "Heavy Gunner", "count": 15}], "duration": 120, "distance": 15, "spread": 5}
+    scenario: Value,
+    /// Player preset ("casual", "good", "perfect") or {"preset": "good", "accuracy": 0.9, ...}.
+    #[serde(default)]
+    realism: Option<Value>,
+    #[serde(default = "d_runs")]
+    runs: u32,
+    #[serde(default = "d_seed")]
+    seed: u64,
+    #[serde(default)]
+    detail: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct TraceArgs {
+    build: Value,
+    scenario: Value,
+    #[serde(default)]
+    realism: Option<Value>,
+    /// Seconds of the fight to log event by event.
+    #[serde(default)]
+    seconds: Option<f64>,
+    #[serde(default = "d_seed")]
+    seed: u64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct CompareArgs {
+    /// Two or more builds (JSON or saved names), simulated with the same seed.
+    builds: Vec<Value>,
+    scenario: Value,
+    #[serde(default)]
+    realism: Option<Value>,
+    #[serde(default = "d_runs")]
+    runs: u32,
+    #[serde(default = "d_seed")]
+    seed: u64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct OptimizeArgs {
+    /// {"build": {weapon, ability_strength, buffs, arcanes, mods = mods to keep},
+    ///  "scenario": {...}, "arcane_options": [["Secondary Enervate"], ...], "also": [scenarios],
+    ///  "objective": "clear_time"|"time_to_kill"|"sustained_dps"|"burst_dps"|"kills_per_minute",
+    ///  "exclude": [mod names], "capacity": 60, "max_forma": null, "simulate_top": 200, "runs": 100,
+    ///  "analyze_top": 3, "return_top": 3, "seed": 1}
+    request: Value,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct JobArgs {
+    id: i64,
+    #[serde(default)]
+    detail: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ReplayArgs {
+    /// A run id from evaluate_build or a finished optimize job's run.
+    run_id: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct QueryArgs {
+    /// One read-only SQL statement. Tables: weapons, attacks, mods, mod_stats, warframes, enemies,
+    /// field_provenance, conflicts, data_versions, builds, runs, jobs. `record` columns hold the full JSON.
+    sql: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SaveBuildArgs {
+    name: String,
+    build: Value,
+    #[serde(default)]
+    notes: Option<String>,
+}
+
+// ---------------------------------------------------------------- tools
+
+#[tool_router]
+impl Server {
+    fn new(state: Arc<State>) -> Self {
+        Server { state, tool_router: Self::tool_router() }
+    }
+
+    #[tool(description = "Find weapons, mods, arcanes, Warframes and enemies by part of their name.")]
+    async fn search_items(&self, Parameters(a): Parameters<SearchItemsArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| tools::search_items(s, &a.query, a.kind.as_deref(), a.limit.clamp(1, 200))).await
+    }
+
+    #[tool(description = "One item's data by exact name: weapon attacks and stats, a mod's max-rank effect, \
+        a Warframe or an enemy. detail=true adds every field's source and any source conflicts.")]
+    async fn get_item(&self, Parameters(a): Parameters<GetItemArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| tools::get_item(s, &a.name, a.kind.as_deref(), a.detail)).await
+    }
+
+    #[tool(description = "Mods and arcanes, optionally only those a weapon can use, filtered by text in the \
+        name or effect. Shows drain, polarity and the max-rank effect.")]
+    async fn search_mods(&self, Parameters(a): Parameters<SearchModsArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| tools::search_mods(s, a.query.as_deref(), a.weapon.as_deref(), a.limit.clamp(1, 300)))
+            .await
+    }
+
+    #[tool(description = "One mechanics rule: statement, status (measured, wiki_stated, assumed), the wiki \
+        revision it comes from, and what would settle it.")]
+    async fn get_mechanic(&self, Parameters(a): Parameters<IdArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| tools::get_mechanic(s, &a.id)).await
+    }
+
+    #[tool(description = "All mechanics rules the engine uses, optionally only one status.")]
+    async fn list_mechanics(&self, Parameters(a): Parameters<ListMechanicsArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| tools::list_mechanics(s, a.status.as_deref())).await
+    }
+
+    #[tool(description = "Damage of one hit of a build against a target, per crit tier and on average, with \
+        status procs and DoTs. Conditional mods count only with the stacks given in build.stacks.")]
+    async fn compute_hit(&self, Parameters(a): Parameters<ComputeHitArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| tools::compute_hit(s, &a.build, &a.target, a.detail)).await
+    }
+
+    #[tool(description = "Simulate a build in a scenario many times (median and 10-90% range): clear time or \
+        time to kill, DPS, kills, uptime of triggered mods and arcanes. The run is saved for replay.")]
+    async fn evaluate_build(&self, Parameters(a): Parameters<EvaluateArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, s| {
+            let args = SimArgs {
+                build: a.build,
+                scenario: a.scenario,
+                realism: a.realism,
+                runs: a.runs,
+                seed: a.seed,
+                trace: 0.0,
+            };
+            tools::evaluate_build(&st.writer, s, &args, a.detail)
+        })
+        .await
+    }
+
+    #[tool(description = "One simulated fight logged event by event (shots, hits, procs, kills) for the first \
+        seconds, to check what the simulator does.")]
+    async fn simulate_trace(&self, Parameters(a): Parameters<TraceArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| {
+            let args = SimArgs {
+                build: a.build,
+                scenario: a.scenario,
+                realism: a.realism,
+                runs: 1,
+                seed: a.seed,
+                trace: a.seconds.unwrap_or(5.0).clamp(0.1, 60.0),
+            };
+            tools::simulate_trace(s, &args)
+        })
+        .await
+    }
+
+    #[tool(description = "Simulate several builds in the same scenario with the same seed and rank them.")]
+    async fn compare_builds(&self, Parameters(a): Parameters<CompareArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| tools::compare_builds(s, &a.builds, &a.scenario, &a.realism, a.runs, a.seed)).await
+    }
+
+    #[tool(description = "What each mod and arcane of a build is worth in a scenario: the share of performance \
+        kept without it (same seed), plus uptimes and average stacks.")]
+    async fn explain_build(&self, Parameters(a): Parameters<EvaluateArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| {
+            let args = SimArgs {
+                build: a.build,
+                scenario: a.scenario,
+                realism: a.realism,
+                runs: a.runs.min(400),
+                seed: a.seed,
+                trace: 0.0,
+            };
+            tools::explain_build(s, &args)
+        })
+        .await
+    }
+
+    #[tool(description = "Start a build search as a job (usually 10-60 s): legal mod sets screened with the hit \
+        calculator, the best simulated and ranked, the top analyzed. Returns a job id for job_status/job_result.")]
+    async fn optimize(&self, Parameters(a): Parameters<OptimizeArgs>) -> Result<CallToolResult, ErrorData> {
+        let state = self.state.clone();
+        let out = tokio::task::spawn_blocking(move || start_optimize(state, a.request))
+            .await
+            .unwrap_or_else(|e| Err(format!("internal error: {e}")));
+        reply(out)
+    }
+
+    #[tool(description = "A job's status, stage, progress and best builds so far.")]
+    async fn job_status(&self, Parameters(a): Parameters<JobArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, _| {
+            let job = st.writer.lock().map_err(|e| e.to_string())?.job(a.id).map_err(|e| e.to_string())?;
+            let j = job.ok_or_else(|| format!("no job {}", a.id))?;
+            Ok(json!({"id": j.id, "kind": j.kind, "status": j.status, "stage": j.stage, "progress": j.progress,
+                      "partial": j.partial, "error": j.error, "started_at": j.started_at, "finished_at": j.finished_at}))
+        })
+        .await
+    }
+
+    #[tool(description = "A finished job's result. Compact by default; detail=true for everything.")]
+    async fn job_result(&self, Parameters(a): Parameters<JobArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, s| {
+            let job = st.writer.lock().map_err(|e| e.to_string())?.job(a.id).map_err(|e| e.to_string())?;
+            let j = job.ok_or_else(|| format!("no job {}", a.id))?;
+            if !j.status.finished() {
+                return Err(format!("job {} is {} ({:.0}%)", j.id, j.status.as_str(), j.progress * 100.0));
+            }
+            let r = j
+                .result
+                .ok_or_else(|| format!("job {} {}: {}", j.id, j.status.as_str(), j.error.unwrap_or_default()))?;
+            let assumed = r["assumed"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            let notes: Vec<String> = serde_json::from_value(r["notes"].clone()).unwrap_or_default();
+            let mut v = if a.detail { r } else { tools::compact_opt(&r) };
+            v["job"] = json!(j.id);
+            Ok(tools::envelope(s, v, &assumed, &notes))
+        })
+        .await
+    }
+
+    #[tool(description = "Stop a running job.")]
+    async fn cancel_job(&self, Parameters(a): Parameters<JobArgs>) -> Result<CallToolResult, ErrorData> {
+        let found = self.state.cancels.lock().ok().and_then(|m| m.get(&a.id).cloned());
+        reply(match found {
+            Some(flag) => {
+                flag.store(true, Ordering::Relaxed);
+                Ok(json!({"job": a.id, "cancelling": true}))
+            }
+            None => Err(format!("job {} is not running here", a.id)),
+        })
+    }
+
+    #[tool(description = "Re-run a saved run with the same input and seed, and say whether the result matches \
+        and whether the game data changed since.")]
+    async fn replay(&self, Parameters(a): Parameters<ReplayArgs>) -> Result<CallToolResult, ErrorData> {
+        let state = self.state.clone();
+        let out = tokio::task::spawn_blocking(move || replay(state, a.run_id))
+            .await
+            .unwrap_or_else(|e| Err(format!("internal error: {e}")));
+        reply(out)
+    }
+
+    #[tool(
+        description = "Data version, item counts, and how many mechanics rules are measured, wiki-stated or assumed."
+    )]
+    async fn data_status(&self) -> Result<CallToolResult, ErrorData> {
+        self.read(|_, s| tools::data_status(s)).await
+    }
+
+    #[tool(description = "Run one read-only SQL query on the game data (at most 500 rows, 5 s).")]
+    async fn query_data(&self, Parameters(a): Parameters<QueryArgs>) -> Result<CallToolResult, ErrorData> {
+        let db = self.state.db.clone();
+        let out =
+            tokio::task::spawn_blocking(move || tools::query_data(&db, &a.sql, a.limit.unwrap_or(100).clamp(1, 500)))
+                .await
+                .unwrap_or_else(|e| Err(format!("internal error: {e}")));
+        reply(out)
+    }
+
+    #[tool(description = "Save a build under a name; tools that take a build accept the name.")]
+    async fn save_build(&self, Parameters(a): Parameters<SaveBuildArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, s| {
+            let b = tools::build_arg(s, &a.build)?;
+            wf_engine::resolve(&catalog::StoreCatalog(s), &b)?;
+            let v = serde_json::to_value(&b).map_err(|e| e.to_string())?;
+            let saved = st
+                .writer
+                .lock()
+                .map_err(|e| e.to_string())?
+                .save_build(&a.name, &b.weapon, &v, a.notes.as_deref())
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"saved": saved.name, "weapon": saved.weapon}))
+        })
+        .await
+    }
+
+    #[tool(description = "List saved builds.")]
+    async fn list_builds(&self) -> Result<CallToolResult, ErrorData> {
+        self.read(|st, _| {
+            let all = st.writer.lock().map_err(|e| e.to_string())?.saved_builds().map_err(|e| e.to_string())?;
+            Ok(json!({"builds": all}))
+        })
+        .await
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("wfsim", env!("CARGO_PKG_VERSION")))
+            .with_instructions(
+                "Warframe build simulator on real game data (Public Export + wiki). Look items up with \
+                 search_items/get_item/search_mods; one hit with compute_hit; fights with evaluate_build, \
+                 compare_builds, explain_build, simulate_trace; searches with optimize (a job: poll job_status, \
+                 then job_result). Every result carries the data version, a confidence level and the assumed \
+                 rules it relies on: say which conclusions depend on assumptions (get_mechanic explains each).",
+            )
+    }
+}
+
+// ---------------------------------------------------------------- jobs
+
+fn start_optimize(state: Arc<State>, request: Value) -> Out {
+    let req: wf_opt::OptimizeRequest = serde_json::from_value(request.clone()).map_err(|e| format!("request: {e}"))?;
+    let store = tools::open(&state.db)?;
+    // Fail fast on a bad build or scenario.
+    wf_engine::resolve(&catalog::StoreCatalog(&store), &req.build)?;
+    let dv = store.latest_data_version().ok().flatten().map(|d| d.id);
+    let id = state
+        .writer
+        .lock()
+        .map_err(|e| e.to_string())?
+        .create_job("optimize", &request, dv)
+        .map_err(|e| e.to_string())?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.cancels.lock().map_err(|e| e.to_string())?.insert(id, cancel.clone());
+    let st = state.clone();
+    std::thread::spawn(move || {
+        let w = |f: &dyn Fn(&Store) -> anyhow::Result<()>| {
+            if let Ok(s) = st.writer.lock() {
+                let _ = f(&s);
+            }
+        };
+        w(&|s| s.job_started(id));
+        let outcome = (|| -> Result<Value, String> {
+            let store = tools::open(&st.db)?;
+            let cat = catalog::StoreCatalog(&store);
+            let last = Mutex::new(Instant::now());
+            let progress = |p: wf_opt::Progress| {
+                let due = p.partial.is_some() || last.lock().map(|l| l.elapsed().as_millis() > 500).unwrap_or(true);
+                if due {
+                    if let Ok(mut l) = last.lock() {
+                        *l = Instant::now();
+                    }
+                    w(&|s| s.job_progress(id, p.stage, p.fraction, p.partial.as_ref()));
+                }
+            };
+            let r = wf_opt::optimize(&cat, &req, &progress, &cancel)?;
+            serde_json::to_value(&r).map_err(|e| e.to_string())
+        })();
+        match outcome {
+            Ok(v) => {
+                let head = json!({
+                    "best": v["builds"][0]["build"], "value": v["builds"][0]["value"], "objective": v["objective"],
+                });
+                w(&|s| {
+                    s.record_run("optimize", &request, Some(req.seed), dv, tools::ENGINE, &head, None, Some(id))?;
+                    s.job_finished(id, JobStatus::Done, Some(&v), None)
+                });
+            }
+            Err(e) => {
+                let status = if cancel.load(Ordering::Relaxed) { JobStatus::Cancelled } else { JobStatus::Failed };
+                w(&|s| s.job_finished(id, status, None, Some(&e)));
+            }
+        }
+        if let Ok(mut m) = st.cancels.lock() {
+            m.remove(&id);
+        }
+    });
+    Ok(json!({"job": id, "status": "running", "poll": "job_status, then job_result"}))
+}
+
+fn replay(state: Arc<State>, run_id: i64) -> Out {
+    let store = tools::open(&state.db)?;
+    let run = state.writer.lock().map_err(|e| e.to_string())?.run(run_id).map_err(|e| e.to_string())?;
+    let run = run.ok_or_else(|| format!("no run {run_id}"))?;
+    let now_dv = store.latest_data_version().ok().flatten().map(|d| d.id);
+    let data_changed = run.data_version != now_dv;
+    match run.kind.as_str() {
+        "evaluate" => {
+            let i = &run.input;
+            let args = SimArgs {
+                build: i["build"].clone(),
+                scenario: i["scenario"].clone(),
+                realism: (!i["realism"].is_null()).then(|| i["realism"].clone()),
+                runs: i["runs"].as_u64().unwrap_or(200) as u32,
+                seed: run.seed.unwrap_or(1),
+                trace: 0.0,
+            };
+            let (_, sc, r) = tools::run_sim(&store, &args)?;
+            let now = tools::compact_report(&r, &sc)["headline"].clone();
+            let same = close(&now, &run.summary);
+            Ok(json!({
+                "run": run_id, "matches": same, "then": run.summary, "now": now,
+                "data_version_then": run.data_version, "data_version_now": now_dv, "data_changed": data_changed,
+                "engine_then": run.engine, "engine_now": tools::ENGINE,
+                "explain": if same { "same result" } else if data_changed { "game data changed since" }
+                           else { "engine or rules changed since" },
+            }))
+        }
+        "optimize" => {
+            let started = start_optimize(state.clone(), run.input.clone())?;
+            Ok(json!({"run": run_id, "then": run.summary, "replay_job": started["job"],
+                      "data_changed": data_changed, "poll": "job_status, then job_result"}))
+        }
+        k => Err(format!("cannot replay a {k} run")),
+    }
+}
+
+/// Equal up to float rounding (parallel sums can differ in the last bits).
+fn close(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            let (x, y) = (x.as_f64().unwrap_or(f64::NAN), y.as_f64().unwrap_or(f64::NAN));
+            (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.0)
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| close(v, w)))
+        }
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(v, w)| close(v, w)),
+        _ => a == b,
+    }
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let mut args = std::env::args().skip(1);
+    let mut db = std::env::var("WFSIM_DB").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("data/wfsim.db"));
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--db" => db = PathBuf::from(args.next().ok_or_else(|| anyhow::anyhow!("--db needs a path"))?),
+            "-h" | "--help" => {
+                eprintln!("wfsim-mcp [--db PATH]   MCP server over stdio (default db: data/wfsim.db or $WFSIM_DB)");
+                return Ok(());
+            }
+            x => anyhow::bail!("unknown argument {x:?}"),
+        }
+    }
+    let writer = Store::open(&db)?;
+    let stale = writer.interrupt_stale_jobs()?;
+    if stale > 0 {
+        eprintln!("wfsim-mcp: marked {stale} unfinished job(s) as interrupted");
+    }
+    let state = Arc::new(State { db, writer: Mutex::new(writer), cancels: Mutex::new(HashMap::new()) });
+    let service = Server::new(state).serve(rmcp::transport::stdio()).await?;
+    service.waiting().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_compares_up_to_rounding() {
+        let a = json!({"median": 17.582755334739723, "p10": 14.98815546486334});
+        let b = json!({"median": 17.582755334739723, "p10": 14.988155464863341});
+        assert!(close(&a, &b));
+        assert!(!close(&a, &json!({"median": 17.6, "p10": 14.98815546486334})));
+    }
+
+    #[test]
+    fn compact_output_drops_sources_nulls_and_digits() {
+        let v = json!({"magazine": {"value": 60.0, "source": "wiki"}, "extra": {"x": 1}, "n": null, "x": 1234.56789});
+        let t = tools::tidy(tools::unsource(v));
+        assert_eq!(t, json!({"magazine": 60.0, "x": 1234.6}));
+    }
+}

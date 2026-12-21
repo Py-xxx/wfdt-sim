@@ -78,6 +78,14 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Search for the best builds: screen with the calculator, rank by simulation.
+    Optimize {
+        /// Request as JSON or a path: {"build": {...}, "scenario": {...}, ...}.
+        request: String,
+        /// Print the full result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// List the mechanics rules the calculator uses, with status and source.
     Rules {
         /// Only the assumed ones.
@@ -96,6 +104,85 @@ impl EnemyCatalog for StoreCatalog<'_> {
             _ => self.0.enemies_named(name).unwrap_or_default(),
         }
     }
+}
+
+impl wf_opt::OptCatalog for StoreCatalog<'_> {
+    fn mods_of_type(&self, mod_type: &str) -> Vec<Mod> {
+        self.0.mods_of_type(mod_type).unwrap_or_default()
+    }
+}
+
+fn print_opt(r: &wf_opt::OptimizeResult) {
+    let s = &r.search;
+    println!("{} — {}  objective {:?}", r.weapon, r.attack, r.objective);
+    println!(
+        "pool {} mods ({} pruned), {} element plans, {} screened, {} simulated × {} runs, {:.1} s",
+        s.pool.len(),
+        s.pruned.len(),
+        s.element_plans,
+        s.screened,
+        s.simulated,
+        s.runs_each,
+        s.seconds
+    );
+    println!("best per element combination:");
+    for e in r.by_elements.iter().take(12) {
+        println!("  {:>10.3}  {:<28} [{}]  {}", e.value, e.elements, e.arcanes.join(", "), e.mods.join(", "));
+    }
+    for b in &r.builds {
+        let mods: Vec<String> = b
+            .build
+            .mods
+            .iter()
+            .map(|m| match m {
+                wf_engine::BuildMod::Named { name, .. } => name.clone(),
+                wf_engine::BuildMod::Custom { custom } => custom.name.clone(),
+            })
+            .collect();
+        let arcanes: Vec<String> = b
+            .build
+            .arcanes
+            .iter()
+            .map(|m| match m {
+                wf_engine::BuildMod::Named { name, .. } => name.clone(),
+                wf_engine::BuildMod::Custom { custom } => custom.name.clone(),
+            })
+            .collect();
+        println!(
+            "#{} {:.3} ({:.3} - {:.3})  {}  [{}]{}",
+            b.rank,
+            b.value,
+            b.range.0,
+            b.range.1,
+            b.elements.join("+"),
+            arcanes.join(", "),
+            b.fit.as_ref().map(|f| format!("  drain {}/{} forma {}", f.drain, f.capacity, f.forma)).unwrap_or_default()
+        );
+        println!("   {}{}", mods.join(", "), b.exilus.as_ref().map(|e| format!("  + exilus {e}")).unwrap_or_default());
+        if let Some(a) = &b.analysis {
+            for w in &a.worth {
+                println!(
+                    "     {:<26} kept without {:>5.2}{}",
+                    w.name,
+                    w.kept_without,
+                    w.best_replacement
+                        .as_ref()
+                        .map(|r| format!("   best swap {} ({:.2})", r.name, r.relative))
+                        .unwrap_or_default()
+                );
+            }
+            for c in &a.scenarios {
+                println!("     in {}: {:.3} ({:.3} - {:.3})", c.scenario, c.value, c.range.0, c.range.1);
+            }
+        }
+    }
+    if !r.notes.is_empty() {
+        println!("notes:");
+        for n in &r.notes {
+            println!("  {n}");
+        }
+    }
+    println!("assumed: {}", r.assumed.join(", "));
 }
 
 impl Catalog for StoreCatalog<'_> {
@@ -281,6 +368,18 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 print_sim(&report);
+            }
+        }
+        Cmd::Optimize { request, json } => {
+            let req: wf_opt::OptimizeRequest = json_arg(&request)?;
+            let cat = StoreCatalog(&store);
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let progress = |p: wf_opt::Progress| eprintln!("[{:>3.0}%] {}", p.fraction * 100.0, p.stage);
+            let r = wf_opt::optimize(&cat, &req, &progress, &cancel).map_err(anyhow::Error::msg)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                print_opt(&r);
             }
         }
         Cmd::Rules { assumed } => {

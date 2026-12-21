@@ -39,7 +39,7 @@ impl PoolMod {
             name: m.name.clone(),
             id: m.id.as_str().to_string(),
             resolved: ResolvedMod { name: m.name.clone(), rank: Some(rank), stats },
-            cost: Cost { drain: m.base_drain.value + rank as i32, polarity: m.polarity.value.clone() },
+            cost: Cost::new(m.base_drain.value + rank as i32, &m.polarity.value),
             elements,
             exilus: m.is_exilus,
             conflict_group: m.conflict_group.clone(),

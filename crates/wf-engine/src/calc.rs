@@ -488,7 +488,8 @@ fn timing(ctx: &mut Ctx, t: &Totals) -> Timing {
         // Charge time cannot exceed 10× base.
         (c / (1.0 + t.fire_rate).max(0.1)).min(c * 10.0)
     });
-    let magazine = v(&w.magazine).map(|m| {
+    // A magazine of 0 means none (Exalted weapons fire on energy).
+    let magazine = v(&w.magazine).filter(|m| *m > 0.0).map(|m| {
         ctx.rules.add("timing.magazine_rounding");
         (m * (1.0 + t.magazine)).round().max(1.0)
     });
@@ -505,7 +506,7 @@ fn timing(ctx: &mut Ctx, t: &Totals) -> Timing {
         magazine,
         reload_time,
         reload_style: Some(w.reload_style.value.clone()),
-        ammo_max: v(&w.ammo_max).map(|m| m * (1.0 + t.ammo_max)),
+        ammo_max: v(&w.ammo_max).filter(|m| *m > 0.0).map(|m| m * (1.0 + t.ammo_max)),
         ammo_pickup: v(&w.ammo_pickup),
         ammo_cost: v(&a.ammo_cost).unwrap_or(1.0),
         punch_through: v(&a.punch_through).unwrap_or(0.0) + t.punch_through,
@@ -644,6 +645,12 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
     let mut notes = Vec::new();
     let mut t = collect(&mut ctx, mods);
     let timing = timing(&mut ctx, &t);
+    if weapon.magazine.as_ref().is_some_and(|m| m.value <= 0.0) {
+        notes.push(format!(
+            "{} has no magazine in the data: it fires without reloading (Warframe energy drain is not modelled).",
+            weapon.name
+        ));
+    }
 
     // 1. Base damage and Ability Strength, as the weapon's ability says.
     let strength = build.ability_strength.unwrap_or(1.0);

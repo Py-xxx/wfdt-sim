@@ -1,0 +1,682 @@
+//! The work behind each tool, synchronous and on its own connection.
+//! Every result goes through `envelope`: data version, confidence, and
+//! the assumed rules it depends on.
+
+use crate::catalog::StoreCatalog;
+use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::time::{Duration, Instant};
+use wf_core::{ItemId, Mod, Weapon};
+use wf_engine::rules::{self, RuleStatus, RulesUsed};
+use wf_engine::target::Target;
+use wf_engine::{calculate_build, Build, BuildMod};
+use wf_opt::{measure, Objective};
+use wf_sim::{simulate, Realism, RealismInput, Scenario, SimOptions, SimReport};
+use wf_store::Store;
+
+pub type Out = Result<Value, String>;
+
+pub const ENGINE: &str = concat!("wfsim ", env!("CARGO_PKG_VERSION"));
+
+pub fn open(db: &Path) -> Result<Store, String> {
+    Store::open_read_only(db).map_err(|e| format!("cannot open {}: {e}", db.display()))
+}
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+/// Adds the data version, a confidence level and the assumed rules.
+pub fn envelope(store: &Store, mut v: Value, assumed: &BTreeSet<String>, notes: &[String]) -> Value {
+    let dv = store.latest_data_version().ok().flatten();
+    let unmodelled = notes.iter().any(|n| {
+        let n = n.to_ascii_lowercase();
+        n.contains("no effect the engine models") || n.contains("is not simulated") || n.contains("not modelled")
+    });
+    let (confidence, why) = if unmodelled {
+        ("low", "part of the build has effects the engine does not model (see notes)")
+    } else if assumed.is_empty() {
+        ("high", "every rule used is stated on the wiki or measured")
+    } else {
+        ("medium", "depends on assumed rules (listed); everything else is wiki-stated")
+    };
+    if let Value::Object(m) = &mut v {
+        m.insert(
+            "data_version".into(),
+            dv.map(|d| json!({"id": d.id, "imported": d.created_at})).unwrap_or(Value::Null),
+        );
+        m.insert("confidence".into(), json!({"level": confidence, "why": why}));
+        m.insert("assumed".into(), json!(assumed));
+    }
+    v
+}
+
+fn assumed_of(r: &rules::RulesReport) -> BTreeSet<String> {
+    r.assumed.iter().filter(|x| x.status == RuleStatus::Assumed).map(|x| x.id.to_string()).collect()
+}
+
+/// `{"value": x, "source": ...}` wrappers become `x`; `extra` maps go.
+pub fn unsource(v: Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            if m.contains_key("value") && m.contains_key("source") && m.len() <= 3 {
+                return unsource(m.get("value").cloned().unwrap_or(Value::Null));
+            }
+            Value::Object(m.into_iter().filter(|(k, _)| k != "extra").map(|(k, x)| (k, unsource(x))).collect())
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(unsource).collect()),
+        x => x,
+    }
+}
+
+/// Drops nulls and rounds floats to 5 significant digits, for compact output.
+pub fn tidy(v: Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            Value::Object(m.into_iter().filter(|(_, x)| !x.is_null()).map(|(k, x)| (k, tidy(x))).collect())
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(tidy).collect()),
+        Value::Number(n) if n.is_f64() => {
+            let x = n.as_f64().unwrap_or(0.0);
+            if x == 0.0 || !x.is_finite() {
+                return json!(x);
+            }
+            let p = 10f64.powi(4 - x.abs().log10().floor() as i32);
+            json!((x * p).round() / p)
+        }
+        x => x,
+    }
+}
+
+fn drop_keys(v: &mut Value, keys: &[&str]) {
+    if let Value::Object(m) = v {
+        for k in keys {
+            m.remove(*k);
+        }
+    }
+}
+
+/// A build: inline JSON or the name of a saved build.
+pub fn build_arg(store: &Store, v: &Value) -> Result<Build, String> {
+    match v {
+        Value::String(name) => {
+            let saved =
+                store.saved_build(name).map_err(err)?.ok_or_else(|| format!("no saved build named {name:?}"))?;
+            serde_json::from_value(saved.build).map_err(|e| format!("saved build {name:?}: {e}"))
+        }
+        _ => serde_json::from_value(v.clone()).map_err(|e| format!("build: {e}")),
+    }
+}
+
+pub fn realism_arg(v: &Option<Value>) -> Result<Realism, String> {
+    match v {
+        None | Some(Value::Null) => Ok(Realism::default()),
+        Some(Value::String(p)) => {
+            let r: RealismInput = serde_json::from_value(json!({"preset": p.to_ascii_lowercase()}))
+                .map_err(|e| format!("realism: {e}"))?;
+            r.resolve()
+        }
+        Some(x) => serde_json::from_value::<RealismInput>(x.clone()).map_err(|e| format!("realism: {e}"))?.resolve(),
+    }
+}
+
+fn scenario_arg(v: &Value) -> Result<Scenario, String> {
+    serde_json::from_value(v.clone()).map_err(|e| format!("scenario: {e}"))
+}
+
+// ---------------------------------------------------------------- data
+
+pub fn search_items(store: &Store, query: &str, kind: Option<&str>, limit: usize) -> Out {
+    let like = format!("%{}%", query.trim());
+    let kind = kind.map(str::to_ascii_lowercase);
+    let tables: &[(&str, &str, &str)] = &[
+        ("weapon", "weapons", "slot || coalesce(' / ' || class, '')"),
+        ("mod", "mods", "coalesce(mod_type, '') || coalesce(' / ' || compat_name, '')"),
+        ("warframe", "warframes", "kind"),
+        ("enemy", "enemies", "faction || coalesce(' / ' || kind, '')"),
+    ];
+    let mut out = Vec::new();
+    for (k, table, info) in tables {
+        let wanted = match kind.as_deref() {
+            None => true,
+            Some("arcane") => *k == "mod",
+            Some(x) => x.trim_end_matches('s') == *k,
+        };
+        if !wanted {
+            continue;
+        }
+        let sql = format!(
+            "SELECT name, id, {info} FROM {table} WHERE name LIKE ?1 COLLATE NOCASE
+             ORDER BY (lower(name) = lower(?2)) DESC, length(name), name LIMIT ?3"
+        );
+        let mut st = store.conn().prepare(&sql).map_err(err)?;
+        let rows = st
+            .query_map(rusqlite::params![like, query.trim(), limit as i64], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            })
+            .map_err(err)?;
+        for row in rows {
+            let (name, id, info) = row.map_err(err)?;
+            let k = if *k == "mod" && info.starts_with("ARCANE") { "arcane" } else { *k };
+            if kind.as_deref() == Some("arcane") && k != "arcane" {
+                continue;
+            }
+            out.push(json!({"kind": k, "name": name, "info": info, "id": id}));
+        }
+    }
+    out.truncate(limit);
+    Ok(envelope(store, json!({"results": out}), &BTreeSet::new(), &[]))
+}
+
+fn compact_mod(m: &Mod) -> Value {
+    let max = m.ranks.last();
+    json!({
+        "name": m.name,
+        "type": m.arcane.as_ref().map(|a| format!("arcane ({a})")).or(m.mod_type.clone()),
+        "fits": m.compat_name,
+        "polarity": m.polarity.value.as_str(),
+        "drain_at_max": m.base_drain.value + m.ranks.len().saturating_sub(1) as i32,
+        "max_rank": m.ranks.len().saturating_sub(1),
+        "text": max.map(|r| r.raw.join(" ").replace(['\r', '\n'], " ")),
+        "stats": max.map(|r| r.stats.iter().map(|s| s.raw.clone()).collect::<Vec<_>>()),
+        "conflict_group": m.conflict_group,
+        "exilus": m.is_exilus,
+        "id": m.id.as_str(),
+    })
+}
+
+fn compact_weapon(w: &Weapon) -> Value {
+    let mut v = unsource(serde_json::to_value(w).unwrap_or_default());
+    if let Some(attacks) = v.get_mut("attacks").and_then(Value::as_array_mut) {
+        for a in attacks {
+            drop_keys(a, &["index"]);
+            if let Value::Object(m) = a {
+                m.retain(|_, x| !x.is_null());
+            }
+        }
+    }
+    if let Value::Object(m) = &mut v {
+        m.retain(|_, x| !x.is_null());
+    }
+    v
+}
+
+pub fn get_item(store: &Store, name: &str, kind: Option<&str>, detail: bool) -> Out {
+    let id = ItemId::new(name);
+    let kind = kind.map(str::to_ascii_lowercase);
+    let want = |k: &str| kind.as_deref().is_none_or(|x| x.trim_end_matches('s') == k || (k == "mod" && x == "arcane"));
+    let mut found: Vec<(String, String, Value)> = Vec::new();
+    if want("weapon") {
+        let ws = match store.weapon(&id).map_err(err)? {
+            Some(w) => vec![w],
+            None => store.weapons_named(name).map_err(err)?,
+        };
+        for w in ws {
+            let v = if detail { serde_json::to_value(&w).map_err(err)? } else { compact_weapon(&w) };
+            found.push(("weapon".into(), w.id.as_str().to_string(), v));
+        }
+    }
+    if want("mod") {
+        let ms = match store.mod_by_id(&id).map_err(err)? {
+            Some(m) => vec![m],
+            None => store.mods_named(name).map_err(err)?,
+        };
+        for m in ms {
+            let v = if detail { serde_json::to_value(&m).map_err(err)? } else { compact_mod(&m) };
+            let k = if m.arcane.is_some() { "arcane" } else { "mod" };
+            found.push((k.into(), m.id.as_str().to_string(), v));
+        }
+    }
+    if want("warframe") {
+        let ws = match store.warframe(&id).map_err(err)? {
+            Some(w) => vec![w],
+            None => store.warframes_named(name).map_err(err)?,
+        };
+        for w in ws {
+            let v = serde_json::to_value(&w).map_err(err)?;
+            found.push(("warframe".into(), w.id.as_str().to_string(), if detail { v } else { unsource(v) }));
+        }
+    }
+    if want("enemy") {
+        let es = match store.enemy(&id).map_err(err)? {
+            Some(e) => vec![e],
+            None => store.enemies_named(name).map_err(err)?,
+        };
+        for e in es {
+            let v = serde_json::to_value(&e).map_err(err)?;
+            found.push(("enemy".into(), e.id.as_str().to_string(), if detail { v } else { unsource(v) }));
+        }
+    }
+    if found.is_empty() {
+        return Err(format!("nothing named {name:?}; try search_items"));
+    }
+    let total = found.len();
+    let items: Vec<Value> = found
+        .into_iter()
+        .take(if detail { 10 } else { 5 })
+        .map(|(k, id, v)| {
+            let mut item = json!({"kind": k, "record": v});
+            if detail {
+                let iid = ItemId::new(&id);
+                item["provenance"] =
+                    serde_json::to_value(store.provenance(&iid).unwrap_or_default()).unwrap_or_default();
+                item["conflicts"] = serde_json::to_value(store.conflicts(&iid).unwrap_or_default()).unwrap_or_default();
+            }
+            item
+        })
+        .collect();
+    let mut v = json!({"items": items});
+    if total > items_len(&v) {
+        v["more"] = json!(format!("{total} matches; showing the first"));
+    }
+    Ok(envelope(store, v, &BTreeSet::new(), &[]))
+}
+
+fn items_len(v: &Value) -> usize {
+    v["items"].as_array().map(Vec::len).unwrap_or(0)
+}
+
+pub fn search_mods(store: &Store, query: Option<&str>, weapon: Option<&str>, limit: usize) -> Out {
+    let q = query.map(str::to_ascii_lowercase);
+    let matches = |m: &Mod| {
+        q.as_ref().is_none_or(|q| {
+            m.name.to_ascii_lowercase().contains(q)
+                || m.ranks.last().is_some_and(|r| r.raw.iter().any(|l| l.to_ascii_lowercase().contains(q)))
+        })
+    };
+    let mut out = Vec::new();
+    if let Some(wn) = weapon {
+        let cat = StoreCatalog(store);
+        let w = wf_engine::Catalog::weapons(&cat, wn)
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("no weapon named {wn:?}"))?;
+        let slot = wf_engine::resolve::mod_slot(&w);
+        let t = wf_engine::resolve::slot_mod_type(&slot).ok_or("that weapon takes no mods")?;
+        let all = store.mods_of_type(t).map_err(err)?;
+        let names: BTreeSet<String> =
+            all.iter().filter(|m| wf_opt::pool::fits(m, &w)).map(|m| m.name.clone()).collect();
+        let (pool, _) = wf_opt::pool::build(all.clone(), &w, &[]);
+        for p in pool {
+            if let Some(m) = all.iter().find(|m| m.id.as_str() == p.id) {
+                if matches(m) && names.contains(&m.name) {
+                    out.push(compact_mod(m));
+                }
+            }
+        }
+        // Arcanes that fit too.
+        let mut st = store.conn().prepare("SELECT record FROM mods WHERE mod_type = 'ARCANE'").map_err(err)?;
+        let arcanes: Vec<Mod> = st
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(err)?
+            .filter_map(|s| s.ok().and_then(|s| serde_json::from_str(&s).ok()))
+            .collect();
+        for a in arcanes {
+            let on = a.arcane.clone().unwrap_or_default();
+            if wf_engine::resolve::arcane_fits(&w, &on) && matches(&a) {
+                out.push(compact_mod(&a));
+            }
+        }
+    } else {
+        let like = format!("%{}%", query.unwrap_or(""));
+        let mut st = store
+            .conn()
+            .prepare("SELECT record FROM mods WHERE name LIKE ?1 COLLATE NOCASE ORDER BY name LIMIT 500")
+            .map_err(err)?;
+        for s in st.query_map([like], |r| r.get::<_, String>(0)).map_err(err)? {
+            let m: Mod = serde_json::from_str(&s.map_err(err)?).map_err(err)?;
+            out.push(compact_mod(&m));
+        }
+    }
+    let total = out.len();
+    out.truncate(limit);
+    Ok(envelope(store, json!({"total": total, "mods": out}), &BTreeSet::new(), &[]))
+}
+
+pub fn data_status(store: &Store) -> Out {
+    let counts = store.counts().map_err(err)?;
+    let dv = store.latest_data_version().map_err(err)?;
+    let mut by_status = std::collections::BTreeMap::new();
+    for r in rules::RULES {
+        *by_status.entry(format!("{:?}", r.status)).or_insert(0) += 1;
+    }
+    let arcanes: i64 =
+        store.conn().query_row("SELECT count(*) FROM mods WHERE mod_type = 'ARCANE'", [], |r| r.get(0)).map_err(err)?;
+    let v = json!({
+        "engine": ENGINE,
+        "counts": {
+            "weapons": counts.weapons, "attacks": counts.attacks, "mods": counts.mods - arcanes, "arcanes": arcanes,
+            "warframes": counts.warframes, "enemies": counts.enemies, "source_conflicts": counts.conflicts,
+        },
+        "data": dv.map(|d| json!({"id": d.id, "imported": d.created_at, "export_index": d.index_hash,
+                                   "wiki_pages": d.wiki_revisions.len()})),
+        "rules": by_status,
+    });
+    Ok(envelope(store, v, &BTreeSet::new(), &[]))
+}
+
+pub fn query_data(db: &Path, sql: &str, limit: usize) -> Out {
+    let store = open(db)?;
+    let conn = store.conn();
+    let started = Instant::now();
+    conn.progress_handler(10_000, Some(move || started.elapsed() > Duration::from_secs(5)));
+    let mut st = conn.prepare(sql).map_err(|e| format!("SQL: {e}"))?;
+    if !st.readonly() {
+        return Err("only read-only statements are allowed".into());
+    }
+    let cols: Vec<String> = st.column_names().into_iter().map(String::from).collect();
+    let mut rows = st.query([]).map_err(|e| format!("SQL: {e}"))?;
+    let mut out = Vec::new();
+    let mut truncated = false;
+    while let Some(row) = rows.next().map_err(|e| format!("SQL (stopped after 5 s or failed): {e}"))? {
+        if out.len() >= limit {
+            truncated = true;
+            break;
+        }
+        let mut m = Map::new();
+        for (i, c) in cols.iter().enumerate() {
+            let v = match row.get_ref(i).map_err(err)? {
+                rusqlite::types::ValueRef::Null => Value::Null,
+                rusqlite::types::ValueRef::Integer(x) => json!(x),
+                rusqlite::types::ValueRef::Real(x) => json!(x),
+                rusqlite::types::ValueRef::Text(t) => {
+                    let s = String::from_utf8_lossy(t);
+                    if s.len() > 4000 {
+                        json!(format!("{}… ({} chars)", &s[..s.floor_char_boundary(4000)], s.len()))
+                    } else {
+                        json!(s)
+                    }
+                }
+                rusqlite::types::ValueRef::Blob(b) => json!(format!("<blob {} bytes>", b.len())),
+            };
+            m.insert(c.clone(), v);
+        }
+        out.push(Value::Object(m));
+    }
+    drop(rows);
+    let v = json!({"columns": cols, "rows": out, "truncated": truncated});
+    Ok(envelope(&store, v, &BTreeSet::new(), &[]))
+}
+
+// ---------------------------------------------------------------- mechanics
+
+pub fn list_mechanics(store: &Store, status: Option<&str>) -> Out {
+    let s = status.map(str::to_ascii_lowercase);
+    let list: Vec<Value> = rules::RULES
+        .iter()
+        .filter(|r| {
+            s.as_ref().is_none_or(|s| format!("{:?}", r.status).to_ascii_lowercase().contains(&s.replace('_', "")))
+        })
+        .map(|r| json!({"id": r.id, "status": r.status, "statement": r.statement}))
+        .collect();
+    Ok(envelope(store, json!({"rules": list}), &BTreeSet::new(), &[]))
+}
+
+pub fn get_mechanic(store: &Store, id: &str) -> Out {
+    match rules::rule(id) {
+        Some(r) => Ok(envelope(store, json!({"rule": r}), &BTreeSet::new(), &[])),
+        None => {
+            let close: Vec<&str> = rules::RULES.iter().map(|r| r.id).filter(|x| x.contains(id)).collect();
+            Err(format!("no rule {id:?}; similar: {}", close.join(", ")))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- calculator
+
+/// A target: Target JSON, or `{"enemy": "Heavy Gunner", "level": 200,
+/// "steel_path": true, ...}` with any Target field on top.
+pub fn target_arg(store: &Store, v: &Option<Value>, rules: &mut RulesUsed) -> Result<(Target, Vec<String>), String> {
+    let Some(v) = v else { return Ok((Target::default(), vec![])) };
+    let mut notes = Vec::new();
+    let Some(enemy) = v.get("enemy").and_then(Value::as_str) else {
+        return serde_json::from_value(v.clone()).map(|t| (t, notes)).map_err(|e| format!("target: {e}"));
+    };
+    let cat = StoreCatalog(store);
+    let mut es = wf_sim::EnemyCatalog::enemies(&cat, enemy);
+    if es.is_empty() {
+        return Err(format!("no enemy named {enemy:?}"));
+    }
+    if es.len() > 1 {
+        notes.push(format!("{} enemies named {enemy:?}; using {}", es.len(), es[0].id));
+    }
+    let e = es.remove(0);
+    let level = v.get("level").and_then(Value::as_f64).unwrap_or(e.base_level.value);
+    let sp = v.get("steel_path").and_then(Value::as_bool).unwrap_or(false);
+    let ex = v.get("eximus").and_then(Value::as_bool).unwrap_or(false);
+    let scaled = wf_sim::scaling::scale(&e, level, ex, sp, rules);
+    let mut t: Target = {
+        let mut rest = v.clone();
+        drop_keys(&mut rest, &["enemy", "level", "steel_path", "eximus"]);
+        serde_json::from_value(rest).map_err(|e| format!("target: {e}"))?
+    };
+    t.faction = Some(scaled.faction.clone());
+    if v.get("armor").is_none() {
+        t.armor = scaled.armor;
+    }
+    notes.push(format!(
+        "target {} level {level}{}: health {:.0}, shield {:.0}, armor {:.0}",
+        scaled.name,
+        if sp { " (Steel Path)" } else { "" },
+        scaled.health,
+        scaled.shield,
+        scaled.armor
+    ));
+    Ok((t, notes))
+}
+
+pub fn compute_hit(store: &Store, build: &Value, target: &Option<Value>, detail: bool) -> Out {
+    let b = build_arg(store, build)?;
+    let mut ru = RulesUsed::default();
+    let (t, mut notes) = target_arg(store, target, &mut ru)?;
+    let r = calculate_build(&StoreCatalog(store), &b, &t)?;
+    notes.extend(r.notes.iter().cloned());
+    let mut assumed = assumed_of(&r.rules);
+    assumed.extend(assumed_of(&ru.report()));
+    let mut v = serde_json::to_value(&r).map_err(err)?;
+    if !detail {
+        drop_keys(&mut v, &["applied", "unused", "rules", "location"]);
+        if let Some(m) = v.get_mut("modded") {
+            drop_keys(m, &["quantized", "condition_overload"]);
+        }
+    }
+    v["notes"] = json!(notes);
+    let v = if detail { v } else { tidy(v) };
+    Ok(envelope(store, v, &assumed, &notes))
+}
+
+// ---------------------------------------------------------------- simulator
+
+pub struct SimArgs {
+    pub build: Value,
+    pub scenario: Value,
+    pub realism: Option<Value>,
+    pub runs: u32,
+    pub seed: u64,
+    pub trace: f64,
+}
+
+pub fn run_sim(store: &Store, a: &SimArgs) -> Result<(Build, Scenario, SimReport), String> {
+    let b = build_arg(store, &a.build)?;
+    let sc = scenario_arg(&a.scenario)?;
+    let realism = realism_arg(&a.realism)?;
+    let cat = StoreCatalog(store);
+    let opts = SimOptions { runs: a.runs.clamp(1, 2000), seed: a.seed, trace_seconds: a.trace, realism };
+    let r = simulate(&cat, &cat, &b, &sc, &opts)?;
+    Ok((b, sc, r))
+}
+
+fn objective_view(r: &SimReport, sc: &Scenario) -> Value {
+    let obj = Objective::default_for(sc.kind);
+    let m = measure(obj, r, sc);
+    json!({"objective": obj, "median": m.median, "p10": m.p10, "p90": m.p90})
+}
+
+pub fn compact_report(r: &SimReport, sc: &Scenario) -> Value {
+    let mut v = serde_json::to_value(r).unwrap_or_default();
+    drop_keys(&mut v, &["trace", "timeline", "scenario", "realism", "rules", "check"]);
+    if let Some(Value::Object(e)) = v.get_mut("enemies").and_then(|x| x.as_array_mut()).and_then(|a| a.first_mut()) {
+        e.retain(|k, _| matches!(k.as_str(), "name" | "level" | "health" | "shield" | "armor" | "overguard"));
+    }
+    v["headline"] = objective_view(r, sc);
+    v
+}
+
+pub fn evaluate_build(writer: &std::sync::Mutex<Store>, store: &Store, a: &SimArgs, detail: bool) -> Out {
+    let (b, sc, r) = run_sim(store, a)?;
+    let summary = compact_report(&r, &sc);
+    let input = json!({"build": b, "scenario": sc, "realism": a.realism, "runs": a.runs, "seed": a.seed});
+    let dv = store.latest_data_version().ok().flatten().map(|d| d.id);
+    let run_id = writer
+        .lock()
+        .map_err(err)?
+        .record_run("evaluate", &input, Some(a.seed), dv, ENGINE, &summary["headline"], None, None)
+        .map_err(err)?;
+    let mut v = if detail { serde_json::to_value(&r).map_err(err)? } else { tidy(summary) };
+    v["run_id"] = json!(run_id);
+    Ok(envelope(store, v, &assumed_of(&r.rules), &r.notes))
+}
+
+pub fn simulate_trace(store: &Store, a: &SimArgs) -> Out {
+    let (_, sc, r) = run_sim(store, a)?;
+    let v = json!({
+        "headline": objective_view(&r, &sc),
+        "trace": r.trace,
+        "damage_by_source": r.damage_by_source,
+        "notes": r.notes,
+    });
+    Ok(envelope(store, v, &assumed_of(&r.rules), &r.notes))
+}
+
+pub fn compare_builds(
+    store: &Store,
+    builds: &[Value],
+    scenario: &Value,
+    realism: &Option<Value>,
+    runs: u32,
+    seed: u64,
+) -> Out {
+    if builds.len() < 2 {
+        return Err("give at least two builds".into());
+    }
+    let mut rows = Vec::new();
+    let mut assumed = BTreeSet::new();
+    let mut notes = Vec::new();
+    let mut keys = Vec::new();
+    let mut sc = None;
+    for (i, b) in builds.iter().enumerate() {
+        let a =
+            SimArgs { build: b.clone(), scenario: scenario.clone(), realism: realism.clone(), runs, seed, trace: 0.0 };
+        let (bb, s, r) = run_sim(store, &a)?;
+        let obj = Objective::default_for(s.kind);
+        let m = measure(obj, &r, &s);
+        keys.push((obj, m));
+        assumed.extend(assumed_of(&r.rules));
+        notes.extend(r.notes.iter().map(|n| format!("build {}: {n}", i + 1)));
+        let label = match b {
+            Value::String(n) => n.clone(),
+            _ => bb
+                .mods
+                .iter()
+                .chain(&bb.arcanes)
+                .map(|m| match m {
+                    BuildMod::Named { name, .. } => name.clone(),
+                    BuildMod::Custom { custom } => custom.name.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        rows.push(json!({
+            "build": i + 1, "label": label, "objective": obj, "median": m.median, "p10": m.p10, "p90": m.p90,
+            "burst_dps": r.burst_dps.median, "sustained_dps": r.sustained_dps.median, "cleared_share": r.cleared_share,
+        }));
+        sc = Some(s);
+    }
+    let best = keys.iter().map(|k| k.1.key).fold(f64::INFINITY, f64::min);
+    for (row, (obj, m)) in rows.iter_mut().zip(&keys) {
+        let rel = if obj.lower_is_better() { best / m.key } else { m.key / best };
+        row["relative_to_best"] = json!((rel * 1000.0).round() / 1000.0);
+    }
+    let v = json!({
+        "scenario": sc.map(|s| s.name.unwrap_or_else(|| format!("{:?} level {}", s.kind, s.level))),
+        "same_seed": seed, "runs": runs, "builds": rows, "notes": notes,
+    });
+    Ok(envelope(store, tidy(v), &assumed, &notes))
+}
+
+/// Performance kept without each mod and arcane (1 = no loss).
+pub fn explain_build(store: &Store, a: &SimArgs) -> Out {
+    let (b, sc, base) = run_sim(store, a)?;
+    let obj = Objective::default_for(sc.kind);
+    let with = measure(obj, &base, &sc);
+    let cat = StoreCatalog(store);
+    let opts = SimOptions { runs: a.runs, seed: a.seed, trace_seconds: 0.0, realism: realism_arg(&a.realism)? };
+    let name_of = |m: &BuildMod| match m {
+        BuildMod::Named { name, .. } => name.clone(),
+        BuildMod::Custom { custom } => custom.name.clone(),
+    };
+    let mut worth = Vec::new();
+    let variants: Vec<(String, bool, Build)> = (0..b.mods.len())
+        .map(|i| {
+            let mut v = b.clone();
+            let m = v.mods.remove(i);
+            (name_of(&m), false, v)
+        })
+        .chain((0..b.arcanes.len()).map(|i| {
+            let mut v = b.clone();
+            let m = v.arcanes.remove(i);
+            (name_of(&m), true, v)
+        }))
+        .collect();
+    for (name, arcane, v) in variants {
+        let r = simulate(&cat, &cat, &v, &sc, &opts)?;
+        let m = measure(obj, &r, &sc);
+        let kept = if obj.lower_is_better() { with.key / m.key } else { m.key / with.key };
+        worth.push(json!({"name": name, "arcane": arcane, "kept_without": (kept * 1000.0).round() / 1000.0}));
+    }
+    let v = json!({
+        "headline": objective_view(&base, &sc),
+        "worth": worth,
+        "how": "kept_without = the build's performance without that mod or arcane, as a share (same seed). For the best replacement per slot, run optimize with the other mods required.",
+        "uptime": base.buff_uptime, "avg_stacks": base.buff_stacks,
+        "notes": base.notes,
+    });
+    Ok(envelope(store, tidy(v), &assumed_of(&base.rules), &base.notes))
+}
+
+// ---------------------------------------------------------------- jobs
+
+pub fn compact_opt(r: &Value) -> Value {
+    let mut v = r.clone();
+    if let Some(builds) = v.get_mut("builds").and_then(Value::as_array_mut) {
+        for b in builds {
+            if let Some(Value::Object(s)) = b.get_mut("summary") {
+                s.retain(|k, _| matches!(k.as_str(), "cleared_share" | "burst_dps" | "sustained_dps"));
+                for x in s.values_mut() {
+                    if let Some(m) = x.get("median").cloned() {
+                        *x = m;
+                    }
+                }
+            }
+            if let Some(f) = b.get_mut("fit") {
+                drop_keys(f, &["slots", "exilus"]);
+            }
+            if let Some(bb) = b.get_mut("build") {
+                drop_keys(bb, &["stacks"]);
+            }
+        }
+    }
+    if let Some(Value::Object(s)) = v.get_mut("search") {
+        for k in ["pool", "skipped", "pruned"] {
+            if let Some(n) = s.get(k).and_then(Value::as_array).map(Vec::len) {
+                s.insert(k.into(), json!(n));
+            }
+        }
+    }
+    if let Some(e) = v.get_mut("by_elements").and_then(Value::as_array_mut) {
+        e.truncate(10);
+    }
+    drop_keys(&mut v, &["scenario"]);
+    tidy(v)
+}

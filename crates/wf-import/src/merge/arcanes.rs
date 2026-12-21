@@ -26,7 +26,7 @@ pub fn merge_arcanes(
         wiki.iter().filter_map(|w| Some((string(&w.value, "InternalName")?.trim().to_string(), w))).collect();
     let wiki_by_name: BTreeMap<String, &WikiEntry> = wiki
         .iter()
-        .filter_map(|w| Some((string(&w.value, "Name").unwrap_or_else(|| w.key.clone()).to_ascii_lowercase(), w)))
+        .map(|w| (string(&w.value, "Name").unwrap_or_else(|| w.key.clone()).to_ascii_lowercase(), w))
         .collect();
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();

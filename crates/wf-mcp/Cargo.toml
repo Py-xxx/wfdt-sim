@@ -1,0 +1,25 @@
+[package]
+name = "wf-mcp"
+description = "MCP server (stdio) for the Warframe build simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "wfsim-mcp"
+path = "src/main.rs"
+
+[dependencies]
+wf-core.workspace = true
+wf-store.workspace = true
+wf-engine.workspace = true
+wf-sim.workspace = true
+wf-opt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+rusqlite = { workspace = true, features = ["hooks"] }
+rmcp = { version = "3.16", features = ["server", "transport-io", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "sync", "time"] }
+schemars = "1"

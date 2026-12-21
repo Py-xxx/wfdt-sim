@@ -26,7 +26,7 @@ pub struct Screener {
 #[derive(Debug, Clone, Default)]
 pub struct Screen {
     pub value: f64,
-    /// Elements the mods formed, in order (`Viral`, `Corrosive`).
+    /// Elemental damage types the build deals, sorted (`Corrosive`, `Viral`).
     pub elements: Vec<String>,
 }
 
@@ -105,6 +105,14 @@ impl Screener {
         let target = Target { statuses: st, ..self.target.clone() };
         let hit = calculate(&self.weapon, attack, &mods, &build, &target);
         let rate = sustained_rate(&hit.modded.timing, self.max_semi_rate);
-        Screen { value: hit.expected.total_health_per_shot * rate, elements: hit.modded.elements_formed.clone() }
+        let mut elements: Vec<String> = hit
+            .modded
+            .quantized
+            .iter()
+            .filter(|(dt, v)| **v > 0.0 && (dt.is_primary_element() || dt.is_secondary_element()))
+            .map(|(dt, _)| dt.as_str().to_string())
+            .collect();
+        elements.sort();
+        Screen { value: hit.expected.total_health_per_shot * rate, elements }
     }
 }
