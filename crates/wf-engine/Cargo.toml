@@ -1,0 +1,14 @@
+[package]
+name = "wf-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+wf-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+wf-store.workspace = true
+wf-import.workspace = true

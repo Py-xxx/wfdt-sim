@@ -10,13 +10,41 @@ use wf_store::SourceRecord;
 const K: EntityKind = EntityKind::Mod;
 
 const EXPORT_USED: &[&str] = &[
-    "uniqueName", "name", "polarity", "rarity", "codexSecret", "baseDrain", "fusionLimit", "compatName", "type",
-    "levelStats", "isUtility", "description", "modSet",
+    "uniqueName",
+    "name",
+    "polarity",
+    "rarity",
+    "codexSecret",
+    "baseDrain",
+    "fusionLimit",
+    "compatName",
+    "type",
+    "levelStats",
+    "isUtility",
+    "description",
+    "modSet",
 ];
 const WIKI_USED: &[&str] = &[
-    "Name", "InternalName", "Polarity", "Rarity", "BaseDrain", "MaxRank", "Type", "CompatibilityTags",
-    "IncompatibilityTags", "UpgradeTypes", "Incompatible", "IsExilus", "IsAbilityAugment", "IsWeaponAugment",
-    "IsFlawed", "CodexSecret", "Description", "Image", "Icon", "Link",
+    "Name",
+    "InternalName",
+    "Polarity",
+    "Rarity",
+    "BaseDrain",
+    "MaxRank",
+    "Type",
+    "CompatibilityTags",
+    "IncompatibilityTags",
+    "UpgradeTypes",
+    "Incompatible",
+    "IsExilus",
+    "IsAbilityAugment",
+    "IsWeaponAugment",
+    "IsFlawed",
+    "CodexSecret",
+    "Description",
+    "Image",
+    "Icon",
+    "Link",
 ];
 
 /// Disjoint-set over mod ids, for conflict groups.
@@ -79,7 +107,9 @@ pub fn merge_mods(
             K,
             &id,
             "polarity",
-            super::two(es, ws, 
+            super::two(
+                es,
+                ws,
                 e.and_then(|e| string(e, "polarity")).map(|p| Polarity::parse(&p)),
                 wv.and_then(|w| string(w, "Polarity")).map(|p| Polarity::parse(&p)),
             ),
@@ -90,7 +120,9 @@ pub fn merge_mods(
             K,
             &id,
             "rarity",
-            super::two(es, ws, 
+            super::two(
+                es,
+                ws,
                 e.and_then(|e| string(e, "rarity")).map(|r| Rarity::parse(&r)),
                 wv.and_then(|w| string(w, "Rarity")).map(|r| Rarity::parse(&r)),
             ),
@@ -101,7 +133,12 @@ pub fn merge_mods(
             K,
             &id,
             "base_drain",
-            super::two(es, ws, e.and_then(|e| num(e, "baseDrain")).map(|v| v as i32), wv.and_then(|w| num(w, "BaseDrain")).map(|v| v as i32)),
+            super::two(
+                es,
+                ws,
+                e.and_then(|e| num(e, "baseDrain")).map(|v| v as i32),
+                wv.and_then(|w| num(w, "BaseDrain")).map(|v| v as i32),
+            ),
             any,
             0,
         );
@@ -109,7 +146,12 @@ pub fn merge_mods(
             K,
             &id,
             "max_rank",
-            super::two(es, ws, e.and_then(|e| num(e, "fusionLimit")).map(|v| v as u32), wv.and_then(|w| num(w, "MaxRank")).map(|v| v as u32)),
+            super::two(
+                es,
+                ws,
+                e.and_then(|e| num(e, "fusionLimit")).map(|v| v as u32),
+                wv.and_then(|w| num(w, "MaxRank")).map(|v| v as u32),
+            ),
             any,
             0,
         );
@@ -181,9 +223,7 @@ pub fn merge_mods(
                 .and_then(|e| boolean(e, "codexSecret"))
                 .or_else(|| wv.and_then(|w| boolean(w, "CodexSecret")))
                 .unwrap_or(false),
-            description: wv
-                .and_then(|w| string(w, "Description"))
-                .or_else(|| e.and_then(|e| string(e, "description"))),
+            description: wv.and_then(|w| string(w, "Description")).or_else(|| e.and_then(|e| string(e, "description"))),
             ranks,
             extra,
             id,
@@ -192,7 +232,9 @@ pub fn merge_mods(
 
     let mut used_wiki = BTreeSet::new();
     for e in export {
-        let Some(uid) = string(e, "uniqueName") else { continue };
+        let Some(uid) = string(e, "uniqueName") else {
+            continue;
+        };
         if !seen.insert(uid.clone()) {
             ctx.notes.push(format!("export mods: duplicate uniqueName {uid}, kept first"));
             continue;

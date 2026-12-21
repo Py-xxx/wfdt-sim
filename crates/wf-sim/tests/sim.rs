@@ -1,0 +1,537 @@
+//! Combat simulator tests: weapon timing against the wiki's DPS formulas,
+//! status timers, area effects, determinism, a statistical check against
+//! the hit calculator, and real Grineer data from the importer fixtures.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use wf_core::modtext::parse_rank;
+use wf_core::DamageType::{self, *};
+use wf_core::*;
+use wf_engine::calc::{calculate, ResolvedMod};
+use wf_engine::{Build, Catalog, Resolved, Target};
+use wf_import::export::{self, NEEDED};
+use wf_import::wiki;
+use wf_sim::*;
+
+// ------------------------------------------------------------ helpers
+
+fn s<T>(v: T) -> Sourced<T> {
+    Sourced::new(v, SourceKind::Manual)
+}
+
+#[derive(Clone)]
+struct W {
+    damage: Vec<(DamageType, f64)>,
+    trigger: TriggerType,
+    fire_rate: f64,
+    magazine: f64,
+    reload: f64,
+    reload_style: ReloadStyle,
+    cc: f64,
+    sc: f64,
+    charge: Option<f64>,
+    burst: Option<Burst>,
+    forced: Vec<String>,
+}
+
+impl W {
+    fn auto(damage: f64) -> W {
+        W {
+            damage: vec![(Impact, damage)],
+            trigger: TriggerType::Auto,
+            fire_rate: 10.0,
+            magazine: 20.0,
+            reload: 2.0,
+            reload_style: ReloadStyle::Normal,
+            cc: 0.0,
+            sc: 0.0,
+            charge: None,
+            burst: None,
+            forced: vec![],
+        }
+    }
+
+    fn weapon(&self) -> Weapon {
+        let attack = Attack {
+            name: "Normal Attack".into(),
+            index: 0,
+            form: AttackForm::Normal,
+            parent: None,
+            trigger: Some(s(self.trigger.clone())),
+            shot_type: Some(s(ShotType::HitScan)),
+            damage: s(self.damage.iter().cloned().collect::<BTreeMap<_, _>>()),
+            crit_chance: Some(s(self.cc)),
+            crit_multiplier: Some(s(2.0)),
+            status_chance: Some(s(self.sc)),
+            fire_rate: Some(s(self.fire_rate)),
+            multishot: Some(s(1.0)),
+            ammo_cost: None,
+            burst: self.burst.clone().map(s),
+            charge_time: self.charge.map(s),
+            falloff: None,
+            punch_through: None,
+            projectile_speed: None,
+            range: None,
+            forced_procs: self.forced.clone(),
+            extra_headshot_damage: None,
+            explosion_delay: None,
+            incarnon_charges: None,
+            extra: BTreeMap::new(),
+        };
+        Weapon {
+            id: ItemId::new("/Test/Weapon"),
+            name: "Test Weapon".into(),
+            slot: s(WeaponSlot::Primary),
+            class: None,
+            trigger: Some(s(self.trigger.clone())),
+            trigger_modes: vec![],
+            magazine: Some(s(self.magazine)),
+            reload_time: Some(s(self.reload)),
+            reload_style: s(self.reload_style.clone()),
+            ammo_max: Some(s(100_000.0)),
+            ammo_pickup: None,
+            disposition: None,
+            mastery: None,
+            spool: None,
+            polarities: s(vec![]),
+            exilus_polarity: None,
+            stance_polarity: None,
+            compat_tags: s(vec![]),
+            traits: vec![],
+            incarnon_charge_gain: None,
+            attacks: vec![attack],
+            extra: BTreeMap::new(),
+        }
+    }
+
+    fn resolved(&self, mods: &[(&str, &[&str])]) -> Resolved {
+        Resolved {
+            weapon: self.weapon(),
+            attack_index: 0,
+            mods: mods
+                .iter()
+                .map(|(n, lines)| ResolvedMod {
+                    name: n.to_string(),
+                    rank: None,
+                    stats: parse_rank(&lines.iter().map(|l| l.to_string()).collect::<Vec<_>>()),
+                })
+                .collect(),
+            notes: vec![],
+        }
+    }
+}
+
+/// Faction of the test enemies: none of the damage table's modifiers.
+const NEUTRAL: &str = "Test";
+
+/// A test enemy of a neutral faction.
+fn enemy(name: &str, health: f64, armor: f64) -> Enemy {
+    Enemy {
+        id: ItemId::new(format!("/Test/{name}")),
+        name: name.into(),
+        faction: NEUTRAL.into(),
+        kind: Some("Ranged".into()),
+        base_level: s(1.0),
+        health: s(health),
+        eximus_health: None,
+        shield: None,
+        armor: (armor > 0.0).then(|| s(armor)),
+        overguard: None,
+        affinity: None,
+        body_multipliers: vec![BodyMultiplier { part: "Head".into(), multiplier: 3.0 }],
+        attacks: vec![],
+        extra: BTreeMap::new(),
+    }
+}
+
+/// Perfect aim, body shots only, no downtime.
+fn steady(manual_reload: bool) -> Realism {
+    Realism {
+        accuracy: 1.0,
+        headshot_rate: 0.0,
+        retarget_delay: 0.0,
+        downtime: 0.0,
+        max_semi_rate: 100.0,
+        manual_reload,
+        ammo_pickup_chance: 0.0,
+        aiming: false,
+    }
+}
+
+fn opts(runs: u32, realism: Realism) -> SimOptions {
+    SimOptions { runs, seed: 42, trace_seconds: 0.0, realism }
+}
+
+fn build() -> Build {
+    serde_json::from_str(r#"{"weapon": "Test Weapon"}"#).unwrap()
+}
+
+fn dummy(duration: f64) -> Scenario {
+    Scenario::dummy("Dummy", 1.0, duration)
+}
+
+fn run(w: &W, sc: &Scenario, units: &[Enemy], realism: Realism, runs: u32) -> SimReport {
+    simulate_resolved(&w.resolved(&[]), &build(), units, sc, &opts(runs, realism)).unwrap()
+}
+
+fn close(a: f64, b: f64, rel: f64) -> bool {
+    (a - b).abs() <= rel * b.abs().max(1e-9)
+}
+
+// ------------------------------------------------------------ timing
+
+/// Damage/Calculation: burst DPS = average shot × effective fire rate;
+/// sustained = burst × shots / (EFR × reload + shots).
+#[test]
+fn auto_burst_and_sustained_match_the_wiki_formulas() {
+    let w = W::auto(100.0);
+    // 20 rounds at 10/s, 2 s reload: a 4 s cycle; 40 s is ten cycles.
+    let r = run(&w, &dummy(40.0), &[enemy("Dummy", 1.0, 0.0)], steady(true), 1);
+    assert!(close(r.burst_dps.median, 100.0 * 10.0, 1e-9), "{:?}", r.burst_dps);
+    let sustained = 1000.0 * 20.0 / (10.0 * 2.0 + 20.0);
+    assert!(close(r.sustained_dps.median, sustained, 0.005), "{} vs {sustained}", r.sustained_dps.median);
+    assert_eq!(r.ammo.reloads.median, 10.0);
+}
+
+/// Reload: an empty magazine waits 1 / fire rate before reloading unless
+/// the player reloads by hand.
+#[test]
+fn reload_delay_when_firing_dry() {
+    let w = W::auto(100.0);
+    let r = run(&w, &dummy(41.0), &[enemy("Dummy", 1.0, 0.0)], steady(false), 1);
+    // Cycle: 2 s firing + 0.1 s delay + 2 s reload = 4.1 s, ten cycles.
+    let sustained = 100.0 * 20.0 / 4.1;
+    assert!(close(r.sustained_dps.median, sustained, 0.005), "{} vs {sustained}", r.sustained_dps.median);
+}
+
+/// Fire Rate: EFR(charge) = 1 / (charge time + 1 / fire rate).
+#[test]
+fn charge_effective_fire_rate() {
+    let w = W { trigger: TriggerType::Charge, fire_rate: 2.0, charge: Some(0.5), magazine: 5.0, ..W::auto(100.0) };
+    let r = run(&w, &dummy(30.0), &[enemy("Dummy", 1.0, 0.0)], steady(true), 1);
+    assert!(close(r.burst_dps.median, 100.0 * 1.0, 1e-9), "{:?}", r.burst_dps);
+}
+
+/// Fire rate mods shorten the charge: charge time / (1 + bonus).
+#[test]
+fn fire_rate_mod_shortens_charge() {
+    let w = W { trigger: TriggerType::Charge, fire_rate: 2.0, charge: Some(0.5), magazine: 5.0, ..W::auto(100.0) };
+    let res = w.resolved(&[("Speed Trigger", &["+100% Fire Rate"])]);
+    let r =
+        simulate_resolved(&res, &build(), &[enemy("Dummy", 1.0, 0.0)], &dummy(30.0), &opts(1, steady(true))).unwrap();
+    // Charge 0.25 s, fire rate 4: EFR = 1 / (0.25 + 0.25) = 2.
+    assert!(close(r.burst_dps.median, 200.0, 1e-9), "{:?}", r.burst_dps);
+}
+
+/// Damage/Calculation: EFR(burst) = count / (1/FR + (count − 1) × delay).
+#[test]
+fn burst_effective_fire_rate() {
+    let w = W {
+        trigger: TriggerType::Burst,
+        fire_rate: 2.0,
+        burst: Some(Burst { count: 3.0, delay: Some(0.05) }),
+        magazine: 30.0,
+        ..W::auto(100.0)
+    };
+    let r = run(&w, &dummy(30.0), &[enemy("Dummy", 1.0, 0.0)], steady(true), 1);
+    let efr = 3.0 / (0.5 + 2.0 * 0.05);
+    assert!(close(r.burst_dps.median, 100.0 * efr, 1e-9), "{:?}", r.burst_dps);
+}
+
+/// Reload: battery weapons recharge after delay / (1 + reload speed), then
+/// at their rate; the reload delay always applies.
+#[test]
+fn battery_recharge() {
+    let w = W { reload_style: ReloadStyle::Regen { rate: Some(10.0), delay: Some(1.0) }, ..W::auto(100.0) };
+    let r = run(&w, &dummy(51.0), &[enemy("Dummy", 1.0, 0.0)], steady(true), 1);
+    // 2 s firing + 0.1 s delay + 1 s + 20/10 s recharge = 5.1 s per cycle.
+    let sustained = 100.0 * 20.0 / 5.1;
+    assert!(close(r.sustained_dps.median, sustained, 0.005), "{} vs {sustained}", r.sustained_dps.median);
+}
+
+// ------------------------------------------------------------ statuses
+
+fn one_shot(forced: &str, shots: f64, fire_rate: f64) -> W {
+    W { forced: vec![forced.into()], magazine: shots, reload: 1000.0, fire_rate, ..W::auto(100.0) }
+}
+
+/// Slash: 6 ticks, first after 1 s, each the calculator's tick.
+#[test]
+fn slash_proc_ticks_six_times() {
+    let w = one_shot("Slash", 1.0, 1.0);
+    let r = run(&w, &dummy(20.0), &[enemy("Dummy", 1.0, 0.0)], steady(true), 1);
+    let target = Target { faction: Some(NEUTRAL.into()), ..Default::default() };
+    let calc = calculate(&w.weapon(), &w.weapon().attacks[0], &[], &build(), &target);
+    let per_proc = calc.status.dots[0].per_proc;
+    assert!(close(r.damage_by_source["Slash"].median, per_proc, 1e-9), "{:?} vs {per_proc}", r.damage_by_source);
+    assert_eq!(r.timeline.iter().skip(1).take(6).filter(|d| **d > 0.0).count(), 6);
+}
+
+/// Heat: stacks share one tick and a new proc refreshes the whole group,
+/// so a second proc 2.5 s in gives 2 single ticks and 6 double ticks.
+#[test]
+fn heat_stacks_combine_and_refresh() {
+    let w = one_shot("Heat", 2.0, 0.4);
+    let r = run(&w, &dummy(20.0), &[enemy("Dummy", 1.0, 0.0)], steady(true), 1);
+    let target = Target { faction: Some(NEUTRAL.into()), ..Default::default() };
+    let calc = calculate(&w.weapon(), &w.weapon().attacks[0], &[], &build(), &target);
+    let tick = calc.status.dots[0].tick_by_tier[0].1;
+    let heat = r.damage_by_source["Heat"].median;
+    assert!(close(heat, 14.0 * tick, 1e-9), "{heat} vs {}", 14.0 * tick);
+}
+
+/// Blast: ten stacks detonate at once, each for max(1, 0.3H).
+#[test]
+fn blast_detonates_at_ten_stacks() {
+    let w = one_shot("Blast", 10.0, 20.0);
+    let r = run(&w, &dummy(5.0), &[enemy("Dummy", 1.0, 0.0)], steady(true), 1);
+    let target = Target { faction: Some(NEUTRAL.into()), ..Default::default() };
+    let calc = calculate(&w.weapon(), &w.weapon().attacks[0], &[], &build(), &target);
+    let blast = calc.status.blast.unwrap();
+    let total = 10.0 * blast.expiry_per_proc;
+    assert!(close(r.damage_by_source["Blast"].median, total, 1e-6), "{:?} vs {total}", r.damage_by_source);
+}
+
+fn pair_room() -> Scenario {
+    Scenario {
+        kind: ScenarioKind::Room,
+        enemies: vec![Spawn { unit: "Tank".into(), count: 2, eximus: false }],
+        spread: 0.0,
+        moving: false,
+        duration: 10.0,
+        ..Scenario::single("Tank", 1.0)
+    }
+}
+
+/// Gas clouds tick on every enemy within 3 m; Electricity chains 3 m.
+#[test]
+fn gas_and_electricity_reach_neighbours() {
+    for (dt, name) in [("Gas", "Gas"), ("Electricity", "Electricity")] {
+        let w = one_shot(dt, 1.0, 1.0);
+        let r = run(&w, &pair_room(), &[enemy("Tank", 1e9, 0.0)], steady(true), 1);
+        let target = Target { faction: Some(NEUTRAL.into()), ..Default::default() };
+        let calc = calculate(&w.weapon(), &w.weapon().attacks[0], &[], &build(), &target);
+        let per_proc = calc.status.dots[0].per_proc;
+        // Two enemies on the same spot: both take every tick.
+        assert!(close(r.damage_by_source[name].median, 2.0 * per_proc, 1e-9), "{dt}: {:?}", r.damage_by_source);
+    }
+}
+
+/// Killing an enemy with Blast stacks detonates them on its neighbours.
+#[test]
+fn blast_goes_off_on_death() {
+    let w = W { forced: vec!["Blast".into()], magazine: 100.0, ..W::auto(100.0) };
+    let sc = Scenario { duration: 5.0, ..pair_room() };
+    let r = run(&w, &sc, &[enemy("Tank", 250.0, 0.0)], steady(true), 1);
+    assert!(r.damage_by_source.contains_key("Blast (radial)"), "{:?}", r.damage_by_source);
+    assert_eq!(r.kills.median, 2.0);
+    assert!(r.clear_time.is_some());
+}
+
+/// Corrosive stacks strip armor in the fight: shot k meets k stacks
+/// (26% + 6% per further stack, max 80%), so later shots deal more.
+#[test]
+fn corrosive_stacks_strip_armor_shot_by_shot() {
+    let base = W { magazine: 1000.0, ..W::auto(100.0) };
+    let corr = W { forced: vec!["Corrosive".into()], ..base.clone() };
+    let units = [enemy("Plate", 1e9, 1000.0)];
+    let plain = run(&base, &dummy(3.0), &units, steady(true), 1);
+    let stripped = run(&corr, &dummy(3.0), &units, steady(true), 1);
+    let mult = |a: f64| 1.0 - 0.9 * (a / 2700.0).sqrt();
+    let strip = |k: u32| {
+        if k == 0 {
+            0.0
+        } else {
+            0.26 + 0.06 * f64::from(k.min(10) - 1)
+        }
+    };
+    let want: f64 = (0..30).map(|k| 100.0 * mult(1000.0 * (1.0 - strip(k)))).sum();
+    assert!(close(plain.total_damage.median, 30.0 * 100.0 * mult(1000.0), 1e-9));
+    assert!(close(stripped.total_damage.median, want, 1e-9), "{} vs {want}", stripped.total_damage.median);
+}
+
+/// Heat strips armor in 0.5 s steps of 0.5^¼ to 50%: one shot a second
+/// with a forced Heat proc meets 0%, then 29.3% (two steps), then 50%.
+#[test]
+fn heat_armor_strip_ramps() {
+    let w = W { forced: vec!["Heat".into()], fire_rate: 1.0, magazine: 10.0, reload: 1000.0, ..W::auto(100.0) };
+    let r = run(&w, &dummy(9.5), &[enemy("Plate", 1e9, 1000.0)], steady(true), 1);
+    let mult = |a: f64| 1.0 - 0.9 * (a / 2700.0).sqrt();
+    let two_steps = 1.0 - 0.5f64.powf(0.5);
+    let want = 100.0 * (mult(1000.0) + mult(1000.0 * (1.0 - two_steps)) + 8.0 * mult(500.0));
+    assert!(close(r.damage_by_source["direct"].median, want, 1e-9), "{:?} vs {want}", r.damage_by_source);
+    assert!(r.rules.used.contains(&"heat.armor_ramp"));
+}
+
+// ------------------------------------------------------------ runs
+
+#[test]
+fn same_seed_same_result() {
+    let w = W { cc: 0.5, sc: 0.5, damage: vec![(Slash, 50.0), (Heat, 50.0)], ..W::auto(100.0) };
+    let units = [enemy("Dummy", 1.0, 300.0)];
+    let a = run(&w, &dummy(10.0), &units, Realism::default(), 20);
+    let b = run(&w, &dummy(10.0), &units, Realism::default(), 20);
+    assert_eq!(serde_json::to_string(&a).unwrap(), serde_json::to_string(&b).unwrap());
+    let mut o = opts(20, Realism::default());
+    o.seed = 1000;
+    let c = simulate_resolved(&w.resolved(&[]), &build(), &units, &dummy(10.0), &o).unwrap();
+    assert_ne!(a.total_damage.median, c.total_damage.median);
+    assert!(a.total_damage.p10 < a.total_damage.p90);
+}
+
+/// Over many pellets, rolled crits average to the calculator's expected
+/// damage per pellet.
+#[test]
+fn rolled_crits_average_to_the_calculator() {
+    let w = W { cc: 1.35, magazine: 1000.0, ..W::auto(100.0) };
+    let units = [enemy("Dummy", 1.0, 0.0)];
+    let r = run(&w, &dummy(20.0), &units, steady(true), 50);
+    let target = Target { faction: Some(NEUTRAL.into()), ..Default::default() };
+    let calc = calculate(&w.weapon(), &w.weapon().attacks[0], &[], &build(), &target);
+    let want = calc.expected.per_pellet.health;
+    assert!(r.check.pellets > 9000);
+    assert!(close(r.check.simulated_mean, want, 0.01), "{} vs {want}", r.check.simulated_mean);
+}
+
+/// On Kill stacks are earned in the fight and show as buff uptime.
+#[test]
+fn on_kill_stacks_are_driven_by_kills() {
+    let w = W { magazine: 1000.0, ..W::auto(100.0) };
+    let res = w.resolved(&[("Killer Mod", &["On Kill:\n+100% Damage for 5s. Stacks up to 2x."])]);
+    let sc = Scenario {
+        kind: ScenarioKind::Room,
+        enemies: vec![Spawn { unit: "Grunt".into(), count: 10, eximus: false }],
+        spread: 2.0,
+        moving: false,
+        duration: 30.0,
+        ..Scenario::single("Grunt", 1.0)
+    };
+    let r = simulate_resolved(&res, &build(), &[enemy("Grunt", 300.0, 0.0)], &sc, &opts(5, steady(true))).unwrap();
+    assert!(r.buff_uptime["Killer Mod"].median > 0.0);
+    assert!(r.rules.used.contains(&"mods.sim_triggers"));
+    assert_eq!(r.kills.median, 10.0);
+}
+
+// ------------------------------------------------------------ real data
+
+struct Fixtures {
+    weapons: Vec<Weapon>,
+    mods: Vec<Mod>,
+    enemies: Vec<Enemy>,
+}
+
+impl Catalog for Fixtures {
+    fn weapons(&self, name: &str) -> Vec<Weapon> {
+        self.weapons.iter().filter(|w| w.name.eq_ignore_ascii_case(name)).cloned().collect()
+    }
+    fn mods(&self, name: &str) -> Vec<Mod> {
+        self.mods.iter().filter(|m| m.name.eq_ignore_ascii_case(name)).cloned().collect()
+    }
+}
+
+impl EnemyCatalog for Fixtures {
+    fn enemies(&self, name: &str) -> Vec<Enemy> {
+        self.enemies.iter().filter(|e| e.name.eq_ignore_ascii_case(name)).cloned().collect()
+    }
+}
+
+fn fixtures() -> Fixtures {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../wf-import/tests/fixtures");
+    let docs = |f: &str| (format!("{f}!00_fixture"), std::fs::read(dir.join(f)).unwrap());
+    let ex = export::ExportBundle::from_documents(&NEEDED.iter().map(|f| (f.to_string(), docs(f))).collect()).unwrap();
+    let wiki_file =
+        |p: &str| dir.join("wiki").join(format!("{}.lua", p.trim_start_matches("Module:").replace('/', "_")));
+    let wk = wiki::WikiBundle::from_documents(
+        &wiki::all_pages()
+            .iter()
+            .map(|p| (p.to_string(), ("1000".to_string(), std::fs::read_to_string(wiki_file(p)).unwrap())))
+            .collect(),
+    )
+    .unwrap();
+    let m = wf_import::merge_all(&ex, &wk);
+    Fixtures { weapons: m.weapons, mods: m.mods, enemies: m.enemies }
+}
+
+#[test]
+fn braton_clears_a_grineer_room() {
+    let f = fixtures();
+    let b: Build = serde_json::from_str(
+        r#"{"weapon": "Braton", "mods": [{"mod": "Serration"}, {"mod": "Point Strike"},
+            {"custom": {"name": "Kill Streak", "lines": ["On Kill:\n+40% Damage for 12s. Stacks up to 2x."]}}]}"#,
+    )
+    .unwrap();
+    let sc: Scenario = serde_json::from_str(
+        r#"{"kind": "room", "level": 20, "duration": 120,
+            "enemies": [{"unit": "Lancer", "count": 4}, {"unit": "Butcher", "count": 3}, {"unit": "Heavy Gunner"}]}"#,
+    )
+    .unwrap();
+    let mut o = SimOptions { runs: 40, trace_seconds: 2.0, ..Default::default() };
+    o.realism = Realism::preset(Preset::Good);
+    let r = simulate(&f, &f, &b, &sc, &o).unwrap();
+    assert_eq!(r.enemies.len(), 3);
+    assert_eq!(r.cleared_share, 1.0, "{:?}", r.notes);
+    assert_eq!(r.kills.median, 8.0);
+    assert!(r.time_to_kill.contains_key("Heavy Gunner"));
+    assert!(r.clear_time.unwrap().p10 <= r.clear_time.unwrap().p90);
+    assert!(r.rules.used.contains(&"enemy.scaling_curves"));
+    assert!(r.rules.assumed.iter().any(|a| a.id == "realism.presets"));
+    assert!(!r.trace.is_empty() && r.trace.iter().all(|l| l.t <= 2.0));
+    // The On Kill mod is driven by kills, not fixed stacks.
+    assert!(r.buff_uptime["Kill Streak"].median > 0.0);
+}
+
+#[test]
+fn heavy_gunner_scaled_to_level() {
+    let f = fixtures();
+    let hg = f.enemies("Heavy Gunner").remove(0);
+    let mut rules = wf_engine::rules::RulesUsed::default();
+    let lvl = wf_sim::scaling::scale(&hg, 108.0, false, false, &mut rules);
+    // q = 100: upper curves only.
+    let want_health = 300.0 * (1.0 + 10.7332 * 100f64.powf(0.72));
+    assert!(close(lvl.health, want_health, 1e-5), "{} vs {want_health}", lvl.health);
+    assert_eq!(lvl.armor, 2700.0, "armor is capped");
+    let sp = wf_sim::scaling::scale(&hg, 108.0, false, true, &mut rules);
+    assert!(close(sp.health, lvl.health * 2.5, 1e-12));
+    assert_eq!(sp.armor, lvl.armor);
+    let low = wf_sim::scaling::scale(&hg, 8.0, false, false, &mut rules);
+    assert_eq!((low.health, low.armor), (300.0, 500.0));
+}
+
+#[test]
+fn akarius_explosion_hits_the_group() {
+    let f = fixtures();
+    let b: Build = serde_json::from_str(r#"{"weapon": "Akarius"}"#).unwrap();
+    let sc: Scenario = serde_json::from_str(
+        r#"{"kind": "room", "level": 10, "duration": 30, "spread": 2, "moving": false,
+            "enemies": [{"unit": "Lancer", "count": 5}]}"#,
+    )
+    .unwrap();
+    let o = SimOptions { runs: 10, realism: Realism::preset(Preset::Perfect), ..Default::default() };
+    let r = simulate(&f, &f, &b, &sc, &o).unwrap();
+    assert!(r.damage_by_source.contains_key("Rocket Detonation"), "{:?}", r.damage_by_source.keys());
+    // One rocket damages more than its target: fewer shots than kills.
+    assert!(r.ammo.shots.median < r.kills.median, "{:?} shots for {:?} kills", r.ammo.shots, r.kills);
+}
+
+#[test]
+fn furis_incarnon_spends_and_recharges() {
+    let f = fixtures();
+    let b: Build = serde_json::from_str(r#"{"weapon": "Furis", "incarnon": true}"#).unwrap();
+    let sc = Scenario::dummy("Heavy Gunner", 30.0, 120.0);
+    let o =
+        SimOptions { runs: 1, trace_seconds: 120.0, realism: Realism::preset(Preset::Perfect), ..Default::default() };
+    let r = simulate(&f, &f, &b, &sc, &o).unwrap();
+    let text: Vec<&str> = r.trace.iter().map(|l| l.text.as_str()).collect();
+    assert!(text.iter().any(|t| t.contains("normal form")), "Incarnon form never ran out");
+    assert!(text.iter().any(|t| t.contains("transform to Incarnon")), "never transformed back");
+    assert!(r.rules.used.contains(&"timing.incarnon"));
+}
+
+#[test]
+fn missing_enemy_is_an_error() {
+    let f = fixtures();
+    let b: Build = serde_json::from_str(r#"{"weapon": "Braton"}"#).unwrap();
+    let sc = Scenario::single("Nobody", 10.0);
+    let e = simulate(&f, &f, &b, &sc, &SimOptions::default()).unwrap_err();
+    assert!(e.contains("Nobody"));
+}

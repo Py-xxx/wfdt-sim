@@ -3,14 +3,17 @@
 //! Lines that carry no number are kept only as raw text; numeric lines with
 //! an unknown stat name become `Stat::Unparsed`.
 
+use crate::num::clean_f32_noise;
+use crate::{DamageType, Stat, StatMod};
 use regex::Regex;
 use std::sync::OnceLock;
-use wf_core::num::clean_f32_noise;
-use wf_core::{DamageType, Stat, StatMod};
 
 fn number_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^(?:(Squad receives)\s+)?([+-]\d+(?:\.\d+)?)(%|m\b|s\b)?\s*(?:to\s+)?(.*)$").unwrap())
+    RE.get_or_init(|| {
+        Regex::new(r"^(?:(Squad receives)\s+)?([+-]\d+(?:\.\d+)?|x\d+(?:\.\d+)?)(%|m\b|s\b)?\s*(?:to\s+)?(.*)$")
+            .unwrap()
+    })
 }
 
 fn color_tag_re() -> &'static Regex {
@@ -19,7 +22,10 @@ fn color_tag_re() -> &'static Regex {
 }
 
 /// Known stat phrases; matched longest first so `Critical Damage` wins over `Damage`.
-const PHRASES: &[(&str, fn() -> Stat)] = &[
+/// A stat phrase and the stat it names.
+type Phrase = (&'static str, fn() -> Stat);
+
+const PHRASES: &[Phrase] = &[
     ("Heavy Attack Wind Up Speed", || Stat::HeavyAttackWindUp),
     ("Shield Recharge Delay", || Stat::ShieldRechargeDelay),
     ("Weak Point Critical Chance", || Stat::WeakPointCritChance),
@@ -74,11 +80,37 @@ const PHRASES: &[(&str, fn() -> Stat)] = &[
 ];
 
 const ELEMENTS: &[&str] = &[
-    "Impact", "Puncture", "Slash", "Heat", "Cold", "Electricity", "Toxin", "Blast", "Radiation", "Gas",
-    "Magnetic", "Viral", "Corrosive", "Void", "Tau",
+    "Impact",
+    "Puncture",
+    "Slash",
+    "Heat",
+    "Cold",
+    "Electricity",
+    "Toxin",
+    "Blast",
+    "Radiation",
+    "Gas",
+    "Magnetic",
+    "Viral",
+    "Corrosive",
+    "Void",
+    "Tau",
 ];
 
-const FACTIONS: &[&str] = &["Grineer", "Corpus", "Infested", "Corrupted", "Orokin", "Sentient", "Murmur", "The Murmur", "Narmer", "Scaldra", "Techrot"];
+const FACTIONS: &[&str] = &[
+    "Grineer",
+    "Corpus",
+    "Infested",
+    "Corrupted",
+    "Orokin",
+    "Sentients",
+    "Sentient",
+    "Murmur",
+    "The Murmur",
+    "Narmer",
+    "Scaldra",
+    "Techrot",
+];
 
 /// Strips the game's color tags and normalises line endings.
 pub fn clean_text(s: &str) -> String {
@@ -96,7 +128,12 @@ fn match_stat(rest: &str) -> (Stat, Option<String>) {
     if let Some(after) = lower.strip_prefix("damage to ") {
         for f in FACTIONS {
             if after.starts_with(&f.to_ascii_lowercase()) {
-                let name = f.trim_start_matches("The ").to_string();
+                let name = match *f {
+                    "Sentients" => "Sentient",
+                    "The Murmur" => "Murmur",
+                    other => other,
+                }
+                .to_string();
                 return (Stat::FactionDamage(name), tail("damage to ".len() + f.len()));
             }
         }
@@ -110,7 +147,7 @@ fn match_stat(rest: &str) -> (Stat, Option<String>) {
             return (Stat::Element(DamageType::parse_name(e)), tail(el.len()));
         }
     }
-    let mut phrases: Vec<&(&str, fn() -> Stat)> = PHRASES.iter().collect();
+    let mut phrases: Vec<&Phrase> = PHRASES.iter().collect();
     phrases.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
     for (phrase, make) in phrases {
         let p = phrase.to_ascii_lowercase();
@@ -132,10 +169,22 @@ pub fn parse_rank(lines: &[String]) -> Vec<StatMod> {
                 condition = Some(c.trim().to_string());
                 continue;
             }
-            let Some(caps) = number_re().captures(line) else { continue };
-            let Ok(n) = caps[2].parse::<f64>() else { continue };
+            let Some(caps) = number_re().captures(line) else {
+                continue;
+            };
+            // `x1.3 Damage to Grineer` is a multiplier: store it as +30%.
+            let (n, multiplier) = match caps[2].strip_prefix('x') {
+                Some(m) => match m.parse::<f64>() {
+                    Ok(v) => ((v - 1.0) * 100.0, true),
+                    Err(_) => continue,
+                },
+                None => match caps[2].parse::<f64>() {
+                    Ok(v) => (v, false),
+                    Err(_) => continue,
+                },
+            };
             let unit = caps.get(3).map(|m| m.as_str());
-            let percent = unit == Some("%");
+            let percent = multiplier || unit == Some("%");
             let (stat, qualifier) = match_stat(&caps[4]);
             let squad = caps.get(1).map(|_| "Squad".to_string());
             out.push(StatMod {
@@ -169,10 +218,7 @@ mod tests {
 
     #[test]
     fn conditional_with_qualifier() {
-        let v = parse_rank(&[
-            "+110% Multishot".into(),
-            "On Kill:\r\n+30% Multishot for 20s. Stacks up to 4x.".into(),
-        ]);
+        let v = parse_rank(&["+110% Multishot".into(), "On Kill:\r\n+30% Multishot for 20s. Stacks up to 4x.".into()]);
         assert_eq!(v.len(), 2);
         assert_eq!(v[0].condition, None);
         assert_eq!(v[1].stat, Stat::Multishot);
@@ -190,6 +236,9 @@ mod tests {
         let s = one("Squad receives +60% Melee Damage");
         assert_eq!((s.stat, s.condition.as_deref()), (Stat::MeleeDamage, Some("Squad")));
         assert_eq!(one("+60% Critical Damage").stat, Stat::CritDamage);
+        let s = one("x1.3 Damage to Grineer");
+        assert_eq!((s.stat, s.value, s.percent), (Stat::FactionDamage("Grineer".into()), 0.3, true));
+        assert_eq!(one("x1.55 Damage to Sentients").stat, Stat::FactionDamage("Sentient".into()));
     }
 
     #[test]

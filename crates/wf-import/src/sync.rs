@@ -2,7 +2,7 @@
 
 use crate::export::{self, ExportBundle, IndexEntry};
 use crate::fetch::{fnv1a, Fetcher};
-use crate::merge::{merge_frames, merge_mods, merge_weapons, Ctx, Merged};
+use crate::merge::{merge_enemies, merge_frames, merge_mods, merge_weapons, Ctx, Merged};
 use crate::wiki::{self, WikiBundle};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
@@ -47,7 +47,8 @@ pub fn merge_all(ex: &ExportBundle, wk: &WikiBundle) -> Merged {
     let weapons = merge_weapons(&mut ctx, &ex.weapons, &ex.weapons_loc, &wk.weapons, &mut records);
     let mods = merge_mods(&mut ctx, &ex.upgrades, &ex.mod_sets, &ex.upgrades_loc, &wk.mods, &mut records);
     let warframes = merge_frames(&mut ctx, &ex.warframes, &ex.warframes_loc, &wk.frames, &mut records);
-    Merged { weapons, mods, warframes, ctx, source_records: records }
+    let enemies = merge_enemies(&mut ctx, &wk.enemies, &mut records);
+    Merged { weapons, mods, warframes, enemies, ctx, source_records: records }
 }
 
 pub fn sync(store: &mut Store, fetcher: &dyn Fetcher, opts: SyncOptions) -> Result<SyncOutcome> {
@@ -68,13 +69,11 @@ pub fn sync(store: &mut Store, fetcher: &dyn Fetcher, opts: SyncOptions) -> Resu
         return Ok(SyncOutcome::UpToDate { data_version: store.latest_data_version()?.map(|d| d.id) });
     }
     let pages = wiki::all_pages();
-    let revisions = wiki::parse_revisions(&fetcher.get(&wiki::revisions_url(&pages)).context("fetching wiki revisions")?)?;
+    let revisions =
+        wiki::parse_revisions(&fetcher.get(&wiki::revisions_url(&pages)).context("fetching wiki revisions")?)?;
     let last_wiki = store.sync_hashes(SourceKind::Wiki)?;
-    let changed_wiki: Vec<String> = pages
-        .iter()
-        .filter(|p| revisions.get(**p) != last_wiki.get(**p))
-        .map(|p| p.to_string())
-        .collect();
+    let changed_wiki: Vec<String> =
+        pages.iter().filter(|p| revisions.get(**p) != last_wiki.get(**p)).map(|p| p.to_string()).collect();
     if !opts.force && changed_export.is_empty() && changed_wiki.is_empty() {
         return Ok(SyncOutcome::UpToDate { data_version: store.latest_data_version()?.map(|d| d.id) });
     }
@@ -101,7 +100,9 @@ pub fn sync(store: &mut Store, fetcher: &dyn Fetcher, opts: SyncOptions) -> Resu
         let rev = revisions.get(*page).with_context(|| format!("no revision for {page}"))?;
         let cached = store.source_file(SourceKind::Wiki, page)?;
         let (rev, text) = match cached {
-            Some((h, c)) if &h == rev && !opts.force => (h, String::from_utf8(c).context("cached wiki page is not UTF-8")?),
+            Some((h, c)) if &h == rev && !opts.force => {
+                (h, String::from_utf8(c).context("cached wiki page is not UTF-8")?)
+            }
             _ => {
                 let (rid, text) = wiki::parse_content(&fetcher.get(&wiki::content_url(page))?)
                     .with_context(|| format!("downloading {page}"))?;
@@ -135,6 +136,7 @@ pub fn sync(store: &mut Store, fetcher: &dyn Fetcher, opts: SyncOptions) -> Resu
         weapons: merged.weapons,
         mods: merged.mods,
         warframes: merged.warframes,
+        enemies: merged.enemies,
         provenance: merged.ctx.provenance,
         conflicts: merged.ctx.conflicts,
         source_records: merged.source_records,

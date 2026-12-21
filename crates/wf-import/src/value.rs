@@ -57,12 +57,7 @@ pub fn array<'a>(obj: &'a Value, key: &str) -> &'a [Value] {
 }
 
 /// Copies every key not in `used` into `extra` as `<prefix>.<key>`.
-pub fn collect_extra(
-    obj: &Value,
-    used: &[&str],
-    prefix: &str,
-    extra: &mut std::collections::BTreeMap<String, Value>,
-) {
+pub fn collect_extra(obj: &Value, used: &[&str], prefix: &str, extra: &mut std::collections::BTreeMap<String, Value>) {
     if let Value::Object(map) = obj {
         for (k, v) in map {
             if !used.contains(&k.as_str()) {

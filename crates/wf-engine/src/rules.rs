@@ -1,0 +1,382 @@
+//! The mechanics registry. Every rule the calculator applies has an entry
+//! here with its status and source, and every result lists the rules it
+//! used, so an assumption can never pass for a fact.
+//!
+//! Sources point at the exact wiki revision the rule was read from
+//! (`?oldid=`), checked on 2026-12-21. Wiki text is CC BY-SA 3.0.
+
+use serde::Serialize;
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleStatus {
+    /// Confirmed by our own in-game measurement.
+    Measured,
+    /// Stated on the wiki (with a formula or worked example), not yet
+    /// measured by us.
+    WikiStated,
+    /// Our best guess where no source states it. Listed in every result
+    /// that depends on it.
+    Assumed,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Rule {
+    pub id: &'static str,
+    pub statement: &'static str,
+    pub status: RuleStatus,
+    pub source: &'static str,
+    /// Why the status is what it is, or what would settle an assumption.
+    pub note: &'static str,
+}
+
+const CALC: &str = "https://wiki.warframe.com/w/Damage/Calculation?oldid=2831612";
+const CRIT: &str = "https://wiki.warframe.com/w/Critical_Hit?oldid=2835010";
+const STATUS: &str = "https://wiki.warframe.com/w/Status_Effect?oldid=2836471";
+const DAMAGE: &str = "https://wiki.warframe.com/w/Damage?oldid=2836454";
+const BONUSES: &str = "https://wiki.warframe.com/w/Calculating_Bonuses?oldid=2789463";
+const TAU: &str = "https://wiki.warframe.com/w/Damage/Tau_Damage?oldid=2834598";
+const OVERVIEW: &str = "https://wiki.warframe.com/w/Damage/Overview_Table?oldid=2828620";
+const ARMOR: &str = "https://wiki.warframe.com/w/Armor?oldid=2814011";
+const BODY: &str = "https://wiki.warframe.com/w/Enemy_Body_Parts?oldid=2832432";
+const FACTION: &str = "https://wiki.warframe.com/w/Faction_Damage_Bonus?oldid=2835002";
+const VULN: &str = "https://wiki.warframe.com/w/Damage_Vulnerability?oldid=2833124";
+const EXTRA: &str = "https://wiki.warframe.com/w/Extra_Hit?oldid=2819537";
+const DOT: &str = "https://wiki.warframe.com/w/Damage_over_Time?oldid=2827345";
+const MULTISHOT: &str = "https://wiki.warframe.com/w/Multishot?oldid=2832799";
+const SCALING: &str = "https://wiki.warframe.com/w/Enemy_Level_Scaling?oldid=2831429";
+const STEEL: &str = "https://wiki.warframe.com/w/The_Steel_Path?oldid=2832660";
+const FIRE: &str = "https://wiki.warframe.com/w/Fire_Rate?oldid=2823425";
+const RELOAD: &str = "https://wiki.warframe.com/w/Reload?oldid=2825184";
+const HEAT: &str = "https://wiki.warframe.com/w/Damage/Heat_Damage?oldid=2825786";
+const ELEC: &str = "https://wiki.warframe.com/w/Damage/Electricity_Damage?oldid=2832151";
+const GAS: &str = "https://wiki.warframe.com/w/Damage/Gas_Damage?oldid=2827726";
+const BLAST: &str = "https://wiki.warframe.com/w/Damage/Blast_Damage?oldid=2827636";
+const PUNCH: &str = "https://wiki.warframe.com/w/Punch_Through?oldid=2833624";
+const FALLOFF: &str = "https://wiki.warframe.com/w/Damage_Falloff?oldid=2779672";
+const OVERGUARD: &str = "https://wiki.warframe.com/w/Overguard?oldid=2828620";
+const NONE: &str = "";
+
+macro_rules! rule {
+    ($id:literal, $status:ident, $source:expr, $statement:literal) => {
+        rule!($id, $status, $source, $statement, "")
+    };
+    ($id:literal, $status:ident, $source:expr, $statement:literal, $note:literal) => {
+        Rule { id: $id, statement: $statement, status: RuleStatus::$status, source: $source, note: $note }
+    };
+}
+
+pub static RULES: &[Rule] = &[
+    // Base damage and quantization
+    rule!("damage.ability_strength", Assumed, NONE,
+        "Weapons scaled by an ability (Exalted weapons) multiply base damage by Ability Strength before anything else.",
+        "Spec step 1. Which weapons scale, and whether all damage types scale equally, needs a Simulacrum check."),
+    rule!("damage.base_bonus", WikiStated, BONUSES,
+        "Base damage bonuses (Serration, Hornet Strike, +Damage buffs) add together and multiply every damage type."),
+    rule!("damage.direct_damage", Assumed, NONE,
+        "\"Direct Damage\" (Galvanized mods) adds to the base damage bonus for direct hits only, not for AoE attacks.",
+        "Wording of the mods; how it stacks with Serration is not stated."),
+    rule!("quantization.types", WikiStated, CALC,
+        "Each damage type is rounded to the nearest 1/32 of the attack's modded base damage: sign(x)·floor(|x|·32+0.5)/32, with x = type value / modded base damage."),
+    rule!("quantization.combined", WikiStated, CALC,
+        "An element formed from several mods and bonuses quantizes its summed value once."),
+    rule!("quantization.multipliers_after", WikiStated, CALC,
+        "Base damage, faction and other multipliers apply to the quantized values and do not change the rounding."),
+    rule!("damage.popup_rounding", WikiStated, CALC,
+        "Health damage dealt is rounded to a whole number at the end: floor(raw + 0.5)."),
+    // Physical and elemental mods
+    rule!("physical.scaling", WikiStated, BONUSES,
+        "Impact/Puncture/Slash mods multiply only that type's base damage; with none of that type on the weapon they do nothing."),
+    rule!("elements.scaling", WikiStated, BONUSES,
+        "Elemental mods add a share of the total base damage as that element."),
+    rule!("elements.slot_order", WikiStated, DAMAGE,
+        "Primary elements combine in mod slot order (top-left to bottom-right), pairing each uncombined element with the next one; a repeated element joins its first position."),
+    rule!("elements.innate_last", WikiStated, DAMAGE,
+        "A weapon's innate primary element joins the order last, unless a mod of the same element places it earlier."),
+    rule!("elements.innate_two", WikiStated, DAMAGE,
+        "With two innate primary elements, the one first in Heat > Cold > Electricity > Toxin goes second to last."),
+    rule!("elements.innate_secondary", WikiStated, DAMAGE,
+        "Innate secondary elements never combine with modded elements; they stay as they are."),
+    rule!("elements.multi_stat_mod", Assumed, DAMAGE,
+        "A mod with several element stats places its last-listed element first.",
+        "Stated for Riven mods only; applied to every mod with several elements."),
+    rule!("elements.buffs_after_mods", Assumed, NONE,
+        "Elemental damage from buffs (abilities, arcanes) joins the order after all mods and before innate elements.",
+        "The wiki notes this order is undocumented."),
+    rule!("tau.combination", WikiStated, TAU,
+        "Tau combines with a physical type into Bind (Impact), Marrow (Puncture) or Rend (Slash) only if that physical type was modded and is not zero; the result is the sum of both."),
+    rule!("tau.which_physical", Assumed, TAU,
+        "Tau pairs with the first modded physical type in slot order.",
+        "Generalized from the wiki's one example (Rending Strike, Sensate Strike, Heavy Trauma gives Marrow)."),
+    // Crits
+    rule!("crit.chance", WikiStated, CRIT,
+        "Critical chance = base × (1 + relative bonuses + Blood Rush × (combo − 1)) + flat bonuses."),
+    rule!("crit.damage", WikiStated, CRIT,
+        "Critical multiplier = quantized base × (1 + relative bonuses) + flat bonuses."),
+    rule!("crit.base_quantization", WikiStated, CRIT,
+        "The base critical multiplier is clamped to [0, 32] and rounded to a 12-bit step: floor(x·4095/32+0.5)·32/4095, in binary32.",
+        "Older worked examples (Nagantaka Prime ×2.3) ignore it; they pass within a stated tolerance."),
+    rule!("crit.tiers", WikiStated, CRIT,
+        "Crit chance c gives tier floor(c) with probability 1 − frac(c) and tier floor(c)+1 with probability frac(c)."),
+    rule!("crit.tier_multiplier", WikiStated, CRIT,
+        "A tier-k crit multiplies damage by 1 + k × (critical multiplier − 1)."),
+    rule!("crit.headcrit", WikiStated, BODY,
+        "A critical headshot on a headcrit body part doubles the critical multiplier: 1 + k × (2 × CM − 1)."),
+    rule!("crit.tier_up", WikiStated, CRIT,
+        "Vigilante set pieces give a 5% chance each to raise a crit's tier by one."),
+    // Multishot
+    rule!("multishot.distribution", WikiStated, MULTISHOT,
+        "Modded multishot m fires floor(m) pellets plus one more with probability frac(m); each pellet hits, crits and procs on its own."),
+    // Faction, multipliers, vulnerability
+    rule!("faction.multiplier", WikiStated, FACTION,
+        "Faction damage bonuses multiply total damage against that faction (and its Kuva/Amalgam/Deimos variants), not Corrupted or Narmer."),
+    rule!("faction.dot_twice", WikiStated, FACTION,
+        "Faction bonuses apply again to the DoT of status effects the hit causes."),
+    rule!("multiplier.weapon", Assumed, NONE,
+        "Weapon-side multipliers (Eclipse-like buffs) multiply the hit after faction and before body part, and count as part of the weapon hit for extra hits and DoT seeds."),
+    rule!("vulnerability.multiplicative", WikiStated, VULN,
+        "Damage vulnerability multiplies damage taken; separate sources multiply, except listed families which add within their group."),
+    rule!("vulnerability.dot", Assumed, VULN,
+        "Vulnerability applies once to each DoT tick (as damage the target takes), not to the stored seed.",
+        "The wiki says vulnerability does not double-dip but does not say where it applies."),
+    rule!("extra_hit.formula", WikiStated, EXTRA,
+        "Extra hit = weapon hit damage (with crit and body part) × extra-hit % × (1 + faction), so faction counts twice."),
+    // Body parts
+    rule!("body.weak_point", WikiStated, BODY,
+        "Weak point multiplier = part multiplier + weak point bonuses, with bonuses at 1.5× on a head."),
+    rule!("body.headshot_bonus", WikiStated, BODY,
+        "Headshot multiplier bonuses multiply a head hit: × (1 + Σ headshot bonuses)."),
+    rule!("body.aoe", WikiStated, CALC,
+        "AoE damage cannot hit weak points or headshot; the hit is treated as a body hit."),
+    rule!("body.default_head", WikiStated, BODY,
+        "Heads take 3× by default (1.5× for The Murmur and Techrot); Corpus humanoids cannot be headcrit."),
+    // Defenses
+    rule!("defense.type_modifier", WikiStated, OVERVIEW,
+        "Each faction takes ×1.5 from its weak damage types and ×0.5 from its resisted types (Update 36 table)."),
+    rule!("defense.shield_modifier", Assumed, OVERVIEW,
+        "Faction damage-type modifiers also apply to shields and Overguard.",
+        "Since Update 36 the table is per faction, not per health class; not stated for shields."),
+    rule!("defense.armor", WikiStated, ARMOR,
+        "Armor multiplies health damage by 1 − 0.9·sqrt(AR/2700), or 1 − AR/(AR+300) above 2700 armor."),
+    rule!("defense.armor_min_one", WikiStated, ARMOR,
+        "Against armor, each damage type deals at least 1."),
+    rule!("defense.armor_ignored", WikiStated, CALC,
+        "True damage and Slash bleed (Cinematic) ignore armor."),
+    rule!("defense.armor_strip", Assumed, ARMOR,
+        "Net armor = armor × (1 − strips of total armor) × (1 − Corrosive strip) × (1 − Heat strip).",
+        "The wiki says Heat and Corrosive work on current armor and abilities on total; the combined order is ours."),
+    rule!("defense.shields", WikiStated, CALC,
+        "Shields are not reduced by armor; Toxin bypasses shields and hits health."),
+    rule!("defense.overguard", Assumed, NONE,
+        "Overguard takes damage like shields (no armor), including Toxin.",
+        "Not read from a source yet."),
+    // Status effects on the target
+    rule!("status.viral", WikiStated, STATUS,
+        "Viral stacks amplify health damage by 100% plus 25% per further stack, up to 325% at 10."),
+    rule!("status.magnetic", WikiStated, STATUS,
+        "Magnetic stacks amplify shield and Overguard damage by 100% plus 25% per further stack, up to 325% at 10."),
+    rule!("status.corrosive", WikiStated, STATUS,
+        "Corrosive strips 26% armor plus 6% per further stack, up to 80% at 10."),
+    rule!("status.heat", Assumed, STATUS,
+        "An active Heat proc strips 50% of current armor.",
+        "The wiki says the strip builds up gradually; we use the full 50%."),
+    rule!("status.cold", WikiStated, STATUS,
+        "Cold stacks add +0.1 critical multiplier, +0.05 per further stack up to +0.5 at 9, +1.0 when frozen at 10; not for AoE."),
+    rule!("status.puncture", WikiStated, STATUS,
+        "Puncture stacks add 5% flat critical chance each, up to 25%; not for AoE."),
+    rule!("status.tau", WikiStated, TAU,
+        "Tau stacks multiply the status chance of hits by 1 + 10% per stack, up to +100%; forced procs are unaffected."),
+    // Procs and DoT
+    rule!("status.chance", WikiStated, STATUS,
+        "Status chance = base × (1 + bonuses) + flat bonuses, per pellet; above 100% each pellet procs floor(c) times plus one more with probability frac(c)."),
+    rule!("status.distribution", WikiStated, STATUS,
+        "A proc's type is drawn in proportion to each damage type's share of the hit."),
+    rule!("status.distribution_quantized", Assumed, STATUS,
+        "Proc weights use the damage values after 1/32 rounding.",
+        "The wiki's example uses unrounded values; a proc-count test in the Simulacrum would settle it."),
+    rule!("status.forced", WikiStated, STATUS,
+        "Forced procs happen on every hit in addition to rolled procs."),
+    rule!("dot.tick", WikiStated, CALC,
+        "DoT tick = max(1, (1 + seed) × C) × M in binary32, with C = 0.35 (Slash) or 0.5 (Heat, Electricity, Toxin, Gas), seed = the hit's modded base damage with Status Damage, and M = element bonus × (1 + faction).",
+        "Older worked examples (Gas page) omit the +1 start; they pass within a stated tolerance."),
+    rule!("dot.seed", WikiStated, DOT,
+        "The DoT seed includes base damage bonuses, faction, critical multiplier, body part multipliers and Status Damage, but not physical or elemental mods."),
+    rule!("dot.element_bonus", WikiStated, CALC,
+        "Heat, Electricity and Toxin ticks scale with (1 + that element's mod bonus) even when it combined; Gas only with literal Gas bonuses; Slash with none."),
+    rule!("dot.ticks", WikiStated, DOT,
+        "Ticks = floor(tick rate × (duration − first tick delay)) + 1; status DoTs last 6 s × (1 + Status Duration) and tick once per second."),
+    rule!("dot.first_tick", Assumed, DOT,
+        "Status DoTs tick first after 1 s, so 6 s gives 6 ticks.",
+        "Derived from the wiki's \"Bleed ticks 6 times over 6 seconds\"."),
+    rule!("dot.slash_cinematic", WikiStated, CALC,
+        "Slash bleed deals Cinematic damage: no armor, no faction type modifier."),
+    rule!("blast.stacks", WikiStated, CALC,
+        "Each Blast stack expires after 1.5 s for max(1, 0.3 × H); at 10 stacks (4 on bosses) it detonates for 3 × ΣH to other enemies within 5 m."),
+    // Mods
+    rule!("mods.conditional", Assumed, NONE,
+        "Conditional mod stats (On Kill, On Headshot, timed) count only with the stacks they have: given by the build in the calculator, earned by events in the simulator.",
+        "See mods.sim_triggers for how the simulator earns them."),
+    rule!("mods.per_status_type", WikiStated, STATUS,
+        "\"Per Status Type\" bonuses (Galvanized mods) multiply by the number of different status effects on the target."),
+    // ---- Milestone 3: combat simulator ---------------------------------
+    // Enemies
+    rule!("enemy.scaling_curves", WikiStated, SCALING,
+        "Health, shields and armor multiply base values by 1 + g(q), q = level − base level, g = C·q^E in binary32; two curves blend by smoothstep over q = 70..80 (faction coefficients).",
+        "The page gives no worked examples; values are checked against its formulas only."),
+    rule!("enemy.armor_cap", WikiStated, SCALING,
+        "Level-scaled armor is capped at 2700; armor below 200 starts at 200 (strips can still take it lower)."),
+    rule!("enemy.eximus_base", WikiStated, SCALING,
+        "Eximus units get a level-dependent base health and shield increase before scaling."),
+    rule!("enemy.overguard", WikiStated, OVERGUARD,
+        "Eximus base Overguard is 12, scaled by 1 + 0.0015q⁴ blended into 1 + 260q^0.9 over q = 45..50, q = level − 1."),
+    rule!("enemy.steel_path", WikiStated, STEEL,
+        "Steel Path multiplies enemy health and shields by 2.5 and leaves armor alone; the +100 levels are part of the scenario level."),
+    rule!("enemy.movement", Assumed, NONE,
+        "Melee units run at 6 m/s to 2 m from the player; other units walk at 4 m/s to 12 m and stop.",
+        "Placeholder speeds until behaviour archetypes are measured."),
+    // Weapon timing
+    rule!("timing.fire_rate", WikiStated, FIRE,
+        "Modded fire rate = base × (1 + fire rate bonus); shots are 1 / fire rate apart."),
+    rule!("timing.charge", WikiStated, FIRE,
+        "Charge time = base / (1 + fire rate bonus), at most 10× base; a charged shot takes charge time + 1 / fire rate."),
+    rule!("timing.burst", WikiStated, CALC,
+        "A burst fires its shots burst-delay apart, then waits 1 / fire rate before the next burst."),
+    rule!("timing.burst_delay_unmodded", Assumed, NONE,
+        "Fire rate bonuses do not change the delay between shots inside a burst.",
+        "The wiki formula leaves it unstated; measure with a burst weapon and a fire rate mod."),
+    rule!("timing.reload", WikiStated, RELOAD,
+        "Reload time = base reload time / (1 + reload speed bonus)."),
+    rule!("timing.reload_delay", WikiStated, RELOAD,
+        "Firing a magazine empty waits 1 / fire rate before reloading unless the player reloads by hand; battery weapons always wait."),
+    rule!("timing.battery", WikiStated, RELOAD,
+        "Battery weapons recharge after delay / (1 + reload speed) (at least 0.5 s), at their recharge rate per second."),
+    rule!("timing.magazine_rounding", Assumed, NONE,
+        "Modded magazine capacity rounds to the nearest whole round.",
+        "Check a magazine mod giving a fractional result in the arsenal."),
+    rule!("timing.ammo_cost", WikiStated, CALC,
+        "Shots per magazine = magazine / ammo cost per shot."),
+    rule!("timing.spool", Assumed, NONE,
+        "Spool-up weapons ramp linearly from 50% to full fire rate over their spool shot count; reloading resets the spool.",
+        "The wiki lists spool shot counts but not the starting rate."),
+    rule!("timing.incarnon", Assumed, NONE,
+        "Incarnon form starts fully charged, fires its charges and reverts; each normal-form hit adds the weapon's charge gain; transforming takes 1 s.",
+        "Charge gain conditions differ per weapon (some need headshots)."),
+    rule!("timing.ammo_pickup", Assumed, NONE,
+        "Each kill drops an ammo pickup with the preset's chance, giving the weapon's pickup amount.",
+        "Real drop tables vary by enemy and mission."),
+    // Status in time
+    rule!("status.over_100", WikiStated, STATUS,
+        "Each pellet applies floor(SC) procs plus one more with chance frac(SC); each proc's type is drawn independently by weight."),
+    rule!("status.durations", WikiStated, STATUS,
+        "Durations: Slash, Heat, Toxin, Electricity, Gas, Viral, Magnetic, Cold, Impact 6 s; Puncture 10 s; Corrosive and Tau 8 s; Radiation 12 s; Blast fuse 1.5 s; all × (1 + status duration)."),
+    rule!("status.stack_caps", WikiStated, STATUS,
+        "Stacking statuses cap at 10 (Puncture and Impact at 5); a stack past the cap replaces the oldest."),
+    rule!("status.own_timers", WikiStated, DOT,
+        "Every DoT and stacking proc has its own timer (Heat excepted)."),
+    rule!("heat.combined", WikiStated, HEAT,
+        "Heat stacks share one tick per second; a new Heat proc adds its damage and refreshes every stack's duration."),
+    rule!("heat.new_stack_next_tick", Assumed, NONE,
+        "A new Heat stack's damage is included from the group's next tick.",
+        "Measure tick sizes right after adding a stack."),
+    rule!("heat.armor_ramp", WikiStated, HEAT,
+        "Heat strips armor every 0.5 s × (1 + status duration) by a factor 0.5^¼, reaching 50% after 4 steps; after it ends, armor returns in 4 steps of 1.5 s (50 / 40.5 / 29.3 / 15.9 / 0%)."),
+    rule!("electricity.chain", WikiStated, ELEC,
+        "Each Electricity tick hits every enemy within 3 m of the afflicted target, the target included."),
+    rule!("electricity.stops_on_death", Assumed, NONE,
+        "Electricity procs stop ticking when their host dies.",
+        "Unlike Gas, the wiki does not say the chain outlives the host."),
+    rule!("gas.cloud", WikiStated, GAS,
+        "A Gas cloud ticks on every enemy within 3 m (+0.3 m per further stack, 6 m at 10) and keeps ticking after its host dies."),
+    rule!("gas.cloud_position", Assumed, NONE,
+        "A Gas cloud follows its host while alive and stays where the host died."),
+    rule!("blast.fuse", WikiStated, BLAST,
+        "Each Blast stack deals max(1, 0.3H) to its host after 1.5 s × (1 + status duration); at the stack cap all stacks go off at once."),
+    rule!("blast.radial", WikiStated, BLAST,
+        "At the stack cap or on the host's death, stacks detonate for 3H each on other enemies within 5 m, without falloff; the host takes only the single-target part."),
+    rule!("aoe.falloff", WikiStated, FALLOFF,
+        "Damage falls linearly from 100% at the falloff start to (1 − reduction) at its end."),
+    rule!("aoe.falloff_status", Assumed, NONE,
+        "Falloff scales a hit's status damage the same as its direct damage."),
+    rule!("punch_through.bodies", Assumed, PUNCH,
+        "Each enemy body a shot passes through uses 0.55 m of punch through.",
+        "Fitted to the wiki example: 1.2 m passes two Butchers, 2.1 m passes three."),
+    rule!("sim.hit_radius", Assumed, NONE,
+        "Enemies are 0.5 m wide for shot lines and AoE reach."),
+    rule!("sim.targeting", Assumed, NONE,
+        "The player shoots the nearest living enemy."),
+    rule!("defense.shield_overflow", Assumed, NONE,
+        "When a hit breaks shields, the unused share of the hit carries to health; Overguard overflow is lost.",
+        "Measure on a shielded unit."),
+    rule!("overguard.status", WikiStated, OVERGUARD,
+        "Enemies with Overguard still take status effects (only crowd control is ignored); Cold stacks cap at 4 while Overguard lasts.",
+        "Not modelled yet: the Electricity proc Magnetic stacks force when Overguard breaks."),
+    rule!("sim.no_regen", Assumed, NONE,
+        "Enemy shields and Overguard do not regenerate during a fight (Milestone 3)."),
+    rule!("realism.presets", Assumed, NONE,
+        "Player presets: casual / good / perfect accuracy, headshot rate, retarget delay and downtime are estimates.",
+        "To be tuned from Simulacrum recordings (calibration)."),
+    rule!("realism.accuracy_range", Assumed, NONE,
+        "Hit chance is the preset accuracy up to 15 m, then falls as 15 / distance."),
+    rule!("mods.sim_triggers", Assumed, NONE,
+        "On Kill, On Hit, On Headshot, On Weak Point and On Reload stacks are gained by those events, each stack with its own timer; When Aiming is on while firing; other triggers use the build's fixed stacks.",
+        "Some mods refresh all stacks instead; measure Galvanized mods."),
+
+];
+
+pub fn rule(id: &str) -> Option<&'static Rule> {
+    RULES.iter().find(|r| r.id == id)
+}
+
+/// The rules one calculation used, in a stable order.
+#[derive(Debug, Clone, Default)]
+pub struct RulesUsed(BTreeSet<&'static str>);
+
+impl RulesUsed {
+    pub fn add(&mut self, id: &'static str) {
+        debug_assert!(rule(id).is_some(), "unknown rule {id}");
+        self.0.insert(id);
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.0.iter().copied()
+    }
+
+    pub fn report(&self) -> RulesReport {
+        let mut out = RulesReport::default();
+        for id in &self.0 {
+            let r = rule(id).expect("registered rule");
+            out.used.push(r.id);
+            if r.status == RuleStatus::Assumed {
+                out.assumed.push(r.clone());
+            }
+        }
+        out
+    }
+}
+
+/// What a result carries: every rule id used, plus the assumed ones in full.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct RulesReport {
+    pub used: Vec<&'static str>,
+    pub assumed: Vec<Rule>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_unique_and_sourced() {
+        let mut seen = BTreeSet::new();
+        for r in RULES {
+            assert!(seen.insert(r.id), "duplicate {}", r.id);
+            if r.status != RuleStatus::Assumed {
+                assert!(!r.source.is_empty(), "{} needs a source", r.id);
+            }
+            if r.status == RuleStatus::Assumed {
+                assert!(!r.note.is_empty() || r.source.is_empty(), "{} should say what would settle it", r.id);
+            }
+        }
+    }
+}

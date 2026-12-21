@@ -10,23 +10,80 @@ use wf_store::SourceRecord;
 const K: EntityKind = EntityKind::Weapon;
 
 const EXPORT_USED: &[&str] = &[
-    "name", "uniqueName", "damagePerShot", "totalDamage", "criticalChance", "criticalMultiplier", "procChance",
-    "fireRate", "masteryReq", "productCategory", "slot", "omegaAttenuation", "trigger", "magazineSize",
-    "reloadTime", "multishot", "description",
+    "name",
+    "uniqueName",
+    "damagePerShot",
+    "totalDamage",
+    "criticalChance",
+    "criticalMultiplier",
+    "procChance",
+    "fireRate",
+    "masteryReq",
+    "productCategory",
+    "slot",
+    "omegaAttenuation",
+    "trigger",
+    "magazineSize",
+    "reloadTime",
+    "multishot",
+    "description",
 ];
 
 const WIKI_USED: &[&str] = &[
-    "Name", "InternalName", "Attacks", "Class", "Slot", "Trigger", "Magazine", "Reload", "ReloadStyle",
-    "ReloadRate", "ReloadDelay", "AmmoMax", "AmmoPickup", "Disposition", "Mastery", "Spool", "Polarities",
-    "ExilusPolarity", "StancePolarity", "CompatibilityTags", "Traits", "IncarnonChargeGain", "Image",
-    "IncarnonImage", "Link", "_TooltipAttackDisplay",
+    "Name",
+    "InternalName",
+    "Attacks",
+    "Class",
+    "Slot",
+    "Trigger",
+    "Magazine",
+    "Reload",
+    "ReloadStyle",
+    "ReloadRate",
+    "ReloadDelay",
+    "AmmoMax",
+    "AmmoPickup",
+    "Disposition",
+    "Mastery",
+    "Spool",
+    "Polarities",
+    "ExilusPolarity",
+    "StancePolarity",
+    "CompatibilityTags",
+    "Traits",
+    "IncarnonChargeGain",
+    "Image",
+    "IncarnonImage",
+    "Link",
+    "_TooltipAttackDisplay",
 ];
 
 const ATTACK_USED: &[&str] = &[
-    "AttackName", "AttackIndex", "AttackParentIndex", "Trigger", "ShotType", "Damage", "CritChance",
-    "CritMultiplier", "StatusChance", "FireRate", "Multishot", "AmmoCost", "BurstCount", "BurstDelay",
-    "ChargeTime", "Falloff", "PunchThrough", "ShotSpeed", "ProjectileSpeed", "Range", "ForcedProcs",
-    "ForcedProc", "ExtraHeadshotDmg", "ExplosionDelay", "IncarnonCharges",
+    "AttackName",
+    "AttackIndex",
+    "AttackParentIndex",
+    "Trigger",
+    "ShotType",
+    "Damage",
+    "CritChance",
+    "CritMultiplier",
+    "StatusChance",
+    "FireRate",
+    "Multishot",
+    "AmmoCost",
+    "BurstCount",
+    "BurstDelay",
+    "ChargeTime",
+    "Falloff",
+    "PunchThrough",
+    "ShotSpeed",
+    "ProjectileSpeed",
+    "Range",
+    "ForcedProcs",
+    "ForcedProc",
+    "ExtraHeadshotDmg",
+    "ExplosionDelay",
+    "IncarnonCharges",
 ];
 
 fn export_slot(e: &Value) -> Option<WeaponSlot> {
@@ -152,8 +209,13 @@ fn build_attack(
         None => ctx.pick(K, id, &f("damage"), vec![(fallback, Some(DamageMap::new()))]).expect("default"),
     };
 
-    let crit_chance =
-        ctx.pick_ordered(K, id, &f("crit_chance"), both(ev.and_then(|e| num(e, "criticalChance")), wnum("CritChance")), order);
+    let crit_chance = ctx.pick_ordered(
+        K,
+        id,
+        &f("crit_chance"),
+        both(ev.and_then(|e| num(e, "criticalChance")), wnum("CritChance")),
+        order,
+    );
     let crit_multiplier = ctx.pick_ordered(
         K,
         id,
@@ -161,10 +223,17 @@ fn build_attack(
         both(ev.and_then(|e| num(e, "criticalMultiplier")), wnum("CritMultiplier")),
         order,
     );
-    let status_chance =
-        ctx.pick_ordered(K, id, &f("status_chance"), both(ev.and_then(|e| num(e, "procChance")), wnum("StatusChance")), order);
-    let fire_rate = ctx.pick_ordered(K, id, &f("fire_rate"), both(ev.and_then(|e| num(e, "fireRate")), wnum("FireRate")), order);
-    let multishot = ctx.pick_ordered(K, id, &f("multishot"), both(ev.and_then(|e| num(e, "multishot")), wnum("Multishot")), order);
+    let status_chance = ctx.pick_ordered(
+        K,
+        id,
+        &f("status_chance"),
+        both(ev.and_then(|e| num(e, "procChance")), wnum("StatusChance")),
+        order,
+    );
+    let fire_rate =
+        ctx.pick_ordered(K, id, &f("fire_rate"), both(ev.and_then(|e| num(e, "fireRate")), wnum("FireRate")), order);
+    let multishot =
+        ctx.pick_ordered(K, id, &f("multishot"), both(ev.and_then(|e| num(e, "multishot")), wnum("Multishot")), order);
 
     let trigger = ws.and_then(|s| {
         let t = wv.and_then(|v| string(v, "Trigger")).map(|t| TriggerType::parse(&t));
@@ -323,7 +392,9 @@ fn build_weapon(
     let exilus_polarity = one_pol(ctx, "exilus_polarity", "ExilusPolarity");
     let stance_polarity = one_pol(ctx, "stance_polarity", "StancePolarity");
     let tags_c = match ws {
-        Some(s) => vec![(s, wv.filter(|w| w.get("CompatibilityTags").is_some()).map(|w| strings(w, "CompatibilityTags")))],
+        Some(s) => {
+            vec![(s, wv.filter(|w| w.get("CompatibilityTags").is_some()).map(|w| strings(w, "CompatibilityTags")))]
+        }
         None => vec![],
     };
     let compat_tags = ctx.pick_or(K, id, "compat_tags", tags_c, any_src, Vec::new());
@@ -402,13 +473,20 @@ pub fn merge_weapons(
     let mut seen = BTreeSet::new();
 
     for e in export {
-        let Some(uid) = string(e, "uniqueName") else { continue };
+        let Some(uid) = string(e, "uniqueName") else {
+            continue;
+        };
         if !seen.insert(uid.clone()) {
             ctx.notes.push(format!("export weapons: duplicate uniqueName {uid}, kept first"));
             continue;
         }
         let id = ItemId::new(uid.clone());
-        records.push(SourceRecord { source: esrc.clone(), key: uid.clone(), item_id: Some(id.clone()), raw: e.clone() });
+        records.push(SourceRecord {
+            source: esrc.clone(),
+            key: uid.clone(),
+            item_id: Some(id.clone()),
+            raw: e.clone(),
+        });
         let w = wiki_by_id.get(&uid).copied().or_else(|| {
             // No InternalName match: try an entry without one, by exact name.
             let name = string(e, "name")?;

@@ -178,6 +178,28 @@ fn merged_records_round_trip_through_sqlite() {
     for f in &merged.warframes {
         assert_eq!(store.warframe(&f.id).unwrap().as_ref(), Some(f), "{}", f.name);
     }
+    assert_eq!(merged.enemies.len(), 9);
+    for e in &merged.enemies {
+        assert_eq!(store.enemy(&e.id).unwrap().as_ref(), Some(e), "{}", e.name);
+    }
+}
+
+#[test]
+fn heavy_gunner() {
+    let (store, _) = synced();
+    let found = store.enemies_named("Heavy Gunner").unwrap();
+    assert_eq!(found.len(), 1);
+    let e = &found[0];
+    assert_eq!(e.id.as_str(), "/Lotus/Types/Enemies/Grineer/AIWeek/MinigunBombard");
+    assert_eq!(e.faction, "Grineer");
+    assert_eq!((e.health.value, v(&e.armor), e.base_level.value), (300.0, 500.0, 8.0));
+    assert_eq!(e.health.source, SourceKind::Wiki);
+    assert!(e.shield.is_none());
+    assert_eq!(e.head_multiplier(), Some(3.0));
+    let shot = &e.attacks[0];
+    assert!((shot.damage[&DamageType::Impact] - 6.0).abs() < 1e-9);
+    assert_eq!(store.enemies_in_faction("grineer").unwrap().len(), 9);
+    assert_eq!(store.counts().unwrap().enemies, 9);
 }
 
 // ---- known weapons ------------------------------------------------------------
@@ -195,7 +217,10 @@ fn braton() {
     assert_eq!(w.exilus_polarity.as_ref().unwrap().value, Polarity::Naramon);
 
     let a = &w.attacks[0];
-    assert_eq!(a.damage.value, dmg(&[(DamageType::Impact, 7.92), (DamageType::Puncture, 7.92), (DamageType::Slash, 8.16)]));
+    assert_eq!(
+        a.damage.value,
+        dmg(&[(DamageType::Impact, 7.92), (DamageType::Puncture, 7.92), (DamageType::Slash, 8.16)])
+    );
     assert_eq!(total_damage(&a.damage), 24.0);
     assert_eq!((v(&a.crit_chance), v(&a.crit_multiplier), v(&a.status_chance)), (0.12, 1.6, 0.06));
     assert_eq!((v(&a.fire_rate), v(&a.multishot)), (8.75, 1.0));
@@ -206,7 +231,10 @@ fn braton() {
     assert_eq!(w.attacks.len(), 3);
     let inc = &w.attacks[1];
     assert_eq!(inc.form, AttackForm::Incarnon);
-    assert_eq!(inc.damage.value, dmg(&[(DamageType::Impact, 20.0), (DamageType::Puncture, 2.0), (DamageType::Slash, 28.0)]));
+    assert_eq!(
+        inc.damage.value,
+        dmg(&[(DamageType::Impact, 20.0), (DamageType::Puncture, 2.0), (DamageType::Slash, 28.0)])
+    );
     assert_eq!((v(&inc.crit_chance), v(&inc.crit_multiplier), v(&inc.fire_rate)), (0.3, 3.0, 5.0));
     let aoe = &w.attacks[2];
     assert_eq!(aoe.damage.value, dmg(&[(DamageType::Heat, 50.0)]));
@@ -224,7 +252,10 @@ fn hek_damage_is_per_pellet() {
     let (store, _) = synced();
     let a = &one_weapon(&store, "Hek").attacks[0];
     assert_eq!(v(&a.multishot), 7.0);
-    assert_eq!(a.damage.value, dmg(&[(DamageType::Impact, 11.25), (DamageType::Puncture, 48.75), (DamageType::Slash, 15.0)]));
+    assert_eq!(
+        a.damage.value,
+        dmg(&[(DamageType::Impact, 11.25), (DamageType::Puncture, 48.75), (DamageType::Slash, 15.0)])
+    );
 }
 
 #[test]
@@ -258,10 +289,16 @@ fn furis_incarnon() {
     let (store, _) = synced();
     let w = one_weapon(&store, "Furis");
     assert_eq!(w.slot.value, WeaponSlot::Secondary);
-    assert_eq!(w.attacks[0].damage.value, dmg(&[(DamageType::Impact, 3.0), (DamageType::Puncture, 14.0), (DamageType::Slash, 3.0)]));
+    assert_eq!(
+        w.attacks[0].damage.value,
+        dmg(&[(DamageType::Impact, 3.0), (DamageType::Puncture, 14.0), (DamageType::Slash, 3.0)])
+    );
     let inc = w.attacks.iter().find(|a| a.form == AttackForm::Incarnon).unwrap();
     assert_eq!(inc.damage.value, dmg(&[(DamageType::Heat, 100.0)]));
-    assert_eq!((v(&inc.crit_chance), v(&inc.crit_multiplier), v(&inc.status_chance), v(&inc.fire_rate)), (0.26, 3.4, 0.24, 12.0));
+    assert_eq!(
+        (v(&inc.crit_chance), v(&inc.crit_multiplier), v(&inc.status_chance), v(&inc.fire_rate)),
+        (0.26, 3.4, 0.24, 12.0)
+    );
 }
 
 // ---- known mods ---------------------------------------------------------------
@@ -308,7 +345,10 @@ fn hells_chamber_and_galvanized_hell_conflict() {
     // Galvanized Hell: base multishot plus a conditional, stacking bonus.
     let top = gh.max_rank_stats().unwrap();
     assert_eq!(top.stats.len(), 2);
-    assert_eq!((top.stats[0].stat.clone(), top.stats[0].value, top.stats[0].condition.clone()), (Stat::Multishot, 1.1, None));
+    assert_eq!(
+        (top.stats[0].stat.clone(), top.stats[0].value, top.stats[0].condition.clone()),
+        (Stat::Multishot, 1.1, None)
+    );
     let on_kill = &top.stats[1];
     assert_eq!((on_kill.stat.clone(), on_kill.value), (Stat::Multishot, 0.3));
     assert_eq!(on_kill.condition.as_deref(), Some("On Kill"));

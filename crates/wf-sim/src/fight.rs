@@ -1,0 +1,1394 @@
+//! One fight, played out event by event. Time is in seconds (f64); events
+//! at the same time run in the order they were scheduled.
+
+use crate::profile::Profile;
+use crate::rng::Rng;
+use crate::scaling::Scaled;
+use crate::scenario::{Realism, Scenario, ScenarioKind};
+use serde::Serialize;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
+use std::rc::Rc;
+use wf_core::{DamageType, Falloff, ReloadStyle, ShotType, TriggerType, Weapon};
+use wf_engine::calc::{calculate, defend, Layers, ResolvedMod, Timing};
+use wf_engine::rules::RulesUsed;
+use wf_engine::{Build, Location, Part, Statuses, Target};
+
+/// Enemies are this wide for shot lines and area reach (`sim.hit_radius`).
+pub const HIT_RADIUS: f64 = 0.5;
+/// Punch through used per body (`punch_through.bodies`).
+pub const PUNCH_PER_BODY: f64 = 0.55;
+/// Seconds of firing between downtime breaks.
+pub const DOWNTIME_PERIOD: f64 = 8.0;
+/// Seconds to transform into Incarnon form (`timing.incarnon`).
+pub const INCARNON_TRANSFORM: f64 = 1.0;
+
+// ------------------------------------------------------------------ setup
+
+/// One enemy type in the scenario, scaled to its level.
+#[derive(Debug, Clone)]
+pub struct Template {
+    pub scaled: Scaled,
+    pub melee: bool,
+    pub boss: bool,
+    pub count: u32,
+}
+
+/// A mod whose stacks the fight drives (`mods.sim_triggers`).
+#[derive(Debug, Clone)]
+pub struct TrackerSpec {
+    pub mod_name: String,
+    pub trigger: Trigger,
+    pub duration: Option<f64>,
+    pub max_stacks: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    Kill,
+    HeadKill,
+    Hit,
+    HeadHit,
+    Reload,
+}
+
+impl Trigger {
+    pub fn parse(s: &str) -> Option<Trigger> {
+        let s = s.trim().to_ascii_lowercase();
+        Some(match s.as_str() {
+            "on kill" => Trigger::Kill,
+            "on headshot kill" | "on weak point kill" => Trigger::HeadKill,
+            "on hit" => Trigger::Hit,
+            "on headshot" | "on weak point hit" => Trigger::HeadHit,
+            "on reload" | "on reload from empty" => Trigger::Reload,
+            _ if s.starts_with("on weak point hits") => Trigger::HeadHit,
+            _ => return None,
+        })
+    }
+}
+
+/// Everything a run needs that does not change between runs.
+pub struct Setup {
+    pub weapon: Weapon,
+    pub mods: Vec<ResolvedMod>,
+    pub build: Build,
+    pub templates: Vec<Template>,
+    pub scenario: Scenario,
+    pub realism: Realism,
+    /// The attack fired (in the starting form).
+    pub main_attack: usize,
+    /// For Incarnon builds: the normal-form attack used while charging.
+    pub normal_attack: Option<usize>,
+    /// Attacks that follow a hit (explosions), by parent attack index.
+    pub children: BTreeMap<usize, Vec<usize>>,
+    pub trackers: Vec<TrackerSpec>,
+    /// Mods with `When Aiming` effects.
+    pub aiming_mods: Vec<String>,
+}
+
+// ------------------------------------------------------------------ output
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TraceLine {
+    pub t: f64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct RunResult {
+    pub seed: u64,
+    pub end_time: f64,
+    pub first_shot: Option<f64>,
+    pub burst_dps: f64,
+    pub sustained_dps: f64,
+    pub total_damage: f64,
+    pub damage_by_source: BTreeMap<String, f64>,
+    pub kills: u32,
+    pub kills_per_minute: f64,
+    /// Room/single target: when the last enemy died.
+    pub clear_time: Option<f64>,
+    /// Seconds from spawn to death, per unit name.
+    pub time_to_kill: BTreeMap<String, Vec<f64>>,
+    pub shots: u32,
+    pub misses: u32,
+    pub pellets: u64,
+    /// Direct pellet damage of the main attack and its pellet count, for
+    /// checking against the calculator.
+    pub direct_damage: f64,
+    pub direct_pellets: u64,
+    pub rounds_used: f64,
+    pub rounds_picked_up: f64,
+    pub reloads: u32,
+    pub out_of_ammo_at: Option<f64>,
+    pub buff_uptime: BTreeMap<String, f64>,
+    /// Damage per whole second of the fight.
+    pub timeline: Vec<f64>,
+    pub trace: Vec<TraceLine>,
+    #[serde(skip)]
+    pub rules: Vec<&'static str>,
+}
+
+// ------------------------------------------------------------------ events
+
+#[derive(Debug)]
+enum EvKind {
+    Player,
+    Spawn(u32),
+    Land(Landing),
+    DotTick(usize),
+    HeatTick(usize),
+    BlastFuse { unit: usize, id: u64 },
+    End,
+}
+
+#[derive(Debug)]
+struct Landing {
+    attack: usize,
+    unit: usize,
+    part: Part,
+    falloff: f64,
+}
+
+struct Ev {
+    t: f64,
+    seq: u64,
+    kind: EvKind,
+}
+
+impl PartialEq for Ev {
+    fn eq(&self, o: &Self) -> bool {
+        self.cmp(o) == Ordering::Equal
+    }
+}
+impl Eq for Ev {}
+impl PartialOrd for Ev {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for Ev {
+    // Reversed: BinaryHeap pops the earliest event first.
+    fn cmp(&self, o: &Self) -> Ordering {
+        o.t.total_cmp(&self.t).then(o.seq.cmp(&self.seq))
+    }
+}
+
+// ------------------------------------------------------------------ state
+
+#[derive(Debug, Clone, Default)]
+struct HeatGroup {
+    /// Raw damage per tick of all stacks together.
+    raw: f64,
+    end: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Strip {
+    /// While Heat is on: when the ramp (re)started and from which step.
+    ramp_start: f64,
+    steps_at_start: u32,
+    ended: Option<f64>,
+    steps_at_end: u32,
+    step: f64,
+    recovery_step: f64,
+}
+
+#[derive(Debug, Clone)]
+struct Unit {
+    template: usize,
+    spawn_t: f64,
+    pos0: (f64, f64),
+    speed: f64,
+    stop: f64,
+    health: f64,
+    shield: f64,
+    overguard: f64,
+    alive: bool,
+    dummy: bool,
+    death_t: f64,
+    death_pos: (f64, f64),
+    /// Stacking statuses: expiry times, oldest first.
+    timed: BTreeMap<DamageType, VecDeque<f64>>,
+    /// Active DoT instances on this unit, per type.
+    dots: BTreeMap<DamageType, u32>,
+    heat: Option<HeatGroup>,
+    strip: Strip,
+    /// Blast stacks: (id, H).
+    blast: Vec<(u64, f64)>,
+}
+
+#[derive(Debug, Clone)]
+struct Dot {
+    host: usize,
+    kind: DamageType,
+    tick_type: DamageType,
+    raw: f64,
+    left: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Tracker {
+    stacks: VecDeque<f64>,
+    covered_until: f64,
+    covered: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Player {
+    incarnon_form: bool,
+    mag: f64,
+    reserve: f64,
+    charges: f64,
+    burst_left: u32,
+    spool: u32,
+    target: Option<usize>,
+    retarget: bool,
+    reloading: bool,
+    idle: bool,
+    out_of_ammo: bool,
+    fire_accum: f64,
+    first_shot: Option<f64>,
+    first_reload: Option<f64>,
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct Key {
+    attack: usize,
+    template: usize,
+    part: Part,
+    armor: u64,
+    statuses: [u32; 7],
+    other: u32,
+    stacks: Vec<u32>,
+    aiming: bool,
+}
+
+pub struct Run<'a> {
+    s: &'a Setup,
+    rng: Rng,
+    t: f64,
+    seq: u64,
+    queue: BinaryHeap<Ev>,
+    units: Vec<Unit>,
+    dots: Vec<Dot>,
+    player: Player,
+    trackers: Vec<Tracker>,
+    cache: HashMap<Key, Rc<Profile>>,
+    rules: RulesUsed,
+    out: RunResult,
+    trace_until: f64,
+    next_blast: u64,
+    waves_spawned: u32,
+    ended: bool,
+}
+
+fn falloff_factor(f: &Option<Falloff>, d: f64) -> f64 {
+    match f {
+        Some(f) if f.end > f.start && d > f.start => {
+            let x = ((d - f.start) / (f.end - f.start)).min(1.0);
+            1.0 - f.reduction * x
+        }
+        _ => 1.0,
+    }
+}
+
+fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+/// Steps of Heat armor strip to a stripped fraction: 1 − 0.5^(steps/4).
+pub fn heat_strip_fraction(steps: u32) -> f64 {
+    1.0 - 0.5f64.powf(f64::from(steps.min(4)) / 4.0)
+}
+
+/// Gas cloud radius for a number of stacks on the host (`gas.cloud`).
+pub fn gas_radius(stacks: u32) -> f64 {
+    (3.0 + 0.3 * f64::from(stacks.max(1) - 1)).min(6.0)
+}
+
+/// Default duration of a status, before status duration bonuses.
+pub fn status_duration(dt: &DamageType) -> f64 {
+    match dt {
+        DamageType::Puncture => 10.0,
+        DamageType::Corrosive | DamageType::Tau => 8.0,
+        DamageType::Radiation => 12.0,
+        DamageType::Blast => 1.5,
+        _ => 6.0,
+    }
+}
+
+fn stack_cap(dt: &DamageType) -> usize {
+    match dt {
+        DamageType::Puncture | DamageType::Impact => 5,
+        _ => 10,
+    }
+}
+
+impl<'a> Run<'a> {
+    pub fn new(s: &'a Setup, seed: u64, trace_seconds: f64) -> Run<'a> {
+        let mut r = Run {
+            s,
+            rng: Rng::new(seed),
+            t: 0.0,
+            seq: 0,
+            queue: BinaryHeap::new(),
+            units: Vec::new(),
+            dots: Vec::new(),
+            player: Player::default(),
+            trackers: vec![Tracker::default(); s.trackers.len()],
+            cache: HashMap::new(),
+            rules: RulesUsed::default(),
+            out: RunResult { seed, ..Default::default() },
+            trace_until: trace_seconds,
+            next_blast: 0,
+            waves_spawned: 0,
+            ended: false,
+        };
+        r.player.incarnon_form = s.normal_attack.is_some();
+        r
+    }
+
+    fn push(&mut self, t: f64, kind: EvKind) {
+        self.seq += 1;
+        self.queue.push(Ev { t, seq: self.seq, kind });
+    }
+
+    fn trace(&mut self, text: impl FnOnce() -> String) {
+        if self.t <= self.trace_until {
+            let line = TraceLine { t: (self.t * 1000.0).round() / 1000.0, text: text() };
+            self.out.trace.push(line);
+        }
+    }
+
+    // ------------------------------------------------------------ geometry
+
+    fn pos(&self, u: usize) -> (f64, f64) {
+        let un = &self.units[u];
+        if !un.alive {
+            return un.death_pos;
+        }
+        let (x, y) = un.pos0;
+        let d0 = (x * x + y * y).sqrt();
+        let travel = (un.speed * (self.t - un.spawn_t).max(0.0)).min((d0 - un.stop).max(0.0));
+        if d0 <= 0.0 || travel <= 0.0 {
+            return un.pos0;
+        }
+        let k = (d0 - travel) / d0;
+        (x * k, y * k)
+    }
+
+    fn alive_units(&self) -> Vec<usize> {
+        (0..self.units.len()).filter(|&u| self.units[u].alive).collect()
+    }
+
+    // ------------------------------------------------------------ status state
+
+    fn count(&mut self, u: usize, dt: &DamageType) -> u32 {
+        let t = self.t;
+        match self.units[u].timed.get_mut(dt) {
+            Some(q) => {
+                while q.front().is_some_and(|e| *e <= t) {
+                    q.pop_front();
+                }
+                q.len() as u32
+            }
+            None => 0,
+        }
+    }
+
+    fn strip_steps(&self, u: usize) -> u32 {
+        let un = &self.units[u];
+        let s = &un.strip;
+        if un.heat.is_some() {
+            let n = ((self.t - s.ramp_start) / s.step).floor().max(0.0) as u32;
+            (s.steps_at_start + n).min(4)
+        } else if let Some(e) = s.ended {
+            let n = ((self.t - e) / s.recovery_step).floor().max(0.0) as u32;
+            s.steps_at_end.saturating_sub(n)
+        } else {
+            0
+        }
+    }
+
+    fn target_of(&mut self, u: usize, part: Part) -> Target {
+        let tpl = &self.s.templates[self.units[u].template];
+        let head_mult = tpl.scaled.head_multiplier;
+        let faction = tpl.scaled.faction.clone();
+        let boss = tpl.boss;
+        let base_armor = tpl.scaled.armor;
+        let mut st = Statuses {
+            viral: self.count(u, &DamageType::Viral),
+            magnetic: self.count(u, &DamageType::Magnetic),
+            corrosive: self.count(u, &DamageType::Corrosive),
+            heat: false,
+            cold: self.count(u, &DamageType::Cold),
+            puncture: self.count(u, &DamageType::Puncture),
+            tau: self.count(u, &DamageType::Tau),
+            other_types: 0,
+        };
+        let others: Vec<DamageType> = self.units[u].timed.keys().cloned().collect();
+        for dt in others {
+            if !matches!(
+                dt,
+                DamageType::Viral
+                    | DamageType::Magnetic
+                    | DamageType::Corrosive
+                    | DamageType::Cold
+                    | DamageType::Puncture
+                    | DamageType::Tau
+            ) && self.count(u, &dt) > 0
+            {
+                st.other_types += 1;
+            }
+        }
+        let un = &self.units[u];
+        st.other_types += un.dots.values().filter(|n| **n > 0).count() as u32;
+        st.other_types += u32::from(un.heat.is_some()) + u32::from(!un.blast.is_empty());
+        let steps = self.strip_steps(u);
+        if steps > 0 {
+            self.rules.add("heat.armor_ramp");
+        }
+        Target {
+            faction: Some(faction),
+            armor: base_armor * (1.0 - heat_strip_fraction(steps)),
+            armor_strip: 0.0,
+            statuses: st,
+            location: Location {
+                part,
+                multiplier: if part == Part::Head { head_mult } else { None },
+                ..Default::default()
+            },
+            boss,
+            type_modifiers: Default::default(),
+        }
+    }
+
+    // ------------------------------------------------------------ mod stacks
+
+    fn tracker_count(&mut self, i: usize) -> u32 {
+        let t = self.t;
+        let q = &mut self.trackers[i].stacks;
+        while q.front().is_some_and(|e| *e <= t) {
+            q.pop_front();
+        }
+        q.len() as u32
+    }
+
+    fn fire_trigger(&mut self, trig: Trigger) {
+        for i in 0..self.s.trackers.len() {
+            let spec = &self.s.trackers[i];
+            if spec.trigger != trig {
+                continue;
+            }
+            self.rules.add("mods.sim_triggers");
+            let expiry = spec.duration.map(|d| self.t + d).unwrap_or(f64::INFINITY);
+            let max = spec.max_stacks.max(1) as usize;
+            let t = self.t;
+            let tr = &mut self.trackers[i];
+            while tr.stacks.front().is_some_and(|e| *e <= t) {
+                tr.stacks.pop_front();
+            }
+            if tr.stacks.len() >= max {
+                tr.stacks.pop_front();
+            }
+            tr.stacks.push_back(expiry);
+            if t >= tr.covered_until {
+                tr.covered += expiry - t;
+                tr.covered_until = expiry;
+            } else if expiry > tr.covered_until {
+                tr.covered += expiry - tr.covered_until;
+                tr.covered_until = expiry;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ profiles
+
+    fn profile(&mut self, attack: usize, u: usize, part: Part) -> Rc<Profile> {
+        let target = self.target_of(u, part);
+        let stacks: Vec<u32> = (0..self.s.trackers.len()).map(|i| self.tracker_count(i)).collect();
+        let st = &target.statuses;
+        let key = Key {
+            attack,
+            template: self.units[u].template,
+            part,
+            armor: target.armor.to_bits(),
+            statuses: [st.viral, st.magnetic, st.corrosive, st.cold, st.puncture, st.tau, 0],
+            other: st.other_types,
+            stacks: stacks.clone(),
+            aiming: self.s.realism.aiming,
+        };
+        if let Some(p) = self.cache.get(&key) {
+            return p.clone();
+        }
+        let mut build = self.s.build.clone();
+        for (i, spec) in self.s.trackers.iter().enumerate() {
+            build.stacks.insert(spec.mod_name.clone(), f64::from(stacks[i]));
+        }
+        for m in &self.s.aiming_mods {
+            build.stacks.insert(m.clone(), if self.s.realism.aiming { 1.0 } else { 0.0 });
+        }
+        let report = calculate(&self.s.weapon, &self.s.weapon.attacks[attack], &self.s.mods, &build, &target);
+        for id in &report.rules.used {
+            self.rules.add(id);
+        }
+        let p = Rc::new(Profile::from_report(&report));
+        self.cache.insert(key, p.clone());
+        p
+    }
+
+    fn defend(&mut self, u: usize, dt: &DamageType, amount: f64) -> Layers {
+        let target = self.target_of(u, Part::Body);
+        defend(&target, &self.s.build, dt, amount)
+    }
+
+    // ------------------------------------------------------------ damage
+
+    fn record(&mut self, source: &str, dealt: f64) {
+        if dealt <= 0.0 {
+            return;
+        }
+        self.out.total_damage += dealt;
+        *self.out.damage_by_source.entry(source.to_string()).or_default() += dealt;
+        let sec = self.t.max(0.0) as usize;
+        if self.out.timeline.len() <= sec {
+            self.out.timeline.resize(sec + 1, 0.0);
+        }
+        self.out.timeline[sec] += dealt;
+        if self.player.first_reload.is_none() && self.player.first_shot.is_some() {
+            self.out.burst_dps += dealt; // holds burst damage until the run ends
+        }
+    }
+
+    /// Applies one damage instance; returns damage dealt.
+    fn apply(&mut self, u: usize, l: &Layers, source: &str) -> f64 {
+        let un = &mut self.units[u];
+        if !un.alive {
+            return 0.0;
+        }
+        let dealt;
+        if un.dummy {
+            dealt = l.health;
+        } else if un.overguard > 0.0 {
+            dealt = l.overguard.min(un.overguard);
+            un.overguard = (un.overguard - l.overguard).max(0.0);
+        } else if un.shield > 0.0 {
+            let before = un.shield;
+            let mut health = l.shield_bypass;
+            let overflow = l.shield > before && l.shield > 0.0;
+            if overflow {
+                health += l.health * (l.shield - before) / l.shield;
+            }
+            un.shield = (before - l.shield).max(0.0);
+            let h = health.min(un.health.max(0.0));
+            un.health -= health;
+            dealt = (before - un.shield) + h;
+            if overflow {
+                self.rules.add("defense.shield_overflow");
+            }
+        } else {
+            dealt = l.health.min(un.health.max(0.0));
+            un.health -= l.health;
+        }
+        self.record(source, dealt);
+        dealt
+    }
+
+    fn check_death(&mut self, u: usize, part: Option<Part>) {
+        let un = &self.units[u];
+        if !un.alive || un.dummy || un.health > 0.0 {
+            return;
+        }
+        let pos = self.pos(u);
+        let un = &mut self.units[u];
+        un.alive = false;
+        un.death_t = self.t;
+        un.death_pos = pos;
+        let tpl = un.template;
+        let ttk = self.t - un.spawn_t;
+        let name = self.s.templates[tpl].scaled.name.clone();
+        self.out.kills += 1;
+        self.out.time_to_kill.entry(name.clone()).or_default().push(ttk);
+        self.trace(|| format!("kill {name} ({ttk:.3} s after spawn)"));
+        self.fire_trigger(Trigger::Kill);
+        if part == Some(Part::Head) {
+            self.fire_trigger(Trigger::HeadKill);
+        }
+        // Blast stacks go off on death.
+        let blast = std::mem::take(&mut self.units[u].blast);
+        if !blast.is_empty() {
+            let sum: f64 = blast.iter().map(|(_, h)| *h).sum();
+            self.blast_radial(u, sum);
+        }
+        // Ammo pickup.
+        if self.rng.chance(self.s.realism.ammo_pickup_chance) {
+            let p = self.profile_any();
+            if let (Some(amount), Some(max)) = (p.timing.ammo_pickup, p.timing.ammo_max) {
+                self.rules.add("timing.ammo_pickup");
+                let before = self.player.reserve;
+                self.player.reserve = (self.player.reserve + amount).min(max);
+                self.out.rounds_picked_up += self.player.reserve - before;
+                if self.player.out_of_ammo && self.player.reserve > 0.0 {
+                    self.player.out_of_ammo = false;
+                    self.push(self.t, EvKind::Player);
+                }
+            }
+        }
+        if self.player.target == Some(u) {
+            self.player.retarget = true;
+        }
+        self.check_clear();
+    }
+
+    fn check_clear(&mut self) {
+        if self.s.scenario.kind == ScenarioKind::Dummy {
+            return;
+        }
+        let more_waves = self.waves_spawned < self.total_waves();
+        if !more_waves && self.units.iter().all(|u| !u.alive) {
+            self.out.clear_time = Some(self.t);
+            self.ended = true;
+        }
+    }
+
+    fn total_waves(&self) -> u32 {
+        match self.s.scenario.wave_interval {
+            Some(_) => self.s.scenario.waves.unwrap_or(1).max(1),
+            None => 1,
+        }
+    }
+
+    fn blast_radial(&mut self, host: usize, sum_h: f64) {
+        self.rules.add("blast.radial");
+        let center = self.pos(host);
+        let amount = f64::from(3.0f32 * sum_h as f32);
+        for v in self.alive_units() {
+            if v == host || dist(self.pos(v), center) > 5.0 + HIT_RADIUS {
+                continue;
+            }
+            let l = self.defend(v, &DamageType::Blast, amount);
+            self.apply(v, &l, "Blast (radial)");
+            self.check_death(v, None);
+        }
+    }
+
+    /// A profile for ammo/timing questions (main attack on any unit).
+    fn profile_any(&mut self) -> Rc<Profile> {
+        let attack = self.current_attack();
+        let u = self.player.target.unwrap_or(0).min(self.units.len().saturating_sub(1));
+        self.profile(attack, u, Part::Body)
+    }
+
+    fn current_attack(&self) -> usize {
+        match self.s.normal_attack {
+            Some(n) if !self.player.incarnon_form => n,
+            _ => self.s.main_attack,
+        }
+    }
+
+    // ------------------------------------------------------------ procs
+
+    fn proc(&mut self, u: usize, dt: &DamageType, p: &Profile, tier: usize, k: f64) {
+        if !self.units[u].alive {
+            return;
+        }
+        self.rules.add("status.durations");
+        let sd = 1.0 + p.status_duration;
+        let t = self.t;
+        match dt {
+            DamageType::Slash | DamageType::Toxin | DamageType::Electricity | DamageType::Gas => {
+                let Some(spec) = p.dot(dt) else { return };
+                self.rules.add("status.own_timers");
+                if *dt == DamageType::Gas {
+                    self.rules.add("gas.cloud");
+                    // Up to 10 clouds per host: the oldest gives way.
+                    let active: Vec<usize> = (0..self.dots.len())
+                        .filter(|&i| {
+                            self.dots[i].host == u && self.dots[i].kind == DamageType::Gas && self.dots[i].left > 0
+                        })
+                        .collect();
+                    if active.len() >= 10 {
+                        self.dots[active[0]].left = 0;
+                        *self.units[u].dots.entry(DamageType::Gas).or_default() -= 1;
+                    }
+                }
+                if spec.ticks == 0 {
+                    return;
+                }
+                let raw = spec.raw[tier.min(spec.raw.len() - 1)] * k;
+                self.dots.push(Dot {
+                    host: u,
+                    kind: dt.clone(),
+                    tick_type: spec.tick_type.clone(),
+                    raw,
+                    left: spec.ticks,
+                });
+                *self.units[u].dots.entry(dt.clone()).or_default() += 1;
+                let id = self.dots.len() - 1;
+                self.push(t + 1.0, EvKind::DotTick(id));
+            }
+            DamageType::Heat => {
+                let Some(spec) = p.dot(dt) else { return };
+                self.rules.add("heat.combined");
+                let raw = spec.raw[tier.min(spec.raw.len() - 1)] * k;
+                let dur = 6.0 * sd;
+                let steps_now = self.strip_steps(u);
+                let un = &mut self.units[u];
+                match &mut un.heat {
+                    Some(h) => {
+                        self.rules.add("heat.new_stack_next_tick");
+                        h.raw += raw;
+                        h.end = h.end.max(t + dur);
+                    }
+                    None => {
+                        un.heat = Some(HeatGroup { raw, end: t + dur });
+                        un.strip = Strip {
+                            ramp_start: t,
+                            steps_at_start: steps_now,
+                            ended: None,
+                            steps_at_end: 0,
+                            step: 0.5 * sd,
+                            recovery_step: 1.5 * sd,
+                        };
+                        self.push(t + 1.0, EvKind::HeatTick(u));
+                    }
+                }
+            }
+            DamageType::Blast => {
+                if p.blast_h.is_empty() {
+                    return;
+                }
+                self.rules.add("blast.fuse");
+                let h = p.blast_h[tier.min(p.blast_h.len() - 1)] * k;
+                self.next_blast += 1;
+                let id = self.next_blast;
+                self.units[u].blast.push((id, h));
+                if self.units[u].blast.len() as u32 >= p.blast_cap {
+                    let stacks = std::mem::take(&mut self.units[u].blast);
+                    self.trace(|| format!("Blast cap: {} stacks detonate", stacks.len()));
+                    for (_, h) in &stacks {
+                        let e = f64::from((0.3f32 * *h as f32).max(1.0));
+                        let l = self.defend(u, &DamageType::Blast, e);
+                        self.apply(u, &l, "Blast");
+                    }
+                    let sum: f64 = stacks.iter().map(|(_, h)| *h).sum();
+                    self.blast_radial(u, sum);
+                } else {
+                    self.push(t + 1.5 * sd, EvKind::BlastFuse { unit: u, id });
+                }
+            }
+            _ => {
+                self.rules.add("status.stack_caps");
+                let mut cap = stack_cap(dt);
+                if *dt == DamageType::Cold && self.units[u].overguard > 0.0 {
+                    self.rules.add("overguard.status");
+                    cap = 4;
+                }
+                let dur = status_duration(dt) * sd;
+                let q = self.units[u].timed.entry(dt.clone()).or_default();
+                while q.front().is_some_and(|e| *e <= t) {
+                    q.pop_front();
+                }
+                if q.len() >= cap {
+                    q.pop_front();
+                }
+                q.push_back(t + dur);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ hits
+
+    /// One attack hitting one unit: pellets, crits, damage, procs.
+    fn hit(&mut self, u: usize, p: &Profile, k: f64, part: Part, source: &str, main: bool) {
+        self.rules.add("multishot.distribution");
+        self.rules.add("status.over_100");
+        let n = self.rng.count(p.multishot);
+        self.out.pellets += u64::from(n);
+        let mut dealt = 0.0;
+        // The hit's own line goes before any kill it causes.
+        let mark = self.out.trace.len();
+        for _ in 0..n {
+            if !self.units[u].alive {
+                break;
+            }
+            let ti = self.rng.pick(&p.crit_weights).unwrap_or(0);
+            let l = p.tiers[ti].scaled(k);
+            let d = self.apply(u, &l, source);
+            dealt += d;
+            if main {
+                self.out.direct_damage += l.health;
+                self.out.direct_pellets += 1;
+            }
+            let procs = self.rng.count(p.status_chance);
+            for _ in 0..procs {
+                if let Some(i) = self.rng.pick(&p.type_weights) {
+                    let dt = p.types[i].clone();
+                    self.proc(u, &dt, p, ti, k);
+                }
+            }
+            for dt in p.forced.clone() {
+                self.proc(u, &dt, p, ti, k);
+            }
+            self.check_death(u, Some(part));
+        }
+        let name = self.s.templates[self.units[u].template].scaled.name.clone();
+        let before = self.out.trace.len();
+        self.trace(|| format!("{source} hits {name} ({part:?}): {n} pellet(s), {dealt:.0} damage"));
+        if self.out.trace.len() > before && mark < before {
+            let line = self.out.trace.pop().expect("just pushed");
+            self.out.trace.insert(mark, line);
+        }
+    }
+
+    fn land(&mut self, l: Landing) {
+        let alive = self.units[l.unit].alive;
+        if alive {
+            let p = self.profile(l.attack, l.unit, l.part);
+            let main = l.attack == self.current_attack();
+            let source = if main { "direct".to_string() } else { p.attack_name.clone() };
+            self.hit(l.unit, &p, l.falloff, l.part, &source, main);
+            self.fire_trigger(Trigger::Hit);
+            if l.part == Part::Head {
+                self.fire_trigger(Trigger::HeadHit);
+            }
+            // Normal-form hits charge the Incarnon form.
+            if self.s.normal_attack.is_some() && !self.player.incarnon_form {
+                if let Some(g) = self.s.weapon.incarnon_charge_gain.as_ref().map(|g| g.value) {
+                    let max = self.incarnon_max();
+                    self.player.charges = (self.player.charges + g).min(max);
+                }
+            }
+        }
+        // Explosions that follow the hit.
+        if let Some(children) = self.s.children.get(&l.attack).cloned() {
+            let center = self.pos(l.unit);
+            for c in children {
+                let probe = self.profile(c, l.unit, Part::Body);
+                let radius = probe.timing.range.unwrap_or(0.0);
+                let falloff = probe.timing.falloff.clone();
+                for v in self.alive_units() {
+                    let d = dist(self.pos(v), center);
+                    if v != l.unit && d > radius + HIT_RADIUS {
+                        continue;
+                    }
+                    let k = falloff_factor(&falloff, d);
+                    if k < 1.0 {
+                        self.rules.add("aoe.falloff");
+                        self.rules.add("aoe.falloff_status");
+                    }
+                    let p = self.profile(c, v, Part::Body);
+                    self.rules.add("body.aoe");
+                    let name = p.attack_name.clone();
+                    self.hit(v, &p, k, Part::Body, &name, false);
+                }
+            }
+        }
+    }
+
+    fn incarnon_max(&self) -> f64 {
+        self.s.weapon.attacks[self.s.main_attack].incarnon_charges.as_ref().map(|c| c.value).unwrap_or(0.0)
+    }
+
+    // ------------------------------------------------------------ the player
+
+    fn nearest_target(&self) -> Option<usize> {
+        let mut best: Option<(usize, f64)> = None;
+        for u in 0..self.units.len() {
+            if !self.units[u].alive {
+                continue;
+            }
+            let d = dist(self.pos(u), (0.0, 0.0));
+            if best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((u, d));
+            }
+        }
+        best.map(|(u, _)| u)
+    }
+
+    fn player_step(&mut self) {
+        let t = self.t;
+        let real = self.s.realism.clone();
+        if self.player.reloading {
+            self.player.reloading = false;
+            self.finish_reload();
+            self.fire_trigger(Trigger::Reload);
+        }
+        if real.downtime > 0.0 && self.player.fire_accum >= DOWNTIME_PERIOD {
+            let pause = DOWNTIME_PERIOD * real.downtime / (1.0 - real.downtime).max(0.05);
+            self.player.fire_accum = 0.0;
+            self.trace(|| format!("downtime {pause:.2} s"));
+            self.push(t + pause, EvKind::Player);
+            return;
+        }
+        // Target.
+        let current = self.player.target.filter(|&u| self.units[u].alive);
+        let tgt = match current.or_else(|| self.nearest_target()) {
+            Some(u) => u,
+            None => {
+                self.player.idle = true;
+                return;
+            }
+        };
+        self.rules.add("sim.targeting");
+        if self.player.retarget && current.is_none() && real.retarget_delay > 0.0 {
+            self.player.retarget = false;
+            self.player.target = Some(tgt);
+            self.push(t + real.retarget_delay, EvKind::Player);
+            return;
+        }
+        self.player.retarget = false;
+        self.player.target = Some(tgt);
+
+        // Form and ammo.
+        if self.s.normal_attack.is_some() {
+            self.rules.add("timing.incarnon");
+            if self.player.incarnon_form && self.player.charges < 1.0 {
+                self.player.incarnon_form = false;
+                self.player.burst_left = 0;
+                self.trace(|| "Incarnon charges spent; normal form".into());
+            } else if !self.player.incarnon_form
+                && self.player.charges >= self.incarnon_max()
+                && self.incarnon_max() > 0.0
+            {
+                self.player.incarnon_form = true;
+                self.player.burst_left = 0;
+                self.trace(|| "transform to Incarnon form".into());
+                self.push(t + INCARNON_TRANSFORM, EvKind::Player);
+                return;
+            }
+        }
+        let attack = self.current_attack();
+        let p = self.profile(attack, tgt, Part::Body);
+        let tm = p.timing.clone();
+        let fr = tm.fire_rate.max(0.01);
+        let cost = if tm.ammo_cost > 0.0 { tm.ammo_cost } else { 1.0 };
+        let incarnon_form = self.s.normal_attack.is_some() && self.player.incarnon_form;
+        if !incarnon_form && tm.magazine.is_some() && self.player.mag + 1e-9 < cost {
+            self.start_reload(&tm, fr);
+            return;
+        }
+
+        // Fire.
+        let (fire_delay, next) = self.intervals(&tm, fr);
+        if incarnon_form {
+            self.player.charges -= 1.0;
+        } else if tm.magazine.is_some() {
+            self.player.mag -= cost;
+            self.rules.add("timing.ammo_cost");
+        }
+        self.out.rounds_used += if incarnon_form { 0.0 } else { cost };
+        self.player.first_shot.get_or_insert(t);
+        self.player.spool += 1;
+        self.player.fire_accum += next;
+        self.fire(attack, tgt, t + fire_delay, &tm);
+        self.push(t + next, EvKind::Player);
+    }
+
+    /// (delay until the shot leaves, time until the next decision).
+    fn intervals(&mut self, tm: &Timing, fr: f64) -> (f64, f64) {
+        let trigger = tm.trigger.clone().unwrap_or(TriggerType::Auto);
+        if let Some(c) = tm.charge_time {
+            return (c, c + 1.0 / fr);
+        }
+        match trigger {
+            TriggerType::Burst | TriggerType::AutoBurst | TriggerType::MagBurst => {
+                self.rules.add("timing.burst");
+                let count = if trigger == TriggerType::MagBurst {
+                    tm.magazine.unwrap_or(1.0)
+                } else {
+                    tm.burst_count.unwrap_or(1.0)
+                };
+                if self.player.burst_left == 0 {
+                    self.player.burst_left = count.max(1.0) as u32;
+                }
+                self.player.burst_left -= 1;
+                if self.player.burst_left > 0 {
+                    self.rules.add("timing.burst_delay_unmodded");
+                    (0.0, tm.burst_delay.unwrap_or(1.0 / fr))
+                } else {
+                    (0.0, 1.0 / fr)
+                }
+            }
+            TriggerType::Semi => (0.0, 1.0 / fr.min(self.s.realism.max_semi_rate)),
+            TriggerType::AutoSpool => {
+                let n = tm.spool.unwrap_or(0.0);
+                let ramp = if n > 0.0 {
+                    self.rules.add("timing.spool");
+                    0.5 + 0.5 * (f64::from(self.player.spool) / n).min(1.0)
+                } else {
+                    1.0
+                };
+                (0.0, 1.0 / (fr * ramp))
+            }
+            _ => (0.0, 1.0 / fr),
+        }
+    }
+
+    fn battery(tm: &Timing) -> Option<(f64, f64)> {
+        match &tm.reload_style {
+            Some(ReloadStyle::Regen { rate: Some(rate), delay }) if *rate > 0.0 => Some((*rate, delay.unwrap_or(0.0))),
+            _ => None,
+        }
+    }
+
+    fn start_reload(&mut self, tm: &Timing, fr: f64) {
+        let t = self.t;
+        let battery = Self::battery(tm);
+        let time = match battery {
+            Some((rate, delay)) => {
+                self.rules.add("timing.battery");
+                let d = (delay / (1.0 + tm.reload_speed_bonus).max(0.01)).max(0.5);
+                d + tm.magazine.unwrap_or(1.0) / rate
+            }
+            None => {
+                if self.player.reserve <= 0.0 {
+                    self.player.out_of_ammo = true;
+                    self.out.out_of_ammo_at.get_or_insert(t);
+                    self.trace(|| "out of ammo".into());
+                    return;
+                }
+                self.rules.add("timing.reload");
+                tm.reload_time.unwrap_or(1.0)
+            }
+        };
+        let delay = if battery.is_some() || !self.s.realism.manual_reload {
+            self.rules.add("timing.reload_delay");
+            1.0 / fr
+        } else {
+            0.0
+        };
+        self.player.reloading = true;
+        self.player.burst_left = 0;
+        self.player.spool = 0;
+        self.player.first_reload.get_or_insert(t);
+        self.out.reloads += 1;
+        self.trace(|| format!("reload {:.3} s", delay + time));
+        self.push(t + delay + time, EvKind::Player);
+    }
+
+    fn finish_reload(&mut self) {
+        let p = self.profile_any();
+        let tm = &p.timing;
+        let cap = tm.magazine.unwrap_or(0.0);
+        if Self::battery(tm).is_some() {
+            self.player.mag = cap;
+            return;
+        }
+        let take = (cap - self.player.mag).max(0.0).min(self.player.reserve);
+        self.player.mag += take;
+        self.player.reserve -= take;
+    }
+
+    fn fire(&mut self, attack: usize, tgt: usize, t_fire: f64, tm: &Timing) {
+        self.out.shots += 1;
+        let saved = self.t;
+        self.t = t_fire;
+        let tp = self.pos(tgt);
+        let d = dist(tp, (0.0, 0.0));
+        self.rules.add("realism.accuracy_range");
+        self.rules.add("realism.presets");
+        if !self.rng.chance(self.s.realism.hit_chance(d)) {
+            self.out.misses += 1;
+            self.trace(|| "miss".into());
+            self.t = saved;
+            return;
+        }
+        let tpl = &self.s.templates[self.units[tgt].template];
+        let aoe = self.s.weapon.attacks[attack].shot_type.as_ref().is_some_and(|s| s.value == ShotType::AoE);
+        let part = if !aoe && tpl.scaled.head_multiplier.is_some() && self.rng.chance(self.s.realism.headshot_rate) {
+            Part::Head
+        } else {
+            Part::Body
+        };
+        let mut targets = vec![(tgt, part, d)];
+        // Punch through: bodies on the line behind the target.
+        let pierce = (tm.punch_through / PUNCH_PER_BODY + 1e-9).floor() as usize;
+        if pierce > 0 && d > 0.0 {
+            self.rules.add("punch_through.bodies");
+            self.rules.add("sim.hit_radius");
+            let dir = (tp.0 / d, tp.1 / d);
+            let mut behind: Vec<(usize, f64)> = self
+                .alive_units()
+                .into_iter()
+                .filter(|&v| v != tgt)
+                .filter_map(|v| {
+                    let p = self.pos(v);
+                    let along = p.0 * dir.0 + p.1 * dir.1;
+                    let off = (p.0 * dir.1 - p.1 * dir.0).abs();
+                    (along > d && off <= HIT_RADIUS).then_some((v, along))
+                })
+                .collect();
+            behind.sort_by(|a, b| a.1.total_cmp(&b.1));
+            for (v, along) in behind.into_iter().take(pierce) {
+                targets.push((v, Part::Body, along));
+            }
+        }
+        let name = self.s.templates[self.units[tgt].template].scaled.name.clone();
+        self.trace(|| format!("fire at {name} ({d:.1} m)"));
+        for (u, part, dd) in targets {
+            let k = falloff_factor(&tm.falloff, dd);
+            if k < 1.0 {
+                self.rules.add("aoe.falloff");
+            }
+            let travel = tm.projectile_speed.filter(|v| *v > 0.0).map(|v| dd / v).unwrap_or(0.0);
+            self.push(t_fire + travel, EvKind::Land(Landing { attack, unit: u, part, falloff: k }));
+        }
+        self.t = saved;
+    }
+
+    // ------------------------------------------------------------ waves
+
+    fn spawn(&mut self, wave: u32) {
+        let sc = &self.s.scenario;
+        let dummy = sc.kind == ScenarioKind::Dummy;
+        for (ti, tpl) in self.s.templates.iter().enumerate() {
+            let count = if dummy { 1 } else { tpl.count };
+            for _ in 0..count {
+                let (ox, oy) = if sc.spread > 0.0 {
+                    let a = self.rng.f64() * std::f64::consts::TAU;
+                    let r = sc.spread * self.rng.f64().sqrt();
+                    (r * a.cos(), r * a.sin())
+                } else {
+                    (0.0, 0.0)
+                };
+                let moving = sc.moving && !dummy;
+                if moving {
+                    self.rules.add("enemy.movement");
+                }
+                let (speed, stop) = match (moving, tpl.melee) {
+                    (false, _) => (0.0, 0.0),
+                    (true, true) => (6.0, 2.0),
+                    (true, false) => (4.0, 12.0),
+                };
+                self.units.push(Unit {
+                    template: ti,
+                    spawn_t: self.t,
+                    pos0: (sc.distance + ox, oy),
+                    speed,
+                    stop,
+                    health: if dummy { f64::INFINITY } else { tpl.scaled.health },
+                    shield: if dummy { 0.0 } else { tpl.scaled.shield },
+                    overguard: if dummy { 0.0 } else { tpl.scaled.overguard },
+                    alive: true,
+                    dummy,
+                    death_t: 0.0,
+                    death_pos: (0.0, 0.0),
+                    timed: BTreeMap::new(),
+                    dots: BTreeMap::new(),
+                    heat: None,
+                    strip: Strip::default(),
+                    blast: Vec::new(),
+                });
+            }
+            if dummy {
+                break;
+            }
+        }
+        self.waves_spawned = wave + 1;
+        let n = self.units.iter().filter(|u| u.alive).count();
+        self.trace(|| format!("wave {} spawns ({n} alive)", wave + 1));
+        if let Some(iv) = sc.wave_interval {
+            if self.waves_spawned < self.total_waves() {
+                self.push(self.t + iv, EvKind::Spawn(wave + 1));
+            }
+        }
+        if self.player.idle {
+            self.player.idle = false;
+            self.push(self.t, EvKind::Player);
+        }
+    }
+
+    // ------------------------------------------------------------ ticks
+
+    fn dot_tick(&mut self, id: usize) {
+        let d = self.dots[id].clone();
+        if d.left == 0 {
+            return;
+        }
+        let host_alive = self.units[d.host].alive;
+        let finish = |r: &mut Run, id: usize| {
+            r.dots[id].left = 0;
+            if let Some(n) = r.units[d.host].dots.get_mut(&d.kind) {
+                *n = n.saturating_sub(1);
+            }
+        };
+        match d.kind {
+            DamageType::Gas => {
+                self.rules.add("gas.cloud_position");
+                let stacks = self.units[d.host].dots.get(&DamageType::Gas).copied().unwrap_or(1);
+                let radius = gas_radius(stacks);
+                let center = self.pos(d.host);
+                for v in self.alive_units() {
+                    if dist(self.pos(v), center) <= radius + HIT_RADIUS {
+                        let l = self.defend(v, &d.tick_type, d.raw);
+                        self.apply(v, &l, "Gas");
+                        self.check_death(v, None);
+                    }
+                }
+            }
+            DamageType::Electricity => {
+                if !host_alive {
+                    self.rules.add("electricity.stops_on_death");
+                    finish(self, id);
+                    return;
+                }
+                self.rules.add("electricity.chain");
+                let center = self.pos(d.host);
+                for v in self.alive_units() {
+                    if dist(self.pos(v), center) <= 3.0 + HIT_RADIUS {
+                        let l = self.defend(v, &d.tick_type, d.raw);
+                        self.apply(v, &l, "Electricity");
+                        self.check_death(v, None);
+                    }
+                }
+            }
+            _ => {
+                if !host_alive {
+                    finish(self, id);
+                    return;
+                }
+                let l = self.defend(d.host, &d.tick_type, d.raw);
+                let src = d.kind.to_string();
+                self.apply(d.host, &l, &src);
+                self.check_death(d.host, None);
+            }
+        }
+        self.dots[id].left -= 1;
+        if self.dots[id].left == 0 {
+            finish(self, id);
+        } else {
+            self.push(self.t + 1.0, EvKind::DotTick(id));
+        }
+    }
+
+    fn heat_tick(&mut self, u: usize) {
+        let Some(h) = self.units[u].heat.clone() else {
+            return;
+        };
+        if !self.units[u].alive {
+            self.units[u].heat = None;
+            return;
+        }
+        let l = self.defend(u, &DamageType::Heat, h.raw);
+        self.apply(u, &l, "Heat");
+        self.check_death(u, None);
+        if self.t + 1.0 <= h.end + 1e-9 {
+            self.push(self.t + 1.0, EvKind::HeatTick(u));
+        } else {
+            // Heat ends: armor starts coming back.
+            let steps = self.strip_steps(u);
+            let un = &mut self.units[u];
+            un.heat = None;
+            un.strip.ended = Some(self.t);
+            un.strip.steps_at_end = steps;
+        }
+    }
+
+    fn blast_fuse(&mut self, u: usize, id: u64) {
+        let Some(i) = self.units[u].blast.iter().position(|(b, _)| *b == id) else {
+            return;
+        };
+        let (_, h) = self.units[u].blast.remove(i);
+        let e = f64::from((0.3f32 * h as f32).max(1.0));
+        let l = self.defend(u, &DamageType::Blast, e);
+        self.apply(u, &l, "Blast");
+        self.check_death(u, None);
+    }
+
+    // ------------------------------------------------------------ main loop
+
+    pub fn run(mut self) -> RunResult {
+        let p0 = {
+            self.spawn(0);
+            let attack = self.current_attack();
+            self.profile(attack, 0, Part::Body)
+        };
+        let tm = &p0.timing;
+        self.player.mag = tm.magazine.unwrap_or(0.0);
+        self.player.reserve = tm.ammo_max.unwrap_or(f64::INFINITY);
+        self.player.charges = self.incarnon_max();
+        self.push(0.0, EvKind::Player);
+        self.push(self.s.scenario.duration, EvKind::End);
+        while let Some(ev) = self.queue.pop() {
+            if self.ended {
+                break;
+            }
+            self.t = ev.t;
+            match ev.kind {
+                EvKind::Player => self.player_step(),
+                EvKind::Spawn(w) => self.spawn(w),
+                EvKind::Land(l) => self.land(l),
+                EvKind::DotTick(id) => self.dot_tick(id),
+                EvKind::HeatTick(u) => self.heat_tick(u),
+                EvKind::BlastFuse { unit, id } => self.blast_fuse(unit, id),
+                EvKind::End => self.ended = true,
+            }
+        }
+        self.finish()
+    }
+
+    fn finish(mut self) -> RunResult {
+        let end = self.t;
+        let o = &mut self.out;
+        o.end_time = end;
+        o.first_shot = self.player.first_shot;
+        let start = self.player.first_shot.unwrap_or(0.0);
+        let burst_end = self.player.first_reload.unwrap_or(end);
+        let burst_damage = o.burst_dps;
+        o.burst_dps = if burst_end > start { burst_damage / (burst_end - start) } else { 0.0 };
+        o.sustained_dps = if end > start { o.total_damage / (end - start) } else { 0.0 };
+        o.kills_per_minute = if end > 0.0 { f64::from(o.kills) * 60.0 / end } else { 0.0 };
+        for (i, spec) in self.s.trackers.iter().enumerate() {
+            let tr = &self.trackers[i];
+            let covered = tr.covered - (tr.covered_until - end).max(0.0);
+            o.buff_uptime.insert(spec.mod_name.clone(), if end > 0.0 { (covered / end).clamp(0.0, 1.0) } else { 0.0 });
+        }
+        o.rules = self.rules.ids().collect();
+        self.out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heat_strip_steps() {
+        let s: Vec<f64> = (0..=4).map(|n| (heat_strip_fraction(n) * 1000.0).round() / 10.0).collect();
+        assert_eq!(s, vec![0.0, 15.9, 29.3, 40.5, 50.0]);
+        assert_eq!(heat_strip_fraction(9), 0.5);
+    }
+
+    #[test]
+    fn gas_radius_grows_to_six() {
+        assert_eq!(gas_radius(1), 3.0);
+        assert!((gas_radius(4) - 3.9).abs() < 1e-9);
+        assert_eq!(gas_radius(11), 6.0);
+    }
+
+    #[test]
+    fn falloff_is_linear() {
+        let f = Some(Falloff { start: 10.0, end: 20.0, reduction: 0.6 });
+        assert_eq!(falloff_factor(&f, 5.0), 1.0);
+        assert!((falloff_factor(&f, 15.0) - 0.7).abs() < 1e-12);
+        assert!((falloff_factor(&f, 40.0) - 0.4).abs() < 1e-12);
+    }
+
+    #[test]
+    fn triggers_parse() {
+        assert_eq!(Trigger::parse("On Kill"), Some(Trigger::Kill));
+        assert_eq!(Trigger::parse("On Weak Point hits with Primary Fire"), Some(Trigger::HeadHit));
+        assert_eq!(Trigger::parse("On Melee Kill"), None);
+    }
+
+    #[test]
+    fn events_pop_in_time_then_schedule_order() {
+        let mut h = BinaryHeap::new();
+        h.push(Ev { t: 2.0, seq: 1, kind: EvKind::End });
+        h.push(Ev { t: 1.0, seq: 3, kind: EvKind::End });
+        h.push(Ev { t: 1.0, seq: 2, kind: EvKind::End });
+        let order: Vec<(f64, u64)> = std::iter::from_fn(|| h.pop().map(|e| (e.t, e.seq))).collect();
+        assert_eq!(order, vec![(1.0, 2), (1.0, 3), (2.0, 1)]);
+    }
+}

@@ -1,0 +1,134 @@
+//! Turns a build's names into data: the weapon, the attack, and each mod's
+//! stats at its rank. Lookups go through [`Catalog`] so the engine stays
+//! free of I/O; the store implements it.
+
+use crate::build::{AttackRef, Build, BuildMod};
+use crate::calc::ResolvedMod;
+use wf_core::modtext::parse_rank;
+use wf_core::{Attack, AttackForm, Mod, Weapon, WeaponSlot};
+
+pub trait Catalog {
+    /// Weapons with this name or uniqueName (case-insensitive).
+    fn weapons(&self, name: &str) -> Vec<Weapon>;
+    /// Mods with this name or uniqueName (case-insensitive).
+    fn mods(&self, name: &str) -> Vec<Mod>;
+}
+
+#[derive(Debug, Clone)]
+pub struct Resolved {
+    pub weapon: Weapon,
+    pub attack_index: usize,
+    pub mods: Vec<ResolvedMod>,
+    pub notes: Vec<String>,
+}
+
+impl Resolved {
+    pub fn attack(&self) -> &Attack {
+        &self.weapon.attacks[self.attack_index]
+    }
+}
+
+pub fn resolve(catalog: &dyn Catalog, build: &Build) -> Result<Resolved, String> {
+    let mut notes = Vec::new();
+    let mut weapons = catalog.weapons(&build.weapon);
+    if weapons.is_empty() {
+        return Err(format!("no weapon named {:?}", build.weapon));
+    }
+    if weapons.len() > 1 {
+        notes.push(format!("{} weapons named {:?}; using {}", weapons.len(), build.weapon, weapons[0].id));
+    }
+    let weapon = weapons.remove(0);
+    let attack_index = pick_attack(&weapon, build)?;
+    let mut mods = Vec::new();
+    for m in &build.mods {
+        mods.push(match m {
+            BuildMod::Named { name, rank } => {
+                let candidates = catalog.mods(name);
+                let chosen = pick_mod(&weapon, candidates).ok_or_else(|| format!("no mod named {name:?}"))?;
+                let max = chosen.ranks.len().saturating_sub(1) as u32;
+                let r = rank.unwrap_or(max);
+                if r > max {
+                    notes.push(format!("{} has max rank {max}; using {max}", chosen.name));
+                }
+                let r = r.min(max);
+                let raw = chosen.ranks.get(r as usize).map(|x| x.raw.clone()).unwrap_or_default();
+                ResolvedMod { name: chosen.name.clone(), rank: Some(r), stats: parse_rank(&raw) }
+            }
+            BuildMod::Custom { custom } => {
+                ResolvedMod { name: custom.name.clone(), rank: None, stats: parse_rank(&custom.lines) }
+            }
+        });
+    }
+    Ok(Resolved { weapon, attack_index, mods, notes })
+}
+
+fn pick_attack(weapon: &Weapon, build: &Build) -> Result<usize, String> {
+    let form = if build.incarnon { AttackForm::Incarnon } else { AttackForm::Normal };
+    let in_form: Vec<usize> = (0..weapon.attacks.len()).filter(|&i| weapon.attacks[i].form == form).collect();
+    if in_form.is_empty() {
+        return Err(format!("{} has no {:?} attacks", weapon.name, form));
+    }
+    match &build.attack {
+        None => Ok(in_form[0]),
+        Some(AttackRef::Index(i)) => in_form
+            .get(*i as usize)
+            .copied()
+            .ok_or_else(|| format!("{} has {} attacks; index {i} is out of range", weapon.name, in_form.len())),
+        Some(AttackRef::Name(n)) => {
+            let n = n.to_ascii_lowercase();
+            in_form
+                .iter()
+                .copied()
+                .find(|&i| weapon.attacks[i].name.to_ascii_lowercase() == n)
+                .or_else(|| in_form.iter().copied().find(|&i| weapon.attacks[i].name.to_ascii_lowercase().contains(&n)))
+                .ok_or_else(|| {
+                    let names: Vec<&str> = in_form.iter().map(|&i| weapon.attacks[i].name.as_str()).collect();
+                    format!("no attack {n:?} on {}; attacks: {}", weapon.name, names.join(", "))
+                })
+        }
+    }
+}
+
+fn slot_mod_type(slot: &WeaponSlot) -> Option<&'static str> {
+    Some(match slot {
+        WeaponSlot::Primary => "PRIMARY",
+        WeaponSlot::Secondary => "SECONDARY",
+        WeaponSlot::Melee => "MELEE",
+        WeaponSlot::ArchGun => "ARCH-GUN",
+        WeaponSlot::ArchMelee => "ARCH-MELEE",
+        _ => return None,
+    })
+}
+
+/// Among mods sharing a name, picks the one a player would equip on this
+/// weapon: the right slot type, not Flawed, not a beginner/expert copy.
+pub fn pick_mod(weapon: &Weapon, mut candidates: Vec<Mod>) -> Option<Mod> {
+    if let Some(t) = slot_mod_type(&weapon.slot) {
+        let fits: Vec<Mod> = candidates
+            .iter()
+            .filter(|m| m.mod_type.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(t)))
+            .cloned()
+            .collect();
+        if !fits.is_empty() {
+            candidates = fits;
+        }
+    }
+    let class = weapon.class.as_ref().map(|c| c.value.to_ascii_lowercase());
+    let score = |m: &Mod| {
+        let id = m.id.as_str();
+        let mut s = 0;
+        if !m.is_flawed {
+            s += 4;
+        }
+        if !(id.contains("/Beginner/") || id.contains("/Intermediate/") || id.contains("/Expert/")) {
+            s += 2;
+        }
+        if let Some(c) = m.compat_name.as_deref().map(str::to_ascii_lowercase) {
+            if Some(&c) == class.as_ref() || c == weapon.name.to_ascii_lowercase() {
+                s += 1;
+            }
+        }
+        s
+    };
+    candidates.into_iter().enumerate().max_by_key(|(i, m)| (score(m), std::cmp::Reverse(*i))).map(|(_, m)| m)
+}

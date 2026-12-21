@@ -11,12 +11,13 @@ use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::path::Path;
 use wf_core::{
-    total_damage, AttackForm, Conflict, DataVersion, EntityKind, FieldProvenance, ItemId, Mod, ReloadStyle,
+    total_damage, AttackForm, Conflict, DataVersion, Enemy, EntityKind, FieldProvenance, ItemId, Mod, ReloadStyle,
     SourceKind, SourceRef, Warframe, Weapon,
 };
 
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 const SCHEMA_V1: &str = include_str!("schema.sql");
+const SCHEMA_V2: &str = include_str!("schema_v2.sql");
 
 pub const WIKI_ATTRIBUTION: &str = "Weapon, mod and Warframe data from the WARFRAME Wiki \
 (wiki.warframe.com) data modules, by its contributors, licensed CC BY-SA. \
@@ -40,6 +41,7 @@ pub struct ImportBatch {
     pub weapons: Vec<Weapon>,
     pub mods: Vec<Mod>,
     pub warframes: Vec<Warframe>,
+    pub enemies: Vec<Enemy>,
     pub provenance: Vec<FieldProvenance>,
     pub conflicts: Vec<Conflict>,
     pub source_records: Vec<SourceRecord>,
@@ -53,6 +55,7 @@ pub struct Counts {
     pub attacks: i64,
     pub mods: i64,
     pub warframes: i64,
+    pub enemies: i64,
     pub conflicts: i64,
     pub provenance: i64,
 }
@@ -72,8 +75,7 @@ impl Store {
                 std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
             }
         }
-        let conn = Connection::open(path.as_ref())
-            .with_context(|| format!("opening {}", path.as_ref().display()))?;
+        let conn = Connection::open(path.as_ref()).with_context(|| format!("opening {}", path.as_ref().display()))?;
         Self::init(conn)
     }
 
@@ -91,19 +93,24 @@ impl Store {
 
     fn migrate(&mut self) -> Result<()> {
         let v: i32 = self.conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        match v {
-            0 => {
-                let tx = self.conn.transaction()?;
-                tx.execute_batch(SCHEMA_V1)?;
-                tx.execute(
-                    "INSERT INTO attribution(source, text, url) VALUES ('wiki', ?1, 'https://wiki.warframe.com')",
-                    params![WIKI_ATTRIBUTION],
-                )?;
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-                tx.commit()?;
-            }
-            SCHEMA_VERSION => {}
-            other => bail!("database schema version {other} is newer than this build ({SCHEMA_VERSION})"),
+        if v > SCHEMA_VERSION {
+            bail!("database schema version {v} is newer than this build ({SCHEMA_VERSION})");
+        }
+        if v < 1 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(SCHEMA_V1)?;
+            tx.execute(
+                "INSERT INTO attribution(source, text, url) VALUES ('wiki', ?1, 'https://wiki.warframe.com')",
+                params![WIKI_ATTRIBUTION],
+            )?;
+            tx.pragma_update(None, "user_version", 1)?;
+            tx.commit()?;
+        }
+        if v < 2 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(SCHEMA_V2)?;
+            tx.pragma_update(None, "user_version", 2)?;
+            tx.commit()?;
         }
         Ok(())
     }
@@ -174,7 +181,7 @@ impl Store {
 
         tx.execute_batch(
             "DELETE FROM attacks; DELETE FROM mod_stats; DELETE FROM weapons; DELETE FROM mods;
-             DELETE FROM warframes; DELETE FROM field_provenance; DELETE FROM conflicts;
+             DELETE FROM warframes; DELETE FROM enemies; DELETE FROM field_provenance; DELETE FROM conflicts;
              DELETE FROM source_records;",
         )?;
 
@@ -296,6 +303,26 @@ impl Store {
                     serde_json::to_string(x)?
                 ])
                 .with_context(|| format!("warframe {}", x.id))?;
+            }
+
+            let mut e = tx.prepare(
+                "INSERT INTO enemies(id, name, faction, kind, base_level, health, shield, armor, data_version, record)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            )?;
+            for x in &batch.enemies {
+                e.execute(params![
+                    x.id.as_str(),
+                    x.name,
+                    x.faction,
+                    x.kind,
+                    x.base_level.value,
+                    x.health.value,
+                    x.shield.as_ref().map(|v| v.value),
+                    x.armor.as_ref().map(|v| v.value),
+                    dv,
+                    serde_json::to_string(x)?
+                ])
+                .with_context(|| format!("enemy {}", x.id))?;
             }
 
             let mut p = tx.prepare(
@@ -423,6 +450,18 @@ impl Store {
         self.records("SELECT record FROM warframes WHERE name = ?1 COLLATE NOCASE ORDER BY id", name)
     }
 
+    pub fn enemy(&self, id: &ItemId) -> Result<Option<Enemy>> {
+        Ok(self.records("SELECT record FROM enemies WHERE id = ?1", id.as_str())?.pop())
+    }
+
+    pub fn enemies_named(&self, name: &str) -> Result<Vec<Enemy>> {
+        self.records("SELECT record FROM enemies WHERE name = ?1 COLLATE NOCASE ORDER BY id", name)
+    }
+
+    pub fn enemies_in_faction(&self, faction: &str) -> Result<Vec<Enemy>> {
+        self.records("SELECT record FROM enemies WHERE faction = ?1 COLLATE NOCASE ORDER BY name", faction)
+    }
+
     pub fn provenance(&self, id: &ItemId) -> Result<Vec<FieldProvenance>> {
         let mut stmt = self.conn.prepare(
             "SELECT entity_kind, field, source, locator, value_json FROM field_provenance
@@ -471,12 +510,15 @@ impl Store {
     }
 
     pub fn counts(&self) -> Result<Counts> {
-        let q = |t: &str| -> Result<i64> { Ok(self.conn.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))?) };
+        let q = |t: &str| -> Result<i64> {
+            Ok(self.conn.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))?)
+        };
         Ok(Counts {
             weapons: q("weapons")?,
             attacks: q("attacks")?,
             mods: q("mods")?,
             warframes: q("warframes")?,
+            enemies: q("enemies")?,
             conflicts: q("conflicts")?,
             provenance: q("field_provenance")?,
         })
@@ -492,6 +534,7 @@ fn parse_entity_kind(s: &str) -> Result<EntityKind> {
         "weapon" => EntityKind::Weapon,
         "mod" => EntityKind::Mod,
         "warframe" => EntityKind::Warframe,
+        "enemy" => EntityKind::Enemy,
         _ => bail!("unknown entity kind {s:?}"),
     })
 }
@@ -583,7 +626,10 @@ mod tests {
         assert_eq!(store.weapon(&w.id).unwrap().unwrap(), w);
         assert_eq!(store.weapons_named("braton").unwrap().len(), 1);
         assert_eq!(store.provenance(&w.id).unwrap()[0].chosen.locator, "ExportWeapons_en.json!00_x");
-        assert_eq!(store.sync_hash(SourceKind::PublicExport, "ExportWeapons_en.json").unwrap().as_deref(), Some("00_x"));
+        assert_eq!(
+            store.sync_hash(SourceKind::PublicExport, "ExportWeapons_en.json").unwrap().as_deref(),
+            Some("00_x")
+        );
 
         // A second import replaces the merged layer instead of appending.
         let dv2 = store.write_import(&batch).unwrap();

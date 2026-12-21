@@ -1,0 +1,211 @@
+//! The combat simulator (Milestone 3): a build fires at real, level-scaled
+//! enemies event by event, many times with random rolls, and the results
+//! come back as medians with a 10–90% range.
+//!
+//! Damage per hit comes from the hit calculator (`wf_engine::calculate`),
+//! re-run whenever the target's state or the build's triggered stacks
+//! change. Every rule used, from both layers, is listed in the report.
+
+pub mod fight;
+pub mod profile;
+pub mod report;
+pub mod rng;
+pub mod scaling;
+pub mod scenario;
+
+pub use fight::{RunResult, TraceLine};
+pub use report::{SimReport, Spread};
+pub use scenario::{Preset, Realism, RealismInput, Scenario, ScenarioKind, Spawn};
+
+use fight::{Run, Setup, Template, TrackerSpec, Trigger};
+use rayon::prelude::*;
+use std::collections::BTreeMap;
+use wf_core::{AttackForm, Enemy};
+use wf_engine::rules::RulesUsed;
+use wf_engine::{condition, resolve, Build, Catalog, Resolved};
+
+/// Looks up enemies by name.
+pub trait EnemyCatalog {
+    fn enemies(&self, name: &str) -> Vec<Enemy>;
+}
+
+#[derive(Debug, Clone)]
+pub struct SimOptions {
+    pub runs: u32,
+    pub seed: u64,
+    /// Seconds of run 0 to keep as an event log.
+    pub trace_seconds: f64,
+    pub realism: Realism,
+}
+
+impl Default for SimOptions {
+    fn default() -> Self {
+        SimOptions { runs: 200, seed: 1, trace_seconds: 0.0, realism: Realism::default() }
+    }
+}
+
+/// Resolves the build and enemies, then simulates.
+pub fn simulate(
+    catalog: &dyn Catalog,
+    enemies: &dyn EnemyCatalog,
+    build: &Build,
+    scenario: &Scenario,
+    opts: &SimOptions,
+) -> Result<SimReport, String> {
+    let resolved = resolve(catalog, build)?;
+    let mut units = Vec::new();
+    let mut notes = resolved.notes.clone();
+    for s in &scenario.enemies {
+        let mut found = enemies.enemies(&s.unit);
+        if found.is_empty() {
+            return Err(format!("no enemy named {:?}", s.unit));
+        }
+        if found.len() > 1 {
+            notes.push(format!("{} enemies named {:?}; using {}", found.len(), s.unit, found[0].id));
+        }
+        units.push(found.remove(0));
+    }
+    let mut report = simulate_resolved(&resolved, build, &units, scenario, opts)?;
+    report.notes.splice(0..0, notes);
+    Ok(report)
+}
+
+/// Simulates with the weapon, mods and enemies already looked up; `units`
+/// matches `scenario.enemies` one to one.
+pub fn simulate_resolved(
+    resolved: &Resolved,
+    build: &Build,
+    units: &[Enemy],
+    scenario: &Scenario,
+    opts: &SimOptions,
+) -> Result<SimReport, String> {
+    if scenario.enemies.is_empty() || units.len() != scenario.enemies.len() {
+        return Err("the scenario needs at least one enemy, each found in the data".into());
+    }
+    let mut rules = RulesUsed::default();
+    let mut notes = Vec::new();
+    let templates: Vec<Template> = scenario
+        .enemies
+        .iter()
+        .zip(units)
+        .map(|(s, e)| {
+            let kind = e.kind.as_deref().unwrap_or("").to_ascii_lowercase();
+            Template {
+                scaled: scaling::scale(e, scenario.level, s.eximus, scenario.steel_path, &mut rules),
+                melee: kind.contains("melee"),
+                boss: kind.contains("boss"),
+                count: s.count.max(1),
+            }
+        })
+        .collect();
+
+    let weapon = resolved.weapon.clone();
+    let main_attack = resolved.attack_index;
+    let normal_attack = if build.incarnon {
+        let n = weapon.attacks.iter().position(|a| a.form == AttackForm::Normal);
+        if n.is_none() {
+            notes.push("no normal-form attack to fall back on; Incarnon form only".into());
+        }
+        n
+    } else {
+        None
+    };
+    let mut children: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, a) in weapon.attacks.iter().enumerate() {
+        if let Some(p) = a.parent {
+            if let Some(pi) = weapon.attacks.iter().position(|x| x.index == p) {
+                children.entry(pi).or_default().push(i);
+            }
+        }
+    }
+
+    // Mods whose stacks the fight drives.
+    let mut trackers = Vec::new();
+    let mut aiming_mods = Vec::new();
+    for m in &resolved.mods {
+        let mut tracked = false;
+        for s in &m.stats {
+            let c = condition::parse(s);
+            let Some(trig) = c.trigger.as_deref() else {
+                continue;
+            };
+            if trig.eq_ignore_ascii_case("When Aiming") {
+                if !aiming_mods.contains(&m.name) {
+                    aiming_mods.push(m.name.clone());
+                }
+                continue;
+            }
+            if tracked {
+                continue;
+            }
+            match Trigger::parse(trig) {
+                Some(t) => {
+                    tracked = true;
+                    trackers.push(TrackerSpec {
+                        mod_name: m.name.clone(),
+                        trigger: t,
+                        duration: c.duration,
+                        max_stacks: c.max_stacks.unwrap_or(1),
+                    });
+                }
+                None => {
+                    let fixed = build.stacks.iter().find(|(k, _)| k.eq_ignore_ascii_case(&m.name));
+                    notes.push(format!(
+                        "{}: trigger {trig:?} is not simulated; using {} fixed stack(s) from the build",
+                        m.name,
+                        fixed.map(|(_, v)| *v).unwrap_or(0.0)
+                    ));
+                }
+            }
+        }
+    }
+    if !build.stacks.is_empty() && !trackers.is_empty() {
+        notes.push("stacks given in the build are ignored for mods the fight drives".into());
+    }
+
+    let setup = Setup {
+        weapon,
+        mods: resolved.mods.clone(),
+        build: build.clone(),
+        templates: templates.clone(),
+        scenario: scenario.clone(),
+        realism: opts.realism.clone(),
+        main_attack,
+        normal_attack,
+        children,
+        trackers,
+        aiming_mods,
+    };
+    let n = opts.runs.max(1);
+    let results: Vec<RunResult> = (0..n)
+        .into_par_iter()
+        .map(|i| {
+            let trace = if i == 0 { opts.trace_seconds } else { -1.0 };
+            Run::new(&setup, opts.seed.wrapping_add(u64::from(i)), trace).run()
+        })
+        .collect();
+    let mut report = report::aggregate(
+        &results,
+        (
+            setup.weapon.name.clone(),
+            setup.weapon.attacks[main_attack].name.clone(),
+            scenario.clone(),
+            opts.realism.clone(),
+            opts.seed,
+            templates.into_iter().map(|t| t.scaled).collect(),
+        ),
+        notes,
+    );
+    for id in rules.ids() {
+        if !report.rules.used.contains(&id) {
+            report.rules.used.push(id);
+            if let Some(r) = wf_engine::rules::rule(id) {
+                if r.status == wf_engine::rules::RuleStatus::Assumed {
+                    report.rules.assumed.push(r.clone());
+                }
+            }
+        }
+    }
+    report.rules.used.sort();
+    Ok(report)
+}

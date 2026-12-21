@@ -20,11 +20,14 @@ pub const WEAPON_PAGES: [&str; 8] = [
 ];
 pub const MODS_PAGE: &str = "Module:Mods/data";
 pub const WARFRAMES_PAGE: &str = "Module:Warframes/data";
+/// Enemy modules, one per faction. Milestone 3 imports Grineer only.
+pub const ENEMY_PAGES: [&str; 1] = ["Module:Enemies/data/grineer"];
 
 pub fn all_pages() -> Vec<&'static str> {
     let mut v = WEAPON_PAGES.to_vec();
     v.push(MODS_PAGE);
     v.push(WARFRAMES_PAGE);
+    v.extend(ENEMY_PAGES);
     v
 }
 
@@ -39,11 +42,7 @@ pub fn eval_module(name: &str, source: &str) -> Result<Value> {
     for f in ["dofile", "loadfile", "load", "loadstring", "collectgarbage"] {
         g.set(f, LuaValue::Nil).map_err(|e| anyhow!("{e}"))?;
     }
-    let v: LuaValue = lua
-        .load(source)
-        .set_name(name)
-        .eval()
-        .map_err(|e| anyhow!("evaluating {name}: {e}"))?;
+    let v: LuaValue = lua.load(source).set_name(name).eval().map_err(|e| anyhow!("evaluating {name}: {e}"))?;
     to_json(&v, 0).with_context(|| format!("converting {name}"))
 }
 
@@ -64,8 +63,8 @@ fn to_json(v: &LuaValue, depth: usize) -> Result<Value> {
                 pairs.push((k, v));
             }
             let n = pairs.len();
-            let is_array = n > 0
-                && pairs.iter().all(|(k, _)| matches!(k, LuaValue::Integer(i) if *i >= 1 && (*i as usize) <= n));
+            let is_array =
+                n > 0 && pairs.iter().all(|(k, _)| matches!(k, LuaValue::Integer(i) if *i >= 1 && (*i as usize) <= n));
             if n == 0 {
                 Value::Array(vec![])
             } else if is_array {
@@ -101,10 +100,7 @@ fn to_json(v: &LuaValue, depth: usize) -> Result<Value> {
 /// URL that lists the current revision id of each page.
 pub fn revisions_url(pages: &[&str]) -> String {
     let titles: Vec<String> = pages.iter().map(|p| crate::fetch::encode(p)).collect();
-    format!(
-        "{API}?action=query&prop=revisions&rvprop=ids&format=json&formatversion=2&titles={}",
-        titles.join("%7C")
-    )
+    format!("{API}?action=query&prop=revisions&rvprop=ids&format=json&formatversion=2&titles={}", titles.join("%7C"))
 }
 
 /// URL for one page's current content and revision id.
@@ -161,6 +157,7 @@ pub struct WikiBundle {
     pub mods: Vec<WikiEntry>,
     pub mod_sets: Vec<WikiEntry>,
     pub frames: Vec<WikiEntry>,
+    pub enemies: Vec<WikiEntry>,
 }
 
 impl WikiBundle {
@@ -195,7 +192,12 @@ impl WikiBundle {
         for group in ["Warframes", "Archwings", "Necramechs"] {
             entries(WARFRAMES_PAGE, Some(group), &v[group], &mut b.frames, rev);
         }
-        if b.weapons.is_empty() || b.mods.is_empty() || b.frames.is_empty() {
+        for page in ENEMY_PAGES {
+            let (rev, src) = docs.get(page).with_context(|| format!("missing wiki page {page}"))?;
+            let v = eval_module(page, src)?;
+            entries(page, None, &v, &mut b.enemies, rev);
+        }
+        if b.weapons.is_empty() || b.mods.is_empty() || b.frames.is_empty() || b.enemies.is_empty() {
             bail!("a wiki module had no entries; its layout may have changed");
         }
         Ok(b)

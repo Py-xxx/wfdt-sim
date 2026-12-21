@@ -69,6 +69,10 @@ string_enum!(
         Void => "Void",
         Tau => "Tau",
         True => "True",
+        Bind => "Bind",
+        Marrow => "Marrow",
+        Rend => "Rend",
+        Cinematic => "Cinematic",
     }
 );
 
@@ -114,8 +118,61 @@ impl DamageType {
             "void" | "radiant" => DamageType::Void,
             "tau" | "sentient" => DamageType::Tau,
             "true" | "finisher" => DamageType::True,
+            "bind" => DamageType::Bind,
+            "marrow" => DamageType::Marrow,
+            "rend" => DamageType::Rend,
+            "cinematic" => DamageType::Cinematic,
             _ => DamageType::Other(s.trim().to_string()),
         }
+    }
+}
+
+impl DamageType {
+    /// Impact, Puncture and Slash.
+    pub fn is_physical(&self) -> bool {
+        matches!(self, DamageType::Impact | DamageType::Puncture | DamageType::Slash)
+    }
+
+    /// Heat, Cold, Electricity and Toxin: the elements that combine.
+    pub fn is_primary_element(&self) -> bool {
+        matches!(self, DamageType::Heat | DamageType::Cold | DamageType::Electricity | DamageType::Toxin)
+    }
+
+    /// Blast, Corrosive, Gas, Magnetic, Radiation and Viral.
+    pub fn is_secondary_element(&self) -> bool {
+        matches!(
+            self,
+            DamageType::Blast
+                | DamageType::Corrosive
+                | DamageType::Gas
+                | DamageType::Magnetic
+                | DamageType::Radiation
+                | DamageType::Viral
+        )
+    }
+
+    /// The secondary element two different primary elements form.
+    pub fn combine(&self, other: &DamageType) -> Option<DamageType> {
+        use DamageType::*;
+        Some(match (self, other) {
+            (Heat, Cold) | (Cold, Heat) => Blast,
+            (Electricity, Toxin) | (Toxin, Electricity) => Corrosive,
+            (Heat, Toxin) | (Toxin, Heat) => Gas,
+            (Cold, Electricity) | (Electricity, Cold) => Magnetic,
+            (Heat, Electricity) | (Electricity, Heat) => Radiation,
+            (Cold, Toxin) | (Toxin, Cold) => Viral,
+            _ => return None,
+        })
+    }
+
+    /// The type Tau forms with a physical type: Bind, Marrow or Rend.
+    pub fn tau_combination(&self) -> Option<DamageType> {
+        Some(match self {
+            DamageType::Impact => DamageType::Bind,
+            DamageType::Puncture => DamageType::Marrow,
+            DamageType::Slash => DamageType::Rend,
+            _ => return None,
+        })
     }
 }
 
@@ -291,10 +348,7 @@ mod tests {
         assert_eq!(TriggerType::parse("Semi-Auto"), TriggerType::Semi);
         assert_eq!(TriggerType::parse("Auto Burst"), TriggerType::AutoBurst);
         assert_eq!(TriggerType::parse("Auto-Burst"), TriggerType::AutoBurst);
-        assert_eq!(
-            TriggerType::parse_modes("Auto / Semi"),
-            vec![TriggerType::Auto, TriggerType::Semi]
-        );
+        assert_eq!(TriggerType::parse_modes("Auto / Semi"), vec![TriggerType::Auto, TriggerType::Semi]);
     }
 
     #[test]
@@ -309,5 +363,13 @@ mod tests {
         assert_eq!(DamageType::from_export_index(8), DamageType::Radiation);
         assert_eq!(DamageType::from_export_index(14), DamageType::Tau);
         assert_eq!(DamageType::from_export_index(18), DamageType::Other("Internal18".into()));
+    }
+
+    #[test]
+    fn combinations() {
+        assert_eq!(DamageType::Cold.combine(&DamageType::Toxin), Some(DamageType::Viral));
+        assert_eq!(DamageType::Heat.combine(&DamageType::Heat), None);
+        assert_eq!(DamageType::Puncture.tau_combination(), Some(DamageType::Marrow));
+        assert_eq!(DamageType::parse_name("Rend"), DamageType::Rend);
     }
 }

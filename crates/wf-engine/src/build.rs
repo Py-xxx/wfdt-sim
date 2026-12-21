@@ -1,0 +1,140 @@
+//! The build format: what Claude (or a test) hands the calculator.
+//!
+//! ```json
+//! { "weapon": "Braton", "attack": 0, "incarnon": false,
+//!   "mods": [{"mod": "Serration", "rank": 10},
+//!            {"custom": {"name": "Riven", "lines": ["+90% Heat", "+120% Critical Chance"]}}],
+//!   "stacks": {"Galvanized Hell": 4},
+//!   "buffs": [{"label": "Roar", "kind": "faction", "value": 0.5}],
+//!   "ability_strength": null, "combo_multiplier": null }
+//! ```
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use wf_core::DamageType;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Build {
+    /// Weapon name or uniqueName.
+    pub weapon: String,
+    /// Which attack: its index among the chosen form's attacks, or its name.
+    #[serde(default)]
+    pub attack: Option<AttackRef>,
+    /// Use the Incarnon form's attacks.
+    #[serde(default)]
+    pub incarnon: bool,
+    /// Mods in slot order (top-left to bottom-right); the order decides
+    /// which elements combine.
+    #[serde(default)]
+    pub mods: Vec<BuildMod>,
+    /// Active stacks of conditional mod effects, by mod name.
+    #[serde(default)]
+    pub stacks: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub buffs: Vec<Buff>,
+    /// For ability-scaled weapons (Exalted): 1.0 = 100%.
+    #[serde(default)]
+    pub ability_strength: Option<f64>,
+    /// Melee combo multiplier, for Blood Rush style bonuses.
+    #[serde(default)]
+    pub combo_multiplier: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AttackRef {
+    Index(u32),
+    Name(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum BuildMod {
+    Named {
+        #[serde(rename = "mod")]
+        name: String,
+        /// Defaults to the mod's max rank.
+        #[serde(default)]
+        rank: Option<u32>,
+    },
+    Custom {
+        custom: CustomMod,
+    },
+}
+
+impl BuildMod {
+    pub fn named(name: &str, rank: Option<u32>) -> Self {
+        BuildMod::Named { name: name.to_string(), rank }
+    }
+
+    pub fn custom(name: &str, lines: &[&str]) -> Self {
+        BuildMod::Custom {
+            custom: CustomMod { name: name.to_string(), lines: lines.iter().map(|s| s.to_string()).collect() },
+        }
+    }
+}
+
+/// A mod given as text (a Riven, or a mod at stats the data lacks). The
+/// lines use the game's wording and go through the same parser as imported
+/// mods: `+90% Heat`, `x1.3 Damage to Grineer`, `On Kill:\n+30% Multishot for 20s. Stacks up to 4x.`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomMod {
+    pub name: String,
+    pub lines: Vec<String>,
+}
+
+/// Something the data layer cannot import yet: an arcane, an ally's
+/// ability, a weapon effect. Labelled so results can say what they used.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Buff {
+    pub label: String,
+    #[serde(flatten)]
+    pub kind: BuffKind,
+    /// A fraction for bonuses (0.5 = +50%), a multiplier for `multiplier`
+    /// and `vulnerability` when `as_multiplier` is set, otherwise a fraction.
+    pub value: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BuffKind {
+    /// Adds to the base damage bonus, like Serration.
+    BaseDamage,
+    Multishot,
+    CritChance,
+    /// Flat critical chance added after relative bonuses (Arcane Avenger).
+    CritChanceFlat,
+    CritDamage,
+    CritDamageFlat,
+    StatusChance,
+    StatusChanceFlat,
+    StatusDamage,
+    StatusDuration,
+    /// Adds an element (or a physical type bonus) like a mod placed after
+    /// all mods.
+    Element {
+        damage_type: DamageType,
+    },
+    /// Faction damage against the current target, like Roar.
+    Faction,
+    /// Weapon-side multiplier on the hit (e.g. Eclipse): value is the bonus,
+    /// so 0.3 means ×1.3. Several multiply.
+    Multiplier,
+    /// Target-side damage vulnerability (e.g. Molecular Prime): value is the
+    /// bonus. Buffs sharing a `group` add before multiplying; an optional
+    /// damage type limits it to that type.
+    Vulnerability {
+        #[serde(default)]
+        group: Option<String>,
+        #[serde(default)]
+        damage_type: Option<DamageType>,
+    },
+    /// An extra hit like Xata's Whisper: value is the share of the weapon hit.
+    ExtraHit {
+        damage_type: DamageType,
+    },
+    HeadshotMultiplier,
+    WeakPointDamage,
+    /// Chance to raise a crit's tier by one (Vigilante pieces give 0.05 each).
+    CritTierUp,
+}

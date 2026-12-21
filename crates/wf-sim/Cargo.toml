@@ -1,0 +1,15 @@
+[package]
+name = "wf-sim"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+wf-core.workspace = true
+wf-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+wf-import.workspace = true

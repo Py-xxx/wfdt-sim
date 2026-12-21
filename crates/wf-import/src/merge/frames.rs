@@ -10,13 +10,42 @@ use wf_store::SourceRecord;
 const K: EntityKind = EntityKind::Warframe;
 
 const EXPORT_USED: &[&str] = &[
-    "uniqueName", "name", "health", "shield", "armor", "power", "sprintSpeed", "masteryReq", "abilities",
-    "passiveDescription", "productCategory", "description",
+    "uniqueName",
+    "name",
+    "health",
+    "shield",
+    "armor",
+    "power",
+    "sprintSpeed",
+    "masteryReq",
+    "abilities",
+    "passiveDescription",
+    "productCategory",
+    "description",
 ];
 const WIKI_USED: &[&str] = &[
-    "Name", "InternalName", "Health", "Shield", "Armor", "Energy", "Sprint", "Mastery", "InitialEnergy",
-    "HealthRank30", "ShieldRank30", "EnergyRank30", "AuraPolarity", "ExilusPolarity", "Polarities", "Abilities",
-    "Passive", "Subsumed", "Image", "Portrait", "FullImages", "Link",
+    "Name",
+    "InternalName",
+    "Health",
+    "Shield",
+    "Armor",
+    "Energy",
+    "Sprint",
+    "Mastery",
+    "InitialEnergy",
+    "HealthRank30",
+    "ShieldRank30",
+    "EnergyRank30",
+    "AuraPolarity",
+    "ExilusPolarity",
+    "Polarities",
+    "Abilities",
+    "Passive",
+    "Subsumed",
+    "Image",
+    "Portrait",
+    "FullImages",
+    "Link",
 ];
 
 fn kind_from_export(e: &Value) -> Option<FrameKind> {
@@ -64,7 +93,8 @@ fn build(ctx: &mut Ctx, id: ItemId, e: Option<(&SourceRef, &Value)>, w: Option<(
         .and_then(|e| string(e, "name"))
         .or_else(|| wv.and_then(|w| string(w, "Name")))
         .unwrap_or_else(|| id.to_string());
-    let kind = ev.and_then(kind_from_export).unwrap_or_else(|| kind_from_group(w.and_then(|(_, w)| w.group.as_deref())));
+    let kind =
+        ev.and_then(kind_from_export).unwrap_or_else(|| kind_from_group(w.and_then(|(_, w)| w.group.as_deref())));
 
     let health = ctx.pick_or(K, id, "health", two(en("health"), wn("Health")), any, 0.0);
     let shield = ctx.pick_or(K, id, "shield", two(en("shield"), wn("Shield")), any, 0.0);
@@ -96,7 +126,10 @@ fn build(ctx: &mut Ctx, id: ItemId, e: Option<(&SourceRef, &Value)>, w: Option<(
     let wiki_ability_names = wv.filter(|w| w.get("Abilities").is_some()).map(|w| strings(w, "Abilities"));
     let mut names_c = Vec::new();
     if let Some(s) = es {
-        names_c.push((s, Some(export_abilities.iter().map(|a| a.name.clone()).collect::<Vec<_>>()).filter(|v| !v.is_empty())));
+        names_c.push((
+            s,
+            Some(export_abilities.iter().map(|a| a.name.clone()).collect::<Vec<_>>()).filter(|v| !v.is_empty()),
+        ));
     }
     if let Some(s) = ws {
         names_c.push((s, wiki_ability_names.clone()));
@@ -123,9 +156,11 @@ fn build(ctx: &mut Ctx, id: ItemId, e: Option<(&SourceRef, &Value)>, w: Option<(
     };
 
     let pol_c = match ws {
-        Some(s) => vec![(s, wv.filter(|w| w.get("Polarities").is_some()).map(|w| {
-            strings(w, "Polarities").iter().map(|p| Polarity::parse(p)).collect::<Vec<_>>()
-        }))],
+        Some(s) => vec![(
+            s,
+            wv.filter(|w| w.get("Polarities").is_some())
+                .map(|w| strings(w, "Polarities").iter().map(|p| Polarity::parse(p)).collect::<Vec<_>>()),
+        )],
         None => vec![],
     };
     let polarities = ctx.pick_or(K, id, "polarities", pol_c, any, Vec::new());
@@ -182,7 +217,9 @@ pub fn merge_frames(
     let mut used = BTreeSet::new();
     let mut skipped = 0;
     for e in export {
-        let Some(uid) = string(e, "uniqueName") else { continue };
+        let Some(uid) = string(e, "uniqueName") else {
+            continue;
+        };
         if kind_from_export(e).is_none() {
             skipped += 1;
             continue;
@@ -190,7 +227,12 @@ pub fn merge_frames(
         if !seen.insert(uid.clone()) {
             continue;
         }
-        records.push(SourceRecord { source: esrc.clone(), key: uid.clone(), item_id: Some(ItemId::new(uid.clone())), raw: e.clone() });
+        records.push(SourceRecord {
+            source: esrc.clone(),
+            key: uid.clone(),
+            item_id: Some(ItemId::new(uid.clone())),
+            raw: e.clone(),
+        });
         let w = wiki_by_id.get(&uid).map(|w| (&wiki_srcs[w.locator.as_str()], *w));
         if w.is_some() {
             used.insert(uid.clone());

@@ -1,14 +1,16 @@
-//! `wfsim`: command line for the Warframe build simulator data layer.
+//! `wfsim`: command line for the Warframe build simulator.
 
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
-use wf_core::ItemId;
+use wf_core::{Enemy, ItemId, Mod, Weapon};
+use wf_engine::{calculate_build, Build, Catalog, HitReport, Target};
 use wf_import::{sync, HttpFetcher, SyncOptions, SyncOutcome};
+use wf_sim::{EnemyCatalog, Preset, RealismInput, Scenario, SimOptions, SimReport, Spread};
 use wf_store::Store;
 
 #[derive(Parser)]
-#[command(name = "wfsim", about = "Warframe build simulator: data layer")]
+#[command(name = "wfsim", about = "Warframe build simulator")]
 struct Cli {
     /// SQLite database path.
     #[arg(long, global = true, env = "WFSIM_DB", default_value = "data/wfsim.db")]
@@ -30,7 +32,7 @@ enum Cmd {
     },
     /// Data version, counts and source hashes.
     Status,
-    /// Print a weapon, mod or Warframe by name (or uniqueName) as JSON.
+    /// Print a weapon, mod, Warframe or enemy by name (or uniqueName) as JSON.
     Show {
         name: String,
         /// Also print per-field sources and conflicts.
@@ -44,6 +46,77 @@ enum Cmd {
         #[arg(long, default_value_t = 30)]
         limit: usize,
     },
+    /// Calculate one hit of a build against a target.
+    Calc {
+        /// Build as JSON, or a path to a JSON file.
+        build: String,
+        /// Target as JSON, or a path to a JSON file (default: no faction, no armor).
+        #[arg(long)]
+        target: Option<String>,
+        /// Print the full result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Simulate a build in a scenario many times (median, 10-90% range).
+    Sim {
+        /// Build as JSON, or a path to a JSON file.
+        build: String,
+        /// Scenario as JSON or a path, e.g. `{"kind":"room","level":100,"enemies":[{"unit":"Lancer","count":6}]}`.
+        #[arg(long)]
+        scenario: String,
+        /// Player realism: a preset name (casual, good, perfect) or JSON with overrides.
+        #[arg(long, default_value = "good")]
+        player: String,
+        #[arg(long, default_value_t = 200)]
+        runs: u32,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Seconds of the first run to print event by event.
+        #[arg(long, default_value_t = 0.0)]
+        trace: f64,
+        /// Print the full result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the mechanics rules the calculator uses, with status and source.
+    Rules {
+        /// Only the assumed ones.
+        #[arg(long)]
+        assumed: bool,
+    },
+}
+
+/// Name lookups for the engine, backed by the store.
+struct StoreCatalog<'a>(&'a Store);
+
+impl EnemyCatalog for StoreCatalog<'_> {
+    fn enemies(&self, name: &str) -> Vec<Enemy> {
+        match self.0.enemy(&ItemId::new(name)) {
+            Ok(Some(e)) => vec![e],
+            _ => self.0.enemies_named(name).unwrap_or_default(),
+        }
+    }
+}
+
+impl Catalog for StoreCatalog<'_> {
+    fn weapons(&self, name: &str) -> Vec<Weapon> {
+        match self.0.weapon(&ItemId::new(name)) {
+            Ok(Some(w)) => vec![w],
+            _ => self.0.weapons_named(name).unwrap_or_default(),
+        }
+    }
+    fn mods(&self, name: &str) -> Vec<Mod> {
+        match self.0.mod_by_id(&ItemId::new(name)) {
+            Ok(Some(m)) => vec![m],
+            _ => self.0.mods_named(name).unwrap_or_default(),
+        }
+    }
+}
+
+/// Inline JSON, or the contents of a file.
+fn json_arg<T: serde::de::DeserializeOwned>(arg: &str) -> Result<T> {
+    let text = if arg.trim_start().starts_with('{') { arg.to_string() } else { std::fs::read_to_string(arg)? };
+    Ok(serde_json::from_str(&text)?)
 }
 
 fn main() -> Result<()> {
@@ -66,8 +139,8 @@ fn main() -> Result<()> {
                     println!("  downloaded:     {}", r.downloaded.len());
                     let c = &r.counts;
                     println!(
-                        "  records: {} weapons ({} attacks), {} mods, {} warframes",
-                        c.weapons, c.attacks, c.mods, c.warframes
+                        "  records: {} weapons ({} attacks), {} mods, {} warframes, {} enemies",
+                        c.weapons, c.attacks, c.mods, c.warframes, c.enemies
                     );
                     println!("  provenance rows: {}, conflicts: {}", c.provenance, c.conflicts);
                     println!(
@@ -86,27 +159,25 @@ fn main() -> Result<()> {
                 }
             }
         }
-        Cmd::Status => {
-            match store.latest_data_version()? {
-                None => println!("No data yet. Run `wfsim sync`."),
-                Some(dv) => {
-                    let c = store.counts()?;
-                    println!("Data version {} imported {}", dv.id, dv.created_at);
-                    println!(
-                        "{} weapons ({} attacks), {} mods, {} warframes, {} conflicts",
-                        c.weapons, c.attacks, c.mods, c.warframes, c.conflicts
-                    );
-                    println!("Public Export:");
-                    for (f, h) in store.sync_hashes(wf_core::SourceKind::PublicExport)? {
-                        println!("  {f}!{h}");
-                    }
-                    println!("Wiki:");
-                    for (p, r) in store.sync_hashes(wf_core::SourceKind::Wiki)? {
-                        println!("  {p}@{r}");
-                    }
+        Cmd::Status => match store.latest_data_version()? {
+            None => println!("No data yet. Run `wfsim sync`."),
+            Some(dv) => {
+                let c = store.counts()?;
+                println!("Data version {} imported {}", dv.id, dv.created_at);
+                println!(
+                    "{} weapons ({} attacks), {} mods, {} warframes, {} enemies, {} conflicts",
+                    c.weapons, c.attacks, c.mods, c.warframes, c.enemies, c.conflicts
+                );
+                println!("Public Export:");
+                for (f, h) in store.sync_hashes(wf_core::SourceKind::PublicExport)? {
+                    println!("  {f}!{h}");
+                }
+                println!("Wiki:");
+                for (p, r) in store.sync_hashes(wf_core::SourceKind::Wiki)? {
+                    println!("  {p}@{r}");
                 }
             }
-        }
+        },
         Cmd::Show { name, sources } => {
             let mut found: Vec<(ItemId, serde_json::Value)> = Vec::new();
             let id = ItemId::new(name.clone());
@@ -119,6 +190,9 @@ fn main() -> Result<()> {
             if let Some(f) = store.warframe(&id)? {
                 found.push((f.id.clone(), serde_json::to_value(f)?));
             }
+            if let Some(e) = store.enemy(&id)? {
+                found.push((e.id.clone(), serde_json::to_value(e)?));
+            }
             if found.is_empty() {
                 for w in store.weapons_named(&name)? {
                     found.push((w.id.clone(), serde_json::to_value(w)?));
@@ -128,6 +202,9 @@ fn main() -> Result<()> {
                 }
                 for f in store.warframes_named(&name)? {
                     found.push((f.id.clone(), serde_json::to_value(f)?));
+                }
+                for e in store.enemies_named(&name)? {
+                    found.push((e.id.clone(), serde_json::to_value(e)?));
                 }
             }
             if found.is_empty() {
@@ -172,8 +249,249 @@ fn main() -> Result<()> {
                 println!("{kind:<8} {name:<28} {field:<28} kept {res:<14} {vals}");
             }
         }
+        Cmd::Calc { build, target, json } => {
+            let build: Build = json_arg(&build)?;
+            let target: Target = match target {
+                Some(t) => json_arg(&t)?,
+                None => Target::default(),
+            };
+            let report = calculate_build(&StoreCatalog(&store), &build, &target).map_err(anyhow::Error::msg)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print_report(&report);
+            }
+        }
+        Cmd::Sim { build, scenario, player, runs, seed, trace, json } => {
+            let build: Build = json_arg(&build)?;
+            let scenario: Scenario = json_arg(&scenario)?;
+            let realism = if player.trim_start().starts_with('{') {
+                serde_json::from_str::<RealismInput>(&player)?
+            } else {
+                let preset: Preset = serde_json::from_value(serde_json::Value::String(player.to_ascii_lowercase()))
+                    .map_err(|_| anyhow::anyhow!("unknown player preset {player:?}; use casual, good or perfect"))?;
+                RealismInput { preset, overrides: Default::default() }
+            }
+            .resolve()
+            .map_err(anyhow::Error::msg)?;
+            let opts = SimOptions { runs, seed, trace_seconds: trace, realism };
+            let cat = StoreCatalog(&store);
+            let report = wf_sim::simulate(&cat, &cat, &build, &scenario, &opts).map_err(anyhow::Error::msg)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print_sim(&report);
+            }
+        }
+        Cmd::Rules { assumed } => {
+            for r in wf_engine::rules::RULES {
+                if assumed && r.status != wf_engine::rules::RuleStatus::Assumed {
+                    continue;
+                }
+                println!("{:<34} {:<12} {}", r.id, format!("{:?}", r.status), r.statement);
+                if !r.note.is_empty() {
+                    println!("{:<47} note: {}", "", r.note);
+                }
+                if !r.source.is_empty() {
+                    println!("{:<47} {}", "", r.source);
+                }
+            }
+        }
     }
     Ok(())
+}
+
+fn spread(s: &Spread) -> String {
+    format!("{:>10}  ({} - {})", num1(s.median), num1(s.p10), num1(s.p90))
+}
+
+fn num1(v: f64) -> String {
+    if v.abs() >= 100.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.2}")
+    }
+}
+
+fn print_sim(r: &SimReport) {
+    println!("{} — {}  ({} runs, seed {})", r.weapon, r.attack, r.runs, r.seed);
+    let sc = &r.scenario;
+    println!(
+        "scenario: {:?}, level {}{}, {} s, distance {} m",
+        sc.kind,
+        sc.level,
+        if sc.steel_path { " (Steel Path)" } else { "" },
+        sc.duration,
+        sc.distance
+    );
+    for e in &r.enemies {
+        println!(
+            "  {:<24} {}{}  health {}  shield {}  armor {}  overguard {}",
+            e.name,
+            e.faction,
+            if e.eximus { " Eximus" } else { "" },
+            num1(e.health),
+            num1(e.shield),
+            num1(e.armor),
+            num1(e.overguard)
+        );
+    }
+    println!("                         median     (10% - 90%)");
+    println!("burst DPS         {}", spread(&r.burst_dps));
+    println!("sustained DPS     {}", spread(&r.sustained_dps));
+    println!("total damage      {}", spread(&r.total_damage));
+    println!("kills             {}", spread(&r.kills));
+    println!("kills / minute    {}", spread(&r.kills_per_minute));
+    if let Some(c) = &r.clear_time {
+        println!("clear time (s)    {}   cleared in {}% of runs", spread(c), num(r.cleared_share * 100.0));
+    } else if r.scenario.kind != wf_sim::ScenarioKind::Dummy {
+        println!("clear time        not cleared in {} s", r.scenario.duration);
+    }
+    for (k, v) in &r.time_to_kill {
+        println!("TTK {:<13} {}", k, spread(v));
+    }
+    println!("damage by source:");
+    for (k, v) in &r.damage_by_source {
+        println!("  {:<15} {}", k, spread(v));
+    }
+    println!("accuracy          {}", spread(&r.accuracy));
+    let a = &r.ammo;
+    println!("shots             {}", spread(&a.shots));
+    println!("rounds used       {}", spread(&a.rounds_used));
+    println!("rounds picked up  {}", spread(&a.rounds_picked_up));
+    println!("reloads           {}", spread(&a.reloads));
+    if a.out_of_ammo_share > 0.0 {
+        println!("out of ammo in {}% of runs", num(a.out_of_ammo_share * 100.0));
+    }
+    for (k, v) in &r.buff_uptime {
+        println!("uptime {:<10} {}", k, spread(v));
+    }
+    if !r.timeline.is_empty() {
+        let t: Vec<String> = r.timeline.iter().take(20).map(|d| num1(*d)).collect();
+        println!("damage per second (median, first {} s): {}", t.len(), t.join(" "));
+    }
+    for line in &r.trace {
+        println!("  {:>8.3}  {}", line.t, line.text);
+    }
+    for n in &r.notes {
+        println!("note: {n}");
+    }
+    println!("rules used: {}", r.rules.used.len());
+    for a in &r.rules.assumed {
+        println!("  assumed {:<30} {}", a.id, a.statement);
+    }
+}
+
+fn fmt_map(m: &wf_core::DamageMap) -> String {
+    m.iter().map(|(k, v)| format!("{k} {}", num(*v))).collect::<Vec<_>>().join(", ")
+}
+
+/// Up to 4 decimals, trailing zeros trimmed.
+fn num(v: f64) -> String {
+    let s = format!("{v:.4}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" {
+        "0".into()
+    } else {
+        s.to_string()
+    }
+}
+
+fn pct(v: f64) -> String {
+    format!("{}%", num(v * 100.0))
+}
+
+fn print_report(r: &HitReport) {
+    let m = &r.modded;
+    println!("{} / {}", r.weapon, r.attack);
+    println!("  rounded damage per pellet: {} (scale {}/32)", fmt_map(&m.quantized), num(m.base_damage));
+    if !m.elements_formed.is_empty() {
+        println!("  combined: {}", m.elements_formed.join(", "));
+    }
+    println!(
+        "  base damage +{}, faction +{}, per pellet {} ({})",
+        pct(m.base_damage_bonus),
+        pct(m.faction_bonus),
+        num(m.total_per_pellet),
+        fmt_map(&m.damage_per_pellet)
+    );
+    println!(
+        "  arsenal total {}, multishot {}, crit {} x{} (base x{}), status {} ({} on target)",
+        num(m.arsenal_total),
+        num(m.multishot),
+        pct(m.crit_chance),
+        num(m.crit_multiplier),
+        num(m.crit_multiplier_base),
+        pct(m.status_chance),
+        pct(m.status_chance_on_target)
+    );
+    println!(
+        "  hit location: {:?} x{}{}",
+        r.location.part,
+        num(r.location.multiplier),
+        if r.location.headcrit { ", headcrit" } else { "" }
+    );
+    println!("  per pellet by crit tier:");
+    for t in &r.tiers {
+        println!(
+            "    tier {}  {:>7}  x{:<8} health {} (shows {}), shield {}, overguard {}",
+            t.tier,
+            pct(t.probability),
+            num(t.crit_multiplier),
+            num(t.damage.health),
+            t.health_popup,
+            num(t.damage.shield),
+            num(t.damage.overguard)
+        );
+        for e in &t.extra_hits {
+            println!("      + {} ({}): health {}", e.label, e.damage_type, num(e.damage.health));
+        }
+    }
+    let e = &r.expected;
+    println!(
+        "  expected per shot: health {}, shield {} (+{} Toxin to health), overguard {}",
+        num(e.per_shot.health),
+        num(e.per_shot.shield),
+        num(e.per_shot.shield_bypass),
+        num(e.per_shot.overguard)
+    );
+    let s = &r.status;
+    println!("  procs per shot {} ({} per pellet)", num(s.procs_per_shot), num(s.procs_per_pellet));
+    for d in &s.dots {
+        println!(
+            "    {} DoT: {} ticks, health per proc {}, per shot {}",
+            d.damage_type,
+            d.ticks,
+            num(d.per_proc),
+            num(d.per_shot)
+        );
+    }
+    if let Some(b) = &s.blast {
+        println!(
+            "    Blast: {} per expiry, {} per stack on detonation",
+            num(b.expiry_per_proc),
+            num(b.detonation_per_stack)
+        );
+    }
+    println!(
+        "  health per shot, direct + status: {} + {} = {}",
+        num(e.per_shot.health),
+        num(e.status_damage_per_shot),
+        num(e.total_health_per_shot)
+    );
+    for (label, items) in
+        [("inactive (no stacks given)", &r.inactive), ("not used by the hit", &r.unused), ("note", &r.notes)]
+    {
+        for i in items {
+            println!("  {label}: {i}");
+        }
+    }
+    if !r.rules.assumed.is_empty() {
+        println!("  assumed rules:");
+        for a in &r.rules.assumed {
+            println!("    {}: {}", a.id, a.statement);
+        }
+    }
 }
 
 fn list(v: &[String]) -> String {

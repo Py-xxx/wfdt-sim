@@ -1,0 +1,222 @@
+//! Scenarios (who you fight, where, for how long) and player realism.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScenarioKind {
+    /// Time to kill the listed units; ends when all are dead.
+    #[default]
+    SingleTarget,
+    /// A wave (or waves) walking at you; measures clear time and kill rate.
+    Room,
+    /// One unkillable target with the first unit's defenses; measures
+    /// burst and sustained DPS over the duration.
+    Dummy,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Spawn {
+    /// Enemy name as the wiki has it (`Heavy Gunner`).
+    pub unit: String,
+    #[serde(default = "one")]
+    pub count: u32,
+    #[serde(default)]
+    pub eximus: bool,
+}
+
+fn one() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Scenario {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub kind: ScenarioKind,
+    /// Enemy level (Steel Path's +100 included).
+    pub level: f64,
+    #[serde(default)]
+    pub steel_path: bool,
+    pub enemies: Vec<Spawn>,
+    /// Metres from the player where enemies appear.
+    #[serde(default = "default_distance")]
+    pub distance: f64,
+    /// Metres enemies are spread around their spawn point.
+    #[serde(default = "default_spread")]
+    pub spread: f64,
+    /// Seconds before the fight stops.
+    #[serde(default = "default_duration")]
+    pub duration: f64,
+    /// Seconds between waves; the whole list spawns again each wave.
+    #[serde(default)]
+    pub wave_interval: Option<f64>,
+    #[serde(default)]
+    pub waves: Option<u32>,
+    /// Whether enemies walk towards the player.
+    #[serde(default = "yes")]
+    pub moving: bool,
+}
+
+fn default_distance() -> f64 {
+    15.0
+}
+fn default_spread() -> f64 {
+    4.0
+}
+fn default_duration() -> f64 {
+    60.0
+}
+fn yes() -> bool {
+    true
+}
+
+impl Scenario {
+    pub fn single(unit: &str, level: f64) -> Scenario {
+        Scenario {
+            name: None,
+            kind: ScenarioKind::SingleTarget,
+            level,
+            steel_path: false,
+            enemies: vec![Spawn { unit: unit.into(), count: 1, eximus: false }],
+            distance: default_distance(),
+            spread: 0.0,
+            duration: default_duration(),
+            wave_interval: None,
+            waves: None,
+            moving: false,
+        }
+    }
+
+    pub fn dummy(unit: &str, level: f64, duration: f64) -> Scenario {
+        Scenario { kind: ScenarioKind::Dummy, duration, ..Scenario::single(unit, level) }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Preset {
+    Casual,
+    #[default]
+    Good,
+    Perfect,
+}
+
+/// How the player plays (`realism.*` rules). Presets are estimates until
+/// calibrated; every field can be set on its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Realism {
+    /// Share of shots that hit at up to 15 m.
+    pub accuracy: f64,
+    /// Share of hits on the head when the unit has one.
+    pub headshot_rate: f64,
+    /// Seconds between a kill and the first shot at the next target.
+    pub retarget_delay: f64,
+    /// Share of time spent not shooting (moving, picking up, reviving).
+    pub downtime: f64,
+    /// Highest rate a semi-auto trigger is pulled, shots per second.
+    pub max_semi_rate: f64,
+    /// Reload by hand before the magazine runs dry (skips the reload delay).
+    pub manual_reload: bool,
+    /// Chance a kill leaves an ammo pickup the player collects.
+    pub ammo_pickup_chance: f64,
+    /// Aiming down sights while firing (for `When Aiming` effects).
+    pub aiming: bool,
+}
+
+impl Realism {
+    pub fn preset(p: Preset) -> Realism {
+        match p {
+            Preset::Casual => Realism {
+                accuracy: 0.6,
+                headshot_rate: 0.1,
+                retarget_delay: 0.6,
+                downtime: 0.25,
+                max_semi_rate: 5.0,
+                manual_reload: false,
+                ammo_pickup_chance: 0.3,
+                aiming: false,
+            },
+            Preset::Good => Realism {
+                accuracy: 0.8,
+                headshot_rate: 0.35,
+                retarget_delay: 0.3,
+                downtime: 0.1,
+                max_semi_rate: 8.0,
+                manual_reload: false,
+                ammo_pickup_chance: 0.4,
+                aiming: true,
+            },
+            Preset::Perfect => Realism {
+                accuracy: 1.0,
+                headshot_rate: 1.0,
+                retarget_delay: 0.0,
+                downtime: 0.0,
+                max_semi_rate: 20.0,
+                manual_reload: true,
+                ammo_pickup_chance: 0.5,
+                aiming: true,
+            },
+        }
+    }
+
+    /// Hit chance at a distance (`realism.accuracy_range`).
+    pub fn hit_chance(&self, distance: f64) -> f64 {
+        if distance <= 15.0 {
+            self.accuracy
+        } else {
+            self.accuracy * 15.0 / distance
+        }
+    }
+}
+
+impl Default for Realism {
+    fn default() -> Self {
+        Realism::preset(Preset::Good)
+    }
+}
+
+/// Realism as given in JSON: a preset name, optionally with overrides.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RealismInput {
+    #[serde(default)]
+    pub preset: Preset,
+    #[serde(flatten)]
+    pub overrides: serde_json::Map<String, serde_json::Value>,
+}
+
+impl RealismInput {
+    pub fn resolve(&self) -> Result<Realism, String> {
+        let mut v = serde_json::to_value(Realism::preset(self.preset)).expect("serializable");
+        for (k, x) in &self.overrides {
+            if v.get(k).is_none() {
+                return Err(format!("unknown realism setting {k:?}"));
+            }
+            v[k] = x.clone();
+        }
+        serde_json::from_value(v).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scenario_json_defaults() {
+        let s: Scenario = serde_json::from_str(r#"{"level": 100, "enemies": [{"unit": "Heavy Gunner"}]}"#).unwrap();
+        assert_eq!(s.kind, ScenarioKind::SingleTarget);
+        assert_eq!((s.distance, s.duration, s.enemies[0].count), (15.0, 60.0, 1));
+    }
+
+    #[test]
+    fn realism_overrides() {
+        let r: RealismInput = serde_json::from_str(r#"{"preset": "casual", "headshot_rate": 0.5}"#).unwrap();
+        let r = r.resolve().unwrap();
+        assert_eq!((r.accuracy, r.headshot_rate), (0.6, 0.5));
+        let bad: RealismInput = serde_json::from_str(r#"{"aim": 1}"#).unwrap();
+        assert!(bad.resolve().is_err());
+        assert_eq!(Realism::preset(Preset::Good).hit_chance(30.0), 0.4);
+    }
+}

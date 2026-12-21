@@ -1,0 +1,192 @@
+//! Many runs summarised: median with the 10–90% range for every number.
+
+use crate::fight::{RunResult, TraceLine};
+use crate::scaling::Scaled;
+use crate::scenario::{Realism, Scenario};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use wf_engine::rules::{rule, RuleStatus, RulesReport};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct Spread {
+    pub median: f64,
+    pub p10: f64,
+    pub p90: f64,
+    pub mean: f64,
+}
+
+/// Linear-interpolated percentile of sorted values.
+fn percentile(sorted: &[f64], q: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let pos = q * (sorted.len() - 1) as f64;
+    let (lo, hi) = (pos.floor() as usize, pos.ceil() as usize);
+    sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo as f64)
+}
+
+impl Spread {
+    pub fn of(values: impl IntoIterator<Item = f64>) -> Spread {
+        let mut v: Vec<f64> = values.into_iter().filter(|x| x.is_finite()).collect();
+        if v.is_empty() {
+            return Spread::default();
+        }
+        v.sort_by(f64::total_cmp);
+        Spread {
+            median: percentile(&v, 0.5),
+            p10: percentile(&v, 0.1),
+            p90: percentile(&v, 0.9),
+            mean: v.iter().sum::<f64>() / v.len() as f64,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AmmoReport {
+    pub shots: Spread,
+    pub rounds_used: Spread,
+    pub rounds_picked_up: Spread,
+    pub reloads: Spread,
+    /// Share of runs that ran dry, and when (median over those runs).
+    pub out_of_ammo_share: f64,
+    pub out_of_ammo_at: Option<Spread>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SimReport {
+    pub weapon: String,
+    pub attack: String,
+    pub scenario: Scenario,
+    pub realism: Realism,
+    pub runs: u32,
+    pub seed: u64,
+    pub enemies: Vec<Scaled>,
+    pub burst_dps: Spread,
+    pub sustained_dps: Spread,
+    pub total_damage: Spread,
+    pub kills: Spread,
+    pub kills_per_minute: Spread,
+    /// When every enemy died; only over runs that cleared.
+    pub clear_time: Option<Spread>,
+    pub cleared_share: f64,
+    pub time_to_kill: BTreeMap<String, Spread>,
+    pub damage_by_source: BTreeMap<String, Spread>,
+    pub accuracy: Spread,
+    pub ammo: AmmoReport,
+    pub buff_uptime: BTreeMap<String, Spread>,
+    /// Median damage per second of fight time.
+    pub timeline: Vec<f64>,
+    /// The first seconds of run 0, event by event.
+    pub trace: Vec<TraceLine>,
+    /// Simulated direct damage per pellet (mean over all runs) next to the
+    /// calculator's expectation for the first target, as a cross-check.
+    pub check: PelletCheck,
+    pub notes: Vec<String>,
+    pub rules: RulesReport,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PelletCheck {
+    pub simulated_mean: f64,
+    pub pellets: u64,
+}
+
+pub fn aggregate(
+    runs: &[RunResult],
+    head: (String, String, Scenario, Realism, u64, Vec<Scaled>),
+    notes: Vec<String>,
+) -> SimReport {
+    let (weapon, attack, scenario, realism, seed, enemies) = head;
+    let s = |f: &dyn Fn(&RunResult) -> f64| Spread::of(runs.iter().map(f));
+    let cleared: Vec<f64> = runs.iter().filter_map(|r| r.clear_time).collect();
+    let mut ttk: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut sources: BTreeSet<String> = BTreeSet::new();
+    let mut buffs: BTreeSet<String> = BTreeSet::new();
+    let mut rules: BTreeSet<&'static str> = BTreeSet::new();
+    for r in runs {
+        for (k, v) in &r.time_to_kill {
+            ttk.entry(k.clone()).or_default().extend(v);
+        }
+        sources.extend(r.damage_by_source.keys().cloned());
+        buffs.extend(r.buff_uptime.keys().cloned());
+        rules.extend(r.rules.iter().copied());
+    }
+    let len = runs.iter().map(|r| r.timeline.len()).max().unwrap_or(0);
+    let timeline =
+        (0..len).map(|i| Spread::of(runs.iter().map(|r| r.timeline.get(i).copied().unwrap_or(0.0))).median).collect();
+    let dry: Vec<f64> = runs.iter().filter_map(|r| r.out_of_ammo_at).collect();
+    let n = runs.len().max(1) as f64;
+    let pellets: u64 = runs.iter().map(|r| r.direct_pellets).sum();
+    let direct: f64 = runs.iter().map(|r| r.direct_damage).sum();
+    let mut report = RulesReport::default();
+    for id in rules {
+        let r = rule(id).expect("registered rule");
+        report.used.push(r.id);
+        if r.status == RuleStatus::Assumed {
+            report.assumed.push(r.clone());
+        }
+    }
+    SimReport {
+        weapon,
+        attack,
+        scenario,
+        realism,
+        runs: runs.len() as u32,
+        seed,
+        enemies,
+        burst_dps: s(&|r| r.burst_dps),
+        sustained_dps: s(&|r| r.sustained_dps),
+        total_damage: s(&|r| r.total_damage),
+        kills: s(&|r| f64::from(r.kills)),
+        kills_per_minute: s(&|r| r.kills_per_minute),
+        clear_time: (!cleared.is_empty()).then(|| Spread::of(cleared.iter().copied())),
+        cleared_share: cleared.len() as f64 / n,
+        time_to_kill: ttk.into_iter().map(|(k, v)| (k, Spread::of(v))).collect(),
+        damage_by_source: sources
+            .into_iter()
+            .map(|k| {
+                let sp = Spread::of(runs.iter().map(|r| r.damage_by_source.get(&k).copied().unwrap_or(0.0)));
+                (k, sp)
+            })
+            .collect(),
+        accuracy: s(&|r| {
+            if r.shots > 0 {
+                1.0 - f64::from(r.misses) / f64::from(r.shots)
+            } else {
+                0.0
+            }
+        }),
+        ammo: AmmoReport {
+            shots: s(&|r| f64::from(r.shots)),
+            rounds_used: s(&|r| r.rounds_used),
+            rounds_picked_up: s(&|r| r.rounds_picked_up),
+            reloads: s(&|r| f64::from(r.reloads)),
+            out_of_ammo_share: dry.len() as f64 / n,
+            out_of_ammo_at: (!dry.is_empty()).then(|| Spread::of(dry.iter().copied())),
+        },
+        buff_uptime: buffs
+            .into_iter()
+            .map(|k| {
+                let sp = Spread::of(runs.iter().map(|r| r.buff_uptime.get(&k).copied().unwrap_or(0.0)));
+                (k, sp)
+            })
+            .collect(),
+        timeline,
+        trace: runs.first().map(|r| r.trace.clone()).unwrap_or_default(),
+        check: PelletCheck { simulated_mean: if pellets > 0 { direct / pellets as f64 } else { 0.0 }, pellets },
+        notes,
+        rules: report,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spread_percentiles() {
+        let s = Spread::of((1..=11).map(f64::from));
+        assert_eq!((s.median, s.p10, s.p90, s.mean), (6.0, 2.0, 10.0, 6.0));
+        assert_eq!(Spread::of(vec![]), Spread::default());
+    }
+}

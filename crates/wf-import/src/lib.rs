@@ -4,7 +4,7 @@
 pub mod export;
 pub mod fetch;
 pub mod merge;
-pub mod modtext;
+pub use wf_core::modtext;
 pub mod sync;
 pub mod value;
 pub mod wiki;

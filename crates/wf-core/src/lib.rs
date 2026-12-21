@@ -2,13 +2,16 @@
 //! every other crate (store, importer, later the engine and MCP server)
 //! builds on these.
 
+pub mod enemy;
 pub mod enums;
 pub mod mods;
+pub mod modtext;
 pub mod num;
 pub mod source;
 pub mod warframe;
 pub mod weapon;
 
+pub use enemy::*;
 pub use enums::*;
 pub use mods::*;
 pub use source::*;

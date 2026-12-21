@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/wf-core", "crates/wf-store", "crates/wf-import", "crates/wf-cli"]
+members = ["crates/wf-core", "crates/wf-store", "crates/wf-import", "crates/wf-engine", "crates/wf-sim", "crates/wf-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,8 @@ publish = false
 wf-core = { path = "crates/wf-core" }
 wf-store = { path = "crates/wf-store" }
 wf-import = { path = "crates/wf-import" }
+wf-engine = { path = "crates/wf-engine" }
+wf-sim = { path = "crates/wf-sim" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 anyhow = "1"
@@ -24,3 +26,4 @@ regex = "1"
 clap = { version = "4", features = ["derive", "env"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tempfile = "3"
+rayon = "1"

@@ -6,7 +6,8 @@ Trimmed copies of real source data, captured 2026-12-21, so tests run offline.
   (`origin.warframe.com/PublicExport`), cut down to a few weapons, mods and
   Warframes.
 - `wiki/*.lua`: entries from the WARFRAME Wiki data modules
-  (`Module:Weapons/data/*`, `Module:Mods/data`, `Module:Warframes/data`) at
+  (`Module:Weapons/data/*`, `Module:Mods/data`, `Module:Warframes/data`,
+  `Module:Enemies/data/grineer`) at
   wiki.warframe.com, by the wiki's contributors, licensed **CC BY-SA**. Only
   the listed entries were kept; the content of each entry is unchanged.
 

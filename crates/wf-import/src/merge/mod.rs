@@ -5,10 +5,12 @@
 //! document is recorded in `field_provenance`; if another source offered a
 //! value that does not agree, a `Conflict` is logged.
 
+mod enemies;
 mod frames;
 mod mods;
 mod weapons;
 
+pub use enemies::merge_enemies;
 pub use frames::merge_frames;
 pub use mods::merge_mods;
 pub use weapons::merge_weapons;
@@ -42,9 +44,9 @@ impl<T: Agree> Agree for Vec<T> {
 
 impl Agree for DamageMap {
     fn agree(&self, o: &Self) -> bool {
-        self.keys().chain(o.keys()).all(|k| {
-            approx_eq(self.get(k).copied().unwrap_or(0.0), o.get(k).copied().unwrap_or(0.0))
-        })
+        self.keys()
+            .chain(o.keys())
+            .all(|k| approx_eq(self.get(k).copied().unwrap_or(0.0), o.get(k).copied().unwrap_or(0.0)))
     }
 }
 
@@ -91,8 +93,7 @@ impl Ctx {
         candidates: Vec<(&SourceRef, Option<T>)>,
         order: Option<&[SourceKind]>,
     ) -> Option<Sourced<T>> {
-        let mut present: Vec<(&SourceRef, T)> =
-            candidates.into_iter().filter_map(|(s, v)| v.map(|v| (s, v))).collect();
+        let mut present: Vec<(&SourceRef, T)> = candidates.into_iter().filter_map(|(s, v)| v.map(|v| (s, v))).collect();
         if present.is_empty() {
             return None;
         }
@@ -153,6 +154,7 @@ pub struct Merged {
     pub weapons: Vec<Weapon>,
     pub mods: Vec<Mod>,
     pub warframes: Vec<Warframe>,
+    pub enemies: Vec<Enemy>,
     pub ctx: Ctx,
     pub source_records: Vec<wf_store::SourceRecord>,
 }

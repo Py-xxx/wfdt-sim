@@ -112,7 +112,8 @@ impl ExportBundle {
             let (loc, bytes) = docs.get(name).with_context(|| format!("missing manifest {name}"))?;
             Ok((loc.clone(), parse_manifest(bytes).with_context(|| format!("parsing {name}"))?))
         };
-        let list = |v: &Value, key: &str| -> Vec<Value> { v.get(key).and_then(Value::as_array).cloned().unwrap_or_default() };
+        let list =
+            |v: &Value, key: &str| -> Vec<Value> { v.get(key).and_then(Value::as_array).cloned().unwrap_or_default() };
         let (weapons_loc, w) = get(WEAPONS)?;
         let (upgrades_loc, u) = get(UPGRADES)?;
         let (warframes_loc, f) = get(WARFRAMES)?;
