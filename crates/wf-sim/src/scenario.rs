@@ -127,6 +127,14 @@ pub struct Realism {
     /// (`realism.energy_income`); 1000 never runs short.
     #[serde(default = "default_energy")]
     pub energy_per_s: f64,
+    /// Share of shots at a crystallized enemy that hit its growth
+    /// (`realism.growth_hits`).
+    #[serde(default = "default_growth")]
+    pub growth_hit_rate: f64,
+}
+
+fn default_growth() -> f64 {
+    0.8
 }
 
 fn default_energy() -> f64 {
@@ -146,6 +154,7 @@ impl Realism {
                 ammo_pickup_chance: 0.3,
                 aiming: false,
                 energy_per_s: 1.5,
+                growth_hit_rate: 0.5,
             },
             Preset::Good => Realism {
                 accuracy: 0.8,
@@ -157,6 +166,7 @@ impl Realism {
                 ammo_pickup_chance: 0.4,
                 aiming: true,
                 energy_per_s: 3.0,
+                growth_hit_rate: 0.8,
             },
             Preset::Perfect => Realism {
                 accuracy: 1.0,
@@ -168,6 +178,7 @@ impl Realism {
                 ammo_pickup_chance: 0.5,
                 aiming: true,
                 energy_per_s: 1000.0,
+                growth_hit_rate: 1.0,
             },
         }
     }

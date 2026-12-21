@@ -14,7 +14,7 @@ use crate::calc::ResolvedMod;
 use crate::rules::RulesUsed;
 use serde::{Deserialize, Serialize};
 use wf_core::modtext::parse_rank;
-use wf_core::{Ability, Mod, Stat, Warframe};
+use wf_core::{Ability, DamageType, Mod, Stat, Warframe};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FrameBuild {
@@ -49,6 +49,9 @@ pub struct HelminthSwap {
 pub struct CastPlan {
     pub ability: String,
     pub mode: CastMode,
+    /// Which form of the ability (Reservoirs: "Haste", "Shock", "Vitality").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -59,14 +62,18 @@ enum CastPlanIn {
         ability: String,
         #[serde(default)]
         mode: Option<CastMode>,
+        #[serde(default)]
+        variant: Option<String>,
     },
 }
 
 impl From<CastPlanIn> for CastPlan {
     fn from(c: CastPlanIn) -> Self {
         match c {
-            CastPlanIn::Name(ability) => CastPlan { ability, mode: CastMode::default() },
-            CastPlanIn::Full { ability, mode } => CastPlan { ability, mode: mode.unwrap_or_default() },
+            CastPlanIn::Name(ability) => CastPlan { ability, mode: CastMode::default(), variant: None },
+            CastPlanIn::Full { ability, mode, variant } => {
+                CastPlan { ability, mode: mode.unwrap_or_default(), variant }
+            }
         }
     }
 }
@@ -120,6 +127,9 @@ pub struct SlotAbility {
     pub ability: Ability,
     /// Subsumed through the Helminth (uses the Helminth values).
     pub helminth: bool,
+    /// The form cast (a cast plan's `variant`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -180,8 +190,139 @@ pub struct CastOutcome {
     pub exalted_weapon: Option<String>,
     /// Multiplies energy income while active (Nourish).
     pub energy_multiplier: Option<(f64, f64)>,
+    /// Stays until the fight ends without draining energy (an object the
+    /// player keeps using, like a Reservoir: `frame.placed`).
+    pub placed: bool,
+    /// What the cast does to enemies.
+    pub enemy: Vec<EnemyEffect>,
     pub rules: Vec<&'static str>,
     pub notes: Vec<String>,
+}
+
+/// Damage of one type from an ability.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TypedDamage {
+    #[serde(rename = "type")]
+    pub damage_type: DamageType,
+    pub damage: f64,
+}
+
+/// What a cast does to enemies. Distances are from the player.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EnemyEffect {
+    /// A mark on every enemy within `radius` when the cast lands (or when
+    /// a wave reaches it), lasting `seconds`.
+    Mark(Mark),
+    /// Damage once, at the cast, to every enemy within `radius`.
+    Strike {
+        hits: Vec<TypedDamage>,
+        radius: f64,
+        /// Each hit procs its own type (100% status for that type).
+        #[serde(default)]
+        procs: bool,
+    },
+    /// Damage every `every` seconds to the `targets` nearest enemies within
+    /// `radius`, for `seconds` or `count` pulses (Shock Mote, Null Star).
+    Pulse {
+        hit: TypedDamage,
+        every: f64,
+        targets: u32,
+        radius: f64,
+        seconds: f64,
+        #[serde(default)]
+        count: Option<u32>,
+        /// Chance of a proc of the hit's type.
+        #[serde(default)]
+        status_chance: f64,
+    },
+    /// While on (`seconds`), each weapon hit sends hits at the enemy the
+    /// weapon hit, at most once per `every` seconds (Prismatic Gem).
+    Beam {
+        hits: Vec<TypedDamage>,
+        every: f64,
+        seconds: f64,
+        #[serde(default)]
+        procs: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mark {
+    pub seconds: f64,
+    pub radius: f64,
+    /// An expanding wave: starts this far out and grows at `wave_speed`
+    /// m/s (Molecular Prime); 0 marks everyone in range at once.
+    #[serde(default)]
+    pub wave_start: f64,
+    #[serde(default)]
+    pub wave_speed: f64,
+    /// Damage vulnerability while marked (1.0 = +100%, damage ×2).
+    #[serde(default)]
+    pub vulnerability: f64,
+    /// Explodes when it dies while marked.
+    #[serde(default)]
+    pub explosion: Option<Explosion>,
+    /// Releases sparks when damaged while marked (Breach Surge).
+    #[serde(default)]
+    pub sparks: Option<Sparks>,
+    /// Hits on its growth set crit chance (Crystallize).
+    #[serde(default)]
+    pub growth: bool,
+    /// Cannot move while marked (not while it has Overguard).
+    #[serde(default)]
+    pub immobilize: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Explosion {
+    #[serde(rename = "type")]
+    pub damage_type: DamageType,
+    pub damage: f64,
+    pub radius: f64,
+    /// Linear falloff at the edge (0.6 = 60% less at `radius`).
+    #[serde(default)]
+    pub falloff: f64,
+    #[serde(default)]
+    pub status_chance: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sparks {
+    /// Chance per damage instance; a kill always releases one.
+    pub chance: f64,
+    /// Spark damage = damage dealt × multiplier (× crit multiplier).
+    pub multiplier: f64,
+    #[serde(rename = "type")]
+    pub damage_type: DamageType,
+    /// Damage multiplier of the spark's guaranteed crit (1 = no crit).
+    #[serde(default = "one")]
+    pub crit_multiplier: f64,
+    /// Most damage one spark deals before the crit.
+    #[serde(default)]
+    pub cap: Option<f64>,
+    /// A spark seeks another enemy this close to the marked one.
+    pub radius: f64,
+    #[serde(default)]
+    pub status_chance: f64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+impl EnemyEffect {
+    /// How long the effect lasts (0 for a one-time strike).
+    pub fn lasts(&self) -> f64 {
+        match self {
+            EnemyEffect::Mark(m) => m.seconds,
+            EnemyEffect::Strike { .. } => 0.0,
+            EnemyEffect::Pulse { seconds, .. } | EnemyEffect::Beam { seconds, .. } => *seconds,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -194,10 +335,11 @@ pub struct TimedBuff {
 impl CastOutcome {
     /// How long the cast's effects last (the longest buff).
     pub fn lasts(&self) -> f64 {
-        if self.drain.is_some() {
+        if self.drain.is_some() || self.placed {
             return f64::INFINITY;
         }
-        self.effects.iter().map(|e| e.duration).fold(0.0, f64::max)
+        let buffs = self.effects.iter().map(|e| e.duration);
+        buffs.chain(self.enemy.iter().map(EnemyEffect::lasts)).fold(0.0, f64::max)
     }
 }
 
@@ -227,7 +369,7 @@ pub fn resolve_frame(
         if helminth && !ability.subsumable {
             return Err(format!("{name} is not a Helminth ability"));
         }
-        abilities.push(SlotAbility { ability, helminth });
+        abilities.push(SlotAbility { ability, helminth, variant: None });
     }
     if let Some(h) = &fb.helminth {
         if !abilities.iter().any(|s| s.helminth) {
@@ -387,10 +529,14 @@ pub fn resolve_frame(
     rules.add("frame.cost_drain");
     let mut rf = ResolvedFrame { warframe, abilities, stats, casts: fb.casts.clone(), outcomes: Vec::new(), notes };
     for c in &fb.casts {
-        let slot = rf.slot(&c.ability).cloned().expect("checked above");
+        let mut slot = rf.slot(&c.ability).cloned().expect("checked above");
+        slot.variant = c.variant.clone();
         let o = cat.cast(&slot, &rf.stats)?;
         if c.mode == CastMode::Channel && o.drain.is_none() {
             return Err(format!("{} is not a channelled ability; cast it with mode keep_up or once", o.ability));
+        }
+        if c.mode == CastMode::KeepUp && o.lasts() <= 0.0 {
+            return Err(format!("{} leaves no lasting effect to keep up; cast it with mode once", o.ability));
         }
         for r in &o.rules {
             rules.add(r);

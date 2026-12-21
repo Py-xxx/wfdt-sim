@@ -83,6 +83,13 @@ const ROAR: &str = "https://wiki.warframe.com/w/Roar?oldid=2834850";
 const GALLERY: &str = "https://wiki.warframe.com/w/Shooting_Gallery?oldid=2821490";
 const XATA: &str = "https://wiki.warframe.com/w/Xata%27s_Whisper?oldid=2816242";
 const NOURISH: &str = "https://wiki.warframe.com/w/Nourish?oldid=2816073";
+const MOLECULAR_PRIME: &str = "https://wiki.warframe.com/w/Molecular_Prime?oldid=2832618";
+const BREACH_SURGE: &str = "https://wiki.warframe.com/w/Breach_Surge?oldid=2826290";
+const RESERVOIRS: &str = "https://wiki.warframe.com/w/Reservoirs?oldid=2821603";
+const PRISMATIC_GEM: &str = "https://wiki.warframe.com/w/Prismatic_Gem?oldid=2821928";
+const CRYSTALLIZE: &str = "https://wiki.warframe.com/w/Crystallize?oldid=2825559";
+const FRACTURED_BLAST: &str = "https://wiki.warframe.com/w/Fractured_Blast?oldid=2815758";
+const NULL_STAR: &str = "https://wiki.warframe.com/w/Null_Star?oldid=2821512";
 const NONE: &str = "";
 
 macro_rules! rule {
@@ -152,6 +159,40 @@ pub static RULES: &[Rule] = &[
         "Xata's Whisper adds an extra Void hit of its bonus × the weapon hit to every damage instance; recasting refreshes it."),
     rule!("ability.nourish", WikiStated, NOURISH,
         "Nourish adds its Viral bonus like a Viral mod placed after the weapon's mods (buffed by Ability Strength); recasting refreshes it."),
+    rule!("ability.molecular_prime", WikiStated, MOLECULAR_PRIME,
+        "Molecular Prime's wave starts 5 m out and grows 5 m/s for its wave duration; enemies it reaches take +100% damage (×2) for the prime duration and explode on death for Blast damage (×Strength, 60% linear falloff, 20% status) that can chain."),
+    rule!("ability.explosion_mods", Assumed, MOLECULAR_PRIME,
+        "A death explosion deals the ability's own damage through the enemy's armor and vulnerability, without the killing weapon's mods.",
+        "The wiki says the explosion counts as a weapon hit and takes faction damage and some arcanes from the killing weapon; those are left out."),
+    rule!("ability.breach_surge", WikiStated, BREACH_SURGE,
+        "Enemies blinded by Breach Surge release a spark when damaged (10%) or killed (100%): Radiation damage equal to the damage dealt × the multiplier (×Strength), capped at 5 million, always a 1.5x crit, with 20% (×Strength) status, at another enemy within 10 m. Overguard stops the blind."),
+    rule!("ability.spark_chain", Assumed, BREACH_SURGE,
+        "Sparks never release sparks, a spark lands at once, and it picks a random enemy within its range.",
+        "The wiki only says kills by sparks make no sparks."),
+    rule!("ability.reservoirs", WikiStated, RESERVOIRS,
+        "A Haste Mote adds fire rate (30% × Strength) and a Shock Mote zaps up to 5 enemies within 15 m (×Range) every 3 s with 10 Electricity (×Strength) and a guaranteed proc."),
+    rule!("frame.placed", Assumed, RESERVOIRS,
+        "A placed object (a Reservoir) stays for the whole fight and the player keeps its effect, as if standing in range or picking the mote up again.",
+        "Holds when the fight happens near the reservoir; a mote lasts 30 s × Duration away from it."),
+    rule!("ability.prismatic_gem", WikiStated, PRISMATIC_GEM,
+        "While the Prismatic Gem is up, the player gains status chance (100% × Strength, additive to mods) and status duration (100% × Duration); each weapon hit sends a beam at that enemy (at most every 0.4 s) dealing 1000 × Strength each of Heat, Cold, Electricity and Toxin, each with its proc."),
+    rule!("ability.gem_aurora", Assumed, PRISMATIC_GEM,
+        "The player stands inside the gem's aurora for the whole gem duration.",
+        "The gem's beams also fire for hits on enemies inside the aurora from outside it, so only the status bonuses depend on this."),
+    rule!("ability.crystallize", WikiStated, CRYSTALLIZE,
+        "Hitting a Crystallize growth sets critical chance to 300%, ignoring all other modifiers; hitscan hits also deal twice the critical damage. Enemies are held in place (not with Overguard) and take 500 × Strength Impact on landing."),
+    rule!("realism.growth_hits", Assumed, CRYSTALLIZE,
+        "Share of shots at a crystallized enemy that hit the growth: perfect 100%, good 80%, casual 50% (realism growth_hit_rate).",
+        "Growths are large; the shares are guesses."),
+    rule!("ability.fractured_blast", WikiStated, FRACTURED_BLAST,
+        "Fractured Blast deals 500 × Strength Impact and Slash (Helminth: 250) to enemies within 14 m (×Range), each hit with its proc."),
+    rule!("ability.null_star", WikiStated, NULL_STAR,
+        "Null Star's particles attack one enemy within 10 m (×Range) each second for 300 × Strength Blast with a guaranteed proc, one particle per attack."),
+    rule!("ability.status", Assumed, NONE,
+        "An ability's proc ticks like a weapon's on the ability's damage (Slash 35% as true damage, Heat, Toxin, Electricity and Gas 50%; a Blast stack holds 50%) and lasts the normal time times the status duration from active abilities; abilities' procs feed Condition Overload, and Prismatic Gem beams also trigger on-status arcanes.",
+        "The wiki gives weapon DoT formulas; abilities are taken to follow them on the ability's damage."),
+    rule!("ability.marks_at_cast", Assumed, NONE,
+        "An ability that affects enemies in range measures range from the player when the cast lands, with line of sight to every enemy."),
     rule!("damage.ability_strength", Assumed, NONE,
         "Weapons scaled by an ability (Exalted weapons) multiply base damage by Ability Strength before anything else.",
         "Spec step 1. Which weapons scale, and whether all damage types scale equally, needs a Simulacrum check."),

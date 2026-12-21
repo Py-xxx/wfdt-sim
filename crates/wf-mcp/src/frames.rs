@@ -51,6 +51,8 @@ pub fn frame_stats(store: &Store, build: &Value) -> Out {
                 "buffs": o.effects.iter().map(|e| json!({"kind": e.buff.kind, "value": e.buff.value,
                     "seconds": if e.duration.is_finite() { json!(e.duration) } else { json!("while channelled") }})).collect::<Vec<_>>(),
                 "energy_multiplier": o.energy_multiplier,
+                "placed": o.placed,
+                "enemies": o.enemy,
             })
         })
         .collect();

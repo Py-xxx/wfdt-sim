@@ -230,7 +230,8 @@ struct ComputeHitArgs {
     /// Build: {"weapon": "Dex Pixia", "mods": ["Serration", ...], "arcanes": [...],
     /// "buffs": [...], "stacks": {"Galvanized Shot": 3}, "frame": {"warframe": "Titania",
     /// "mods": ["Intensify", ...], "shards": ["+10% Ability Strength"], "helminth": {"replaces": "Spellbind",
-    /// "ability": "Roar"}, "casts": ["Roar", {"ability": "Razorwing", "mode": "channel"}]}}, or a saved
+    /// "ability": "Roar"}, "casts": ["Roar", {"ability": "Razorwing", "mode": "channel"}, {"ability": "Reservoirs", "variant": "Haste"},
+    /// {"ability": "Fractured Blast", "mode": "once"}]}}, or a saved
     /// build's name. The frame sets Ability Strength (or give "ability_strength") and its casts' buffs.
     build: Value,
     /// {"enemy": "Heavy Gunner", "level": 200, "steel_path": true, "statuses": {"viral": 10}}
@@ -591,7 +592,10 @@ impl Server {
         a.strength/duration/range/efficiency/helminth; a.buff(kind, value, seconds) with kind base_damage | \
         faction | multiplier | multishot | fire_rate | crit_chance | crit_damage | status_chance | \
         element:<Type> | extra_hit:<Type> | vulnerability; a.channel(weapon); a.cast_time(s); \
-        a.refreshable(); a.energy_multiplier(x, s); a.rule(id); a.note(text). list_scripts gives the full API.")]
+        a.refreshable(); a.energy_multiplier(x, s); a.placed(); a.variant; enemies: a.mark(#{seconds, radius, \
+        vulnerability, explosion, sparks, growth, immobilize, wave_start, wave_speed}), a.strike(#{hits, radius, procs}), \
+        a.pulse(#{hit, every, targets, radius, seconds, count, status_chance}), a.beam(#{hits, every, seconds, procs}); \
+        a.rule(id); a.note(text). list_scripts gives the full API.")]
     async fn draft_script(&self, Parameters(a): Parameters<DraftScriptArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(move |st, s| frames::draft_script(&st.writer, s, &a.ability, &a.source, a.note.as_deref())).await
     }

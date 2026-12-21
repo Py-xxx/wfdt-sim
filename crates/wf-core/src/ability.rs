@@ -75,6 +75,18 @@ impl Ability {
     /// ("strength", "duration", "range").
     pub fn value(&self, part: &str) -> Option<&AbilityValue> {
         let p = part.to_ascii_lowercase();
+        let field = match p.as_str() {
+            "strength" => Some(Scaling::Strength),
+            "duration" => Some(Scaling::Duration),
+            "range" => Some(Scaling::Range),
+            _ => None,
+        };
+        // "range" names the field's unlabelled value before "spark seek range".
+        if let Some(f) = field {
+            if let Some(v) = self.values.iter().find(|v| v.scaling == f && v.label.is_empty()) {
+                return Some(v);
+            }
+        }
         self.values.iter().find(|v| v.label.to_ascii_lowercase().contains(&p)).or_else(|| {
             let field = match p.as_str() {
                 "strength" => Scaling::Strength,

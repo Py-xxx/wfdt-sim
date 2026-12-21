@@ -769,13 +769,13 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
         notes.push("AoE damage cannot hit weak points; treated as a body hit.".into());
         part = Part::Body;
     }
-    let part_mult = if part == Part::Body { 1.0 } else { target.part_multiplier() };
+    let part_mult = if matches!(part, Part::Body | Part::Growth) { 1.0 } else { target.part_multiplier() };
     if part == Part::Head && target.location.multiplier.is_none() {
         ctx.rules.add("body.default_head");
     }
     let extra_hs = attack.extra_headshot_damage.as_ref().map(|v| v.value).unwrap_or(0.0);
     let body = match part {
-        Part::Body => 1.0,
+        Part::Body | Part::Growth => 1.0,
         Part::Head => {
             ctx.rules.add("body.weak_point");
             ctx.rules.add("body.headshot_bonus");
@@ -794,7 +794,7 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
     ctx.rules.add("crit.damage");
     ctx.rules.add("crit.base_quantization");
     let cc_base = attack.crit_chance.as_ref().map(|v| v.value).unwrap_or(0.0);
-    let weak_point_crit = if part != Part::Body { t.weak_point_crit } else { 0.0 };
+    let weak_point_crit = if matches!(part, Part::Head | Part::WeakPoint) { t.weak_point_crit } else { 0.0 };
     let mut crit_chance = cc_base * (1.0 + t.crit_chance + weak_point_crit) + t.crit_chance_flat;
     let mut crit_flat = t.crit_damage_flat;
     if !aoe {
@@ -808,7 +808,16 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
         }
     }
     let cm_base = quant::crit_multiplier(attack.crit_multiplier.as_ref().map(|v| v.value).unwrap_or(1.0));
-    let crit_multiplier = cm_base * (1.0 + t.crit_damage) + crit_flat;
+    let mut crit_multiplier = cm_base * (1.0 + t.crit_damage) + crit_flat;
+    if part == Part::Growth {
+        // Crystallize: crit chance is set to 300%, ignoring every other
+        // modifier; hitscan hits also get twice the critical damage.
+        ctx.rules.add("ability.crystallize");
+        crit_chance = 3.0;
+        if attack.shot_type.as_ref().is_some_and(|s| s.value == ShotType::HitScan) {
+            crit_multiplier *= 2.0;
+        }
+    }
     ctx.rules.add("crit.tiers");
     ctx.rules.add("crit.tier_multiplier");
     if headcrit {

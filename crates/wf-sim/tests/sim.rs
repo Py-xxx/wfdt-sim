@@ -161,6 +161,7 @@ fn steady(manual_reload: bool) -> Realism {
         ammo_pickup_chance: 0.0,
         aiming: false,
         energy_per_s: 0.0,
+        growth_hit_rate: 0.0,
     }
 }
 
@@ -725,4 +726,192 @@ fn bind_pulls_on_death() {
     assert!(r.rules.used.contains(&"bind.pull"));
     let plain = W { magazine: 1e6, fire_rate: 1.0, ..W::auto(100.0) };
     assert!(sim_with(&plain.resolved(&[]), &build(), &sc, &units).bind_pulls.is_none());
+}
+
+// ------------------------------------------------------------ abilities on enemies
+
+use wf_engine::frame::{
+    CastMode, CastOutcome, CastPlan, EnemyEffect, Explosion, FrameStats, Mark, ResolvedFrame, Sparks, TypedDamage,
+};
+
+/// A Warframe whose one cast (free, instant) does `enemy` to enemies.
+fn with_cast(w: &W, enemy: Vec<EnemyEffect>) -> Resolved {
+    let warframe = Warframe {
+        id: ItemId::new("/Test/Frame"),
+        name: "Test Frame".into(),
+        kind: FrameKind::Warframe,
+        health: s(100.0),
+        shield: s(100.0),
+        armor: s(100.0),
+        energy: s(100.0),
+        sprint_speed: None,
+        initial_energy: None,
+        health_rank30: None,
+        shield_rank30: None,
+        energy_rank30: None,
+        mastery: None,
+        aura_polarity: None,
+        exilus_polarity: None,
+        polarities: s(vec![]),
+        abilities: vec![],
+        passive: None,
+        subsumed: None,
+        extra: BTreeMap::new(),
+    };
+    let stats = FrameStats {
+        strength: 1.0,
+        duration: 1.0,
+        range: 1.0,
+        efficiency: 1.0,
+        casting_speed: 0.0,
+        energy_max: 100.0,
+        health: 100.0,
+        shield: 100.0,
+        armor: 100.0,
+        sources: vec![],
+    };
+    let outcome = CastOutcome {
+        ability: "Test Ability".into(),
+        helminth: false,
+        cost: 0.0,
+        drain: None,
+        cast_time: 0.0,
+        effects: vec![],
+        refreshable: false,
+        exalted_weapon: None,
+        energy_multiplier: None,
+        placed: false,
+        enemy,
+        rules: vec![],
+        notes: vec![],
+    };
+    let mut r = w.resolved(&[]);
+    r.frame = Some(ResolvedFrame {
+        warframe,
+        abilities: vec![],
+        stats,
+        casts: vec![CastPlan { ability: "Test Ability".into(), mode: CastMode::KeepUp, variant: None }],
+        outcomes: vec![outcome],
+        notes: vec![],
+    });
+    r
+}
+
+fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
+    let mut x = Mark {
+        seconds: 1000.0,
+        radius: 1000.0,
+        wave_start: 0.0,
+        wave_speed: 0.0,
+        vulnerability: 0.0,
+        explosion: None,
+        sparks: None,
+        growth: false,
+        immobilize: false,
+    };
+    m(&mut x);
+    EnemyEffect::Mark(x)
+}
+
+fn run_r(r: &Resolved, sc: &Scenario, units: &[Enemy], realism: Realism) -> SimReport {
+    simulate_resolved(r, &build(), units, sc, &opts(1, realism)).unwrap()
+}
+
+fn events(r: &SimReport, k: &str) -> f64 {
+    r.frame.as_ref().and_then(|f| f.enemy_events.get(k)).map(|s| s.median).unwrap_or(0.0)
+}
+
+/// Molecular Prime: +100% vulnerability doubles every hit on a marked enemy.
+#[test]
+fn vulnerability_mark_doubles_damage() {
+    let w = W::auto(100.0);
+    let units = [enemy("Dummy", 1e12, 0.0)];
+    let plain = run_r(&w.resolved(&[]), &dummy(10.0), &units, steady(true));
+    let primed = run_r(&with_cast(&w, vec![mark(|m| m.vulnerability = 1.0)]), &dummy(10.0), &units, steady(true));
+    assert!(close(primed.total_damage.median, 2.0 * plain.total_damage.median, 1e-9));
+}
+
+/// A marked enemy that dies explodes; the explosion kills the next one,
+/// which explodes in turn (with no one left to hit).
+#[test]
+fn death_explosions_chain() {
+    let w = W { magazine: 100.0, ..W::auto(100.0) };
+    let x = Explosion { damage_type: Blast, damage: 1e6, radius: 10.0, falloff: 0.6, status_chance: 0.0 };
+    let r = with_cast(&w, vec![mark(|m| m.explosion = Some(x))]);
+    let sc = Scenario { duration: 5.0, ..pair_room() };
+    let rep = run_r(&r, &sc, &[enemy("Tank", 250.0, 0.0)], steady(true));
+    assert_eq!(rep.kills.median, 2.0);
+    assert_eq!(events(&rep, "Test Ability explosions"), 2.0);
+    // The second tank died to the explosion: 3 shots for the first, none for it.
+    assert_eq!(rep.ammo.shots.median, 3.0, "{:?}", rep.damage_by_source);
+}
+
+/// Breach Surge: with a 100% spark chance, every hit on one tank sends
+/// damage × multiplier to the other, and sparks make no sparks.
+#[test]
+fn sparks_carry_damage_dealt_times_the_multiplier() {
+    let w = W::auto(100.0);
+    let sp = Sparks {
+        chance: 1.0,
+        multiplier: 2.0,
+        damage_type: Radiation,
+        crit_multiplier: 1.5,
+        cap: Some(250.0),
+        radius: 10.0,
+        status_chance: 0.0,
+    };
+    let r = with_cast(&w, vec![mark(|m| m.sparks = Some(sp))]);
+    let rep = run_r(&r, &pair_room(), &[enemy("Tank", 1e12, 0.0)], steady(true));
+    let direct = rep.damage_by_source["direct"].median;
+    // 100 × 2 = 200 (under the 250 cap), then the 1.5x crit: 3x the hit.
+    assert!(close(rep.damage_by_source["spark"].median, 3.0 * direct, 0.01), "{:?}", rep.damage_by_source);
+}
+
+/// Crystallize: hits on the growth crit at 300%, and hitscan doubles the
+/// crit multiplier (2x -> 4x): tier 3 = 1 + 3 × (4 - 1) = 10x damage.
+#[test]
+fn growth_hits_crit_at_three_hundred_percent() {
+    let w = W::auto(100.0);
+    let units = [enemy("Dummy", 1e12, 0.0)];
+    let real = Realism { growth_hit_rate: 1.0, ..steady(true) };
+    let plain = run_r(&w.resolved(&[]), &dummy(10.0), &units, real.clone());
+    let grown = run_r(&with_cast(&w, vec![mark(|m| m.growth = true)]), &dummy(10.0), &units, real);
+    // Within the calculator's binary32 rounding of damage per pellet.
+    let ratio = grown.total_damage.median / plain.total_damage.median;
+    assert!(close(ratio, 10.0, 1e-3), "{ratio}");
+}
+
+/// A pulse with a particle count stops after that many attacks.
+#[test]
+fn pulses_stop_at_their_count() {
+    let w = W::auto(0.0);
+    let pulse = EnemyEffect::Pulse {
+        hit: TypedDamage { damage_type: Impact, damage: 100.0 },
+        every: 1.0,
+        targets: 1,
+        radius: 1000.0,
+        seconds: 100.0,
+        count: Some(3),
+        status_chance: 0.0,
+    };
+    let rep = run_r(&with_cast(&w, vec![pulse]), &dummy(10.0), &[enemy("Dummy", 1e12, 0.0)], steady(true));
+    assert_eq!(rep.damage_by_source["Test Ability"].median, 300.0);
+    assert_eq!(events(&rep, "Test Ability pulses"), 3.0);
+}
+
+/// Prismatic Gem: a beam at most every 0.4 s while the weapon hits, each
+/// hit with its proc.
+#[test]
+fn beams_follow_weapon_hits_at_most_every_interval() {
+    let w = W { magazine: 1000.0, ..W::auto(1.0) };
+    let beam = EnemyEffect::Beam {
+        hits: vec![TypedDamage { damage_type: Cold, damage: 100.0 }],
+        every: 0.4,
+        seconds: 1000.0,
+        procs: true,
+    };
+    let rep = run_r(&with_cast(&w, vec![beam]), &dummy(9.95), &[enemy("Dummy", 1e12, 0.0)], steady(true));
+    // Shots every 0.1 s from t = 0 to 9.9: beams at 0, 0.4, ..., 9.6.
+    assert_eq!(events(&rep, "Test Ability beams"), 25.0);
+    assert_eq!(rep.damage_by_source["Test Ability"].median, 2500.0);
 }

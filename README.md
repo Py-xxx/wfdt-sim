@@ -45,6 +45,12 @@ Efficiency, and its casts run through ability scripts:
           "casts": ["Nourish", {"ability": "Peacemaker", "mode": "channel"}]}
 ```
 
+Abilities can also act on enemies: marks (Molecular Prime's vulnerability and death
+explosions, Breach Surge's sparks, Crystallize's growths that crit at 300%), one-time
+strikes (Fractured Blast), pulses (Shock Mote, Null Star) and Prismatic Gem's beams. Pick a
+form with `variant` (`{"ability": "Reservoirs", "variant": "Shock"}`); cast instant
+abilities with `"mode": "once"`.
+
 The simulator spends energy on casts, keeps buffs up (`keep_up`), and drops a channel
 (Peacemaker, Razorwing) when energy runs out; energy income is a realism setting
 (`energy_per_s`). Abilities are short Rhai scripts (`crates/wf-script/scripts/`); scripts

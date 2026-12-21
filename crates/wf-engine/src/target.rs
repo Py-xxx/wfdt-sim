@@ -115,6 +115,9 @@ pub enum Part {
     Head,
     /// A weak point that is not a head (backpacks, glue sacs).
     WeakPoint,
+    /// A Crystallize growth: not a weak point; sets crit chance
+    /// (`ability.crystallize`).
+    Growth,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -171,7 +174,7 @@ impl Target {
                 Some("The Murmur") | Some("Techrot") => 1.5,
                 _ => 3.0,
             },
-            Part::Body | Part::WeakPoint => 1.0,
+            Part::Body | Part::WeakPoint | Part::Growth => 1.0,
         }
     }
 

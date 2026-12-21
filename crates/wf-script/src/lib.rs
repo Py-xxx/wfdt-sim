@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use wf_core::{Ability, DamageType, Scaling};
-use wf_engine::frame::{CastOutcome, FrameStats, SlotAbility, TimedBuff};
+use wf_engine::frame::{CastOutcome, EnemyEffect, FrameStats, SlotAbility, TimedBuff};
 use wf_engine::{rules, Buff};
 
 /// The script API, as given to script authors (and Claude).
@@ -41,6 +41,22 @@ Saying what the cast does:
   a.refreshable()                recasting while active refreshes it (default: no recast
                                  until it ends)
   a.energy_multiplier(x, seconds) energy from every source × x while active
+  a.placed()                     an object that stays all fight (a Reservoir): no recast, no drain
+  a.variant                      the form the build asked for (cast plan "variant"), or ""
+
+What the cast does to enemies (maps; distances in metres from the player; types like "Heat"):
+  a.mark(#{seconds, radius, wave_start, wave_speed, vulnerability, immobilize, growth,
+           explosion: #{type, damage, radius, falloff, status_chance},
+           sparks: #{chance, multiplier, type, crit_multiplier, cap, radius, status_chance}})
+                                 marks enemies in range (a wave: reached at
+                                 (distance - wave_start) / wave_speed s); vulnerability 1.0 = x2 damage;
+                                 explosion when a marked enemy dies; sparks when it is damaged;
+                                 growth: hits on it crit at 300% (Crystallize)
+  a.strike(#{hits: [#{type, damage}], radius, procs})          damage once to enemies in range
+  a.pulse(#{hit: #{type, damage}, every, targets, radius, seconds, count, status_chance})
+                                 damage every `every` s to the nearest `targets` enemies in range
+  a.beam(#{hits: [#{type, damage}], every, seconds, procs})    while on, each weapon hit sends
+                                 these hits at the enemy hit (at most once per `every` s)
   a.rule(id)                     the mechanics rule this behaviour rests on (see list_mechanics)
   a.note(text)                   something the script leaves out
 
@@ -51,7 +67,14 @@ Example (Roar):
   }
 "#;
 
-const BUILTIN: [(&str, &str); 7] = [
+const BUILTIN: [(&str, &str); 14] = [
+    ("molecular_prime", include_str!("../scripts/molecular_prime.rhai")),
+    ("null_star", include_str!("../scripts/null_star.rhai")),
+    ("breach_surge", include_str!("../scripts/breach_surge.rhai")),
+    ("reservoirs", include_str!("../scripts/reservoirs.rhai")),
+    ("prismatic_gem", include_str!("../scripts/prismatic_gem.rhai")),
+    ("crystallize", include_str!("../scripts/crystallize.rhai")),
+    ("fractured_blast", include_str!("../scripts/fractured_blast.rhai")),
     ("roar", include_str!("../scripts/roar.rhai")),
     ("shooting_gallery", include_str!("../scripts/shooting_gallery.rhai")),
     ("xatas_whisper", include_str!("../scripts/xatas_whisper.rhai")),
@@ -89,6 +112,8 @@ struct Out {
     cast_time: Option<f64>,
     refreshable: bool,
     energy_multiplier: Option<(f64, f64)>,
+    placed: bool,
+    enemy: Vec<EnemyEffect>,
     rules: Vec<&'static str>,
     notes: Vec<String>,
 }
@@ -96,6 +121,7 @@ struct Out {
 struct State {
     ability: Ability,
     helminth: bool,
+    variant: Option<String>,
     stats: FrameStats,
     out: Out,
 }
@@ -169,6 +195,92 @@ impl Cast {
     }
 }
 
+/// A script value as JSON; `type` fields become canonical damage type names.
+fn to_json(d: &Dynamic, key: &str) -> R<serde_json::Value> {
+    use serde_json::Value;
+    if let Ok(b) = d.as_bool() {
+        return Ok(Value::Bool(b));
+    }
+    if d.is_int() || d.is_float() {
+        let x = num(d, key)?;
+        if !x.is_finite() {
+            return err(format!("{key} is not a finite number"));
+        }
+        if x.fract() == 0.0 && x.abs() < 1e15 {
+            return Ok(serde_json::json!(x as i64));
+        }
+        return Ok(serde_json::json!(x));
+    }
+    if d.is_string() {
+        let s = d.clone().into_string().unwrap_or_default();
+        if key == "type" {
+            return match DamageType::parse_name(&s) {
+                DamageType::Other(t) => err(format!("unknown damage type {t:?}")),
+                dt => Ok(Value::String(dt.as_str().to_string())),
+            };
+        }
+        return Ok(Value::String(s));
+    }
+    if d.is_array() {
+        let a = d.clone().into_array().unwrap_or_default();
+        return a.iter().map(|x| to_json(x, key)).collect::<R<Vec<_>>>().map(Value::Array);
+    }
+    if let Some(m) = d.clone().try_cast::<rhai::Map>() {
+        let mut o = serde_json::Map::new();
+        for (k, v) in m {
+            o.insert(k.to_string(), to_json(&v, k.as_str())?);
+        }
+        return Ok(Value::Object(o));
+    }
+    if d.is_unit() {
+        return Ok(Value::Null);
+    }
+    err(format!("{key}: cannot use a {}", d.type_name()))
+}
+
+impl Cast {
+    fn enemy(&mut self, kind: &str, m: rhai::Map) -> R<()> {
+        let mut j = to_json(&Dynamic::from_map(m), kind)?;
+        j["kind"] = serde_json::Value::String(kind.to_string());
+        let e: EnemyEffect = serde_json::from_value(j).map_err(|x| format!("{kind}: {x}"))?;
+        let bad = |what: &str, x: f64| -> R<()> {
+            if x.is_finite() && x > 0.0 {
+                Ok(())
+            } else {
+                err(format!("{kind}: {what} must be above 0, got {x}"))
+            }
+        };
+        match &e {
+            EnemyEffect::Mark(mk) => {
+                bad("seconds", mk.seconds)?;
+                bad("radius", mk.radius)?;
+                if let Some(sp) = &mk.sparks {
+                    bad("sparks.radius", sp.radius)?;
+                }
+                if let Some(x) = &mk.explosion {
+                    bad("explosion.radius", x.radius)?;
+                }
+            }
+            EnemyEffect::Strike { radius, .. } => bad("radius", *radius)?,
+            EnemyEffect::Pulse { every, radius, seconds, .. } => {
+                bad("radius", *radius)?;
+                bad("seconds", *seconds)?;
+                if *every < 0.1 {
+                    return err(format!("{kind}: every must be at least 0.1 s"));
+                }
+            }
+            EnemyEffect::Beam { every, seconds, .. } => {
+                bad("seconds", *seconds)?;
+                if *every < 0.05 {
+                    return err(format!("{kind}: every must be at least 0.05 s"));
+                }
+            }
+        }
+        self.0.borrow_mut().out.enemy.push(e);
+        Ok(())
+    }
+}
+
 fn engine() -> Engine {
     let mut e = Engine::new();
     e.set_max_operations(200_000);
@@ -191,6 +303,13 @@ fn engine() -> Engine {
     e.register_get("range", |a: &mut Cast| a.0.borrow().stats.range);
     e.register_get("efficiency", |a: &mut Cast| a.0.borrow().stats.efficiency);
     e.register_get("helminth", |a: &mut Cast| a.0.borrow().helminth);
+    e.register_get("variant", |a: &mut Cast| a.0.borrow().variant.clone().unwrap_or_default());
+    e.register_fn("placed", |a: &mut Cast| {
+        a.0.borrow_mut().out.placed = true;
+    });
+    for kind in ["mark", "strike", "pulse", "beam"] {
+        e.register_fn(kind, move |a: &mut Cast, m: rhai::Map| a.enemy(kind, m));
+    }
     e.register_fn("buff", |a: &mut Cast, kind: &str, v: Dynamic, s: Dynamic| -> R<()> {
         let (v, s) = (num(&v, "buff value")?, num(&s, "buff seconds")?);
         a.buff(kind, v, s)
@@ -243,6 +362,7 @@ fn run(e: &Engine, ast: &AST, slot: &SlotAbility, stats: &FrameStats) -> Result<
     let cast = Cast(Rc::new(RefCell::new(State {
         ability: slot.ability.clone(),
         helminth: slot.helminth,
+        variant: slot.variant.clone(),
         stats: stats.clone(),
         out: Out::default(),
     })));
@@ -280,11 +400,21 @@ fn run(e: &Engine, ast: &AST, slot: &SlotAbility, stats: &FrameStats) -> Result<
         .iter()
         .map(|(b, s)| TimedBuff { buff: b.clone(), duration: if *s <= 0.0 { f64::INFINITY } else { *s } })
         .collect::<Vec<_>>();
-    if drain.is_none() && effects.iter().any(|e| e.duration.is_infinite()) {
-        return Err(format!("{}: a buff with no duration needs a channel", a.name));
+    if drain.is_none() && !o.placed && effects.iter().any(|e| e.duration.is_infinite()) {
+        return Err(format!("{}: a buff with no duration needs a channel or placed()", a.name));
+    }
+    if o.placed {
+        rules_used.push("frame.placed");
+    }
+    if !o.enemy.is_empty() {
+        rules_used.push("ability.marks_at_cast");
+        rules_used.push("ability.status");
     }
     Ok(CastOutcome {
-        ability: a.name.clone(),
+        ability: match slot.variant.as_deref() {
+            Some(v) if !v.is_empty() => format!("{} ({v})", a.name),
+            _ => a.name.clone(),
+        },
         helminth: slot.helminth,
         cost,
         drain,
@@ -293,6 +423,8 @@ fn run(e: &Engine, ast: &AST, slot: &SlotAbility, stats: &FrameStats) -> Result<
         refreshable: o.refreshable,
         exalted_weapon: o.channel.clone().filter(|w| !w.is_empty()),
         energy_multiplier: o.energy_multiplier,
+        placed: o.placed,
+        enemy: o.enemy.clone(),
         rules: rules_used,
         notes,
     })
@@ -392,7 +524,7 @@ pub fn validate(source: &str, ability: &Ability) -> Validation {
         setups.push(("Helminth, 100% stats".into(), stats(1.0, 1.0, 1.0, 1.0), true));
     }
     for (label, st, helminth) in setups {
-        let slot = SlotAbility { ability: ability.clone(), helminth };
+        let slot = SlotAbility { ability: ability.clone(), helminth, variant: None };
         match run(&e, &ast, &slot, &st) {
             Ok(o) => {
                 for b in &o.effects {
@@ -470,14 +602,16 @@ mod tests {
     #[test]
     fn builtin_roar_scales_and_uses_helminth_values() {
         let sc = Scripts::default();
-        let own = sc.cast(&SlotAbility { ability: roar(), helminth: false }, &stats(2.0, 1.5, 1.3)).unwrap();
+        let own =
+            sc.cast(&SlotAbility { ability: roar(), helminth: false, variant: None }, &stats(2.0, 1.5, 1.3)).unwrap();
         assert_eq!(own.effects.len(), 1);
         assert!(matches!(own.effects[0].buff.kind, BuffKind::Faction));
         assert!((own.effects[0].buff.value - 1.0).abs() < 1e-12); // 50% × 200%
         assert!((own.effects[0].duration - 45.0).abs() < 1e-12);
         assert!((own.cost - 52.5).abs() < 1e-12); // 75 × 0.7
         assert!(own.rules.contains(&"ability.roar"));
-        let sub = sc.cast(&SlotAbility { ability: roar(), helminth: true }, &stats(2.0, 1.0, 1.0)).unwrap();
+        let sub =
+            sc.cast(&SlotAbility { ability: roar(), helminth: true, variant: None }, &stats(2.0, 1.0, 1.0)).unwrap();
         assert!((sub.effects[0].buff.value - 0.6).abs() < 1e-12); // 30% × 200%
     }
 
@@ -500,12 +634,35 @@ mod tests {
             notes: vec![],
             unparsed: vec![],
         };
-        let o =
-            Scripts::default().cast(&SlotAbility { ability: nourish, helminth: true }, &stats(2.64, 1.0, 1.0)).unwrap();
+        let o = Scripts::default()
+            .cast(&SlotAbility { ability: nourish, helminth: true, variant: None }, &stats(2.64, 1.0, 1.0))
+            .unwrap();
         let (m, d) = o.energy_multiplier.unwrap();
         assert!((m - 2.584).abs() < 1e-9 && (d - 25.0).abs() < 1e-9, "{m} {d}");
         assert!((o.effects[0].buff.value - 0.45 * 2.64).abs() < 1e-9);
         assert!(o.refreshable);
+    }
+
+    #[test]
+    fn enemy_effects_from_maps() {
+        let src = r#"fn on_cast(a) {
+            a.mark(#{ seconds: 10, radius: a.value("range"), vulnerability: 1.0,
+                      explosion: #{ type: "blast", damage: 800.0 * a.strength, radius: 10, falloff: 0.6 } });
+            a.pulse(#{ hit: #{ type: "Electricity", damage: 10 }, every: 3, targets: 5.0, radius: 15, seconds: 30 });
+        }"#;
+        let mut a = roar();
+        a.values.push(val("", Scaling::Range, &[25.0], "m"));
+        let v = validate(src, &a);
+        assert!(v.ok, "{:?}", v.errors);
+        let o = v.samples[1].1.as_ref().unwrap();
+        let EnemyEffect::Mark(m) = &o.enemy[0] else { panic!("{:?}", o.enemy) };
+        let x = m.explosion.as_ref().unwrap();
+        assert_eq!((x.damage_type.clone(), x.damage), (DamageType::Blast, 2000.0));
+        assert!(matches!(o.enemy[1], EnemyEffect::Pulse { targets: 5, .. }));
+        let bad = validate("fn on_cast(a) { a.mark(#{ seconds: 5, radius: 3, typo: 1 }); }", &a);
+        assert!(bad.errors[0].contains("typo"), "{:?}", bad.errors);
+        let bad = validate("fn on_cast(a) { a.strike(#{ hits: [#{ type: \"Plasma\", damage: 1 }], radius: 3 }); }", &a);
+        assert!(bad.errors[0].contains("Plasma"), "{:?}", bad.errors);
     }
 
     #[test]

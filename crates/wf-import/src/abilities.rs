@@ -95,6 +95,11 @@ static SERIES: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+/// "5 million": written out, so the "m" is not read as metres.
+static MILLION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(\d[\d,]*(?:\.\d+)?)\s*million").unwrap());
+/// `{{AbilityU10.3/Tabber | Haste ...}}`: one variant's fields (Reservoirs' motes).
+static TABBER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)\{\{AbilityU10\.3/Tabber\s*\|\s*([^\n|]+?)\s*\n(.*?)\n\s*\}\}").unwrap());
 static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*\|\s*([a-z]+)\s*=(.*)$").unwrap());
 
 fn clean(s: &str) -> String {
@@ -113,6 +118,12 @@ fn num(s: &str) -> Option<f64> {
 /// One infobox segment ("150 / 300 / 500 / 800 (explosion Blast damage)").
 fn segment(seg: &str, scaling: Scaling) -> Option<AbilityValue> {
     let text = clean(seg);
+    let text = MILLION
+        .replace_all(&text, |c: &regex::Captures| match num(&c[1]) {
+            Some(n) => format!("{}", n * 1e6),
+            None => c[0].to_string(),
+        })
+        .to_string();
     if text.is_empty() || text.eq_ignore_ascii_case("n/a") {
         return None;
     }
@@ -198,7 +209,12 @@ pub fn parse(name: &str, frame: Option<&str>, text: &str, locator: &str) -> Opti
     if !text.contains("{{AbilityU10") && !text.contains("| energy") {
         return None;
     }
-    let f = fields(text);
+    // Variant tabs (Reservoirs' Vitality, Haste and Shock motes): their
+    // values get the tab's name in front ("Haste: fire rate").
+    let tabs: Vec<(String, BTreeMap<String, String>)> =
+        TABBER.captures_iter(text).map(|c| (clean(&c[1]), fields(&c[2]))).collect();
+    let top = TABBER.replace_all(text, "");
+    let f = fields(&top);
     let mut values = Vec::new();
     let mut unparsed = Vec::new();
     let mut notes = Vec::new();
@@ -219,19 +235,29 @@ pub fn parse(name: &str, frame: Option<&str>, text: &str, locator: &str) -> Opti
             drain = num(&c[1]);
         }
     }
-    for (field, scaling) in [
-        ("strength", Scaling::Strength),
-        ("duration", Scaling::Duration),
-        ("range", Scaling::Range),
-        ("misc", Scaling::None),
-    ] {
+    let blocks = std::iter::once((String::new(), &f)).chain(tabs.iter().map(|(n, m)| (n.clone(), m)));
+    for ((tab, f), (field, scaling)) in blocks.flat_map(|b| {
+        [
+            ("strength", Scaling::Strength),
+            ("duration", Scaling::Duration),
+            ("range", Scaling::Range),
+            ("misc", Scaling::None),
+        ]
+        .into_iter()
+        .map(move |fs| (b.clone(), fs))
+    }) {
         let Some(raw) = f.get(field) else { continue };
         for seg in BR.split(raw) {
             let c = clean(seg);
             if c.is_empty() || c.eq_ignore_ascii_case("n/a") {
                 continue;
             }
-            match segment(seg, scaling) {
+            match segment(seg, scaling).map(|mut v| {
+                if !tab.is_empty() {
+                    v.label = format!("{tab}: {}", v.label).trim().to_string();
+                }
+                v
+            }) {
                 Some(v) => {
                     if field == "misc" && (v.label.contains("drain") || v.unit == "/s") && drain.is_none() {
                         drain = v.ranks.last().copied();
@@ -301,6 +327,23 @@ mod tests {
     const ROAR: &str = "{{AbilityU10.3\n| name = Roar\n| energy = 75\n| strength = 10 / 15 / 25 / 50 %\n| range = 15 / 20 / 22 / 25 m\n| duration = 30 s\n| subsumable = true\n| info = *Rhino roars\n| helminth = *Subsuming Rhino. **However, Subsumed Roar's damage bonus is reduced to {{Stat|Ability Strength|icon=only}}'''2% / 9% / 15% / 30%'''. More.\n}}";
     const PRIME: &str = "| energy = 100\n| strength = 150 / 300 / 500 / 800 (explosion {{D|Blast}} damage)<br>35% / 40% / 45% / 50% (slow/speed-up)\n| range = 6 / 7 / 8 / 10 m (explosion radius)\n| duration = 2 / 3 / 4 / 6 s (wave duration)<br>10 / 15 / 20 / 30 s (prime duration)\n| misc = 5 m (starting wave radius)<br>20% ({{D|Blast}} status chance)<br>+100% ([[Damage Vulnerability]])\n| info = x";
     const PEACE: &str = "| energy = 25\n| strength = +100% / +115% / +133% / +150% (base damage bonus)\n| range = 15° (minimum {{text||FoV|hover=Field of View}})\n| duration = N/A\n| misc = 50 (base damage)<br/>+150% (ramp up damage bonus)\n| info = x";
+
+    #[test]
+    fn tabbed_variants_and_millions() {
+        let text = "{{AbilityU10.3\n| name = Reservoirs\n| energy = 25\n\
+            | sub = {{AbilityU10.3/Tabber | Vitality\n| strength = 300 (max health)\n}}\n\
+            {{AbilityU10.3/Tabber | Haste\n| strength = 20 % (movement speed)<br>30 % (fire rate)\n\
+            | duration = 19 / 22 / 26 / 30 s (Mote lifespan)\n}}\n\
+            | strength = \n| range = 5 m (Reservoir range)\n\
+            | misc = 5 million (spark damage cap)<br>10 m (spark seek range)\n| info = x\n}}";
+        let a = parse("Reservoirs", Some("Wisp"), text, "Reservoirs@1").unwrap();
+        let v = a.values.iter().find(|v| v.label == "Haste: fire rate").expect("tab value");
+        assert_eq!((v.ranks.as_slice(), v.unit.as_str(), v.scaling), ([30.0].as_slice(), "%", Scaling::Strength));
+        assert!(a.values.iter().any(|v| v.label == "Vitality: max health"));
+        assert!(a.values.iter().any(|v| v.label == "Reservoir range" && v.scaling == Scaling::Range));
+        let cap = a.values.iter().find(|v| v.label == "spark damage cap").expect("cap");
+        assert_eq!((cap.ranks[0], cap.unit.as_str()), (5e6, ""));
+    }
 
     #[test]
     fn roar_with_helminth_values() {

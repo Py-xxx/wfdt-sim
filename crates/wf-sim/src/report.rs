@@ -101,6 +101,10 @@ pub struct FrameReport {
     /// Seconds the player could not fire waiting for energy.
     pub energy_wait: Spread,
     pub energy_spent: Spread,
+    /// What abilities did to enemies, per run: marks, hits, sparks,
+    /// explosions, beams, pulses.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub enemy_events: BTreeMap<String, Spread>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -190,6 +194,17 @@ pub fn aggregate(
                 channel_drops: s(&|r| f64::from(r.channel_drops)),
                 energy_wait: s(&|r| r.energy_wait),
                 energy_spent: s(&|r| r.energy_spent),
+                enemy_events: runs
+                    .iter()
+                    .flat_map(|r| r.ability_events.keys().cloned())
+                    .collect::<BTreeSet<String>>()
+                    .into_iter()
+                    .map(|k| {
+                        let sp =
+                            Spread::of(runs.iter().map(|r| f64::from(r.ability_events.get(&k).copied().unwrap_or(0))));
+                        (k, sp)
+                    })
+                    .collect(),
             }
         }),
         buff_stacks: buffs

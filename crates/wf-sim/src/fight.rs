@@ -10,9 +10,11 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::rc::Rc;
 use wf_core::{DamageType, Falloff, ReloadStyle, ShotType, TriggerType, Weapon};
-use wf_engine::calc::{calculate, defend, Layers, ResolvedMod, Timing};
+use wf_engine::calc::{calculate, defend, tick_count, Layers, ResolvedMod, Timing};
 use wf_engine::exalted;
+use wf_engine::frame::{EnemyEffect, Mark};
 use wf_engine::rules::RulesUsed;
+use wf_engine::{Buff, BuffKind};
 use wf_engine::{Build, Location, Part, Statuses, Target};
 
 /// Enemies are this wide for shot lines and area reach (`sim.hit_radius`).
@@ -175,6 +177,8 @@ pub struct RunResult {
     pub casts: BTreeMap<String, u32>,
     /// Times a channel ended because energy ran out.
     pub channel_drops: u32,
+    /// What abilities did to enemies: marks, sparks, explosions, beams, pulses.
+    pub ability_events: BTreeMap<String, u32>,
     /// Seconds the player could not fire for lack of energy.
     pub energy_wait: f64,
     pub energy_spent: f64,
@@ -196,7 +200,25 @@ enum EvKind {
     Land(Landing),
     DotTick(usize),
     HeatTick(usize),
-    BlastFuse { unit: usize, id: u64 },
+    BlastFuse {
+        unit: usize,
+        id: u64,
+    },
+    /// A wave reaches an enemy: cast `cast`'s mark goes on.
+    Mark {
+        cast: usize,
+        unit: usize,
+    },
+    Pulse {
+        cast: usize,
+        effect: usize,
+        generation: u32,
+    },
+    Spark {
+        from: usize,
+        cast: usize,
+        amount: f64,
+    },
     End,
 }
 
@@ -276,6 +298,8 @@ struct Unit {
     strip: Strip,
     /// Blast stacks: (id, H).
     blast: Vec<(u64, f64)>,
+    /// Ability marks: (cast index, until).
+    marks: Vec<(usize, f64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -365,6 +389,11 @@ struct FrameState {
     casts: Vec<u32>,
     mult: f64,
     mult_until: f64,
+    /// Per cast: pulses of an older cast stop when it is recast.
+    pulse_gen: Vec<u32>,
+    pulses_left: Vec<Option<u32>>,
+    /// Per cast: when its beam can fire again.
+    beam_ready: Vec<f64>,
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -380,6 +409,7 @@ struct Key {
     splash: bool,
     ramp: u32,
     abilities: u64,
+    marks: u64,
 }
 
 pub struct Run<'a> {
@@ -400,7 +430,13 @@ pub struct Run<'a> {
     waves_spawned: u32,
     ended: bool,
     fs: FrameState,
+    /// The build with the frame's active buffs and a unit's marks, by
+    /// (active casts, vulnerability marks).
+    builds: HashMap<(u64, u64), Rc<Build>>,
 }
+
+/// Damage source name of Breach Surge-style sparks (sparks make no sparks).
+const SPARK: &str = "spark";
 
 fn falloff_factor(f: &Option<Falloff>, d: f64) -> f64 {
     match f {
@@ -464,6 +500,7 @@ impl<'a> Run<'a> {
             waves_spawned: 0,
             ended: false,
             fs: FrameState::default(),
+            builds: HashMap::new(),
         };
         if let Some(f) = &s.frame {
             let n = f.resolved.outcomes.len();
@@ -474,6 +511,9 @@ impl<'a> Run<'a> {
                 since: vec![None; n],
                 casts: vec![0; n],
                 mult: 1.0,
+                pulse_gen: vec![0; n],
+                pulses_left: vec![None; n],
+                beam_ready: vec![0.0; n],
                 ..Default::default()
             };
         }
@@ -733,18 +773,12 @@ impl<'a> Run<'a> {
             splash,
             ramp: self.ramp_bursts(),
             abilities: self.active_mask(),
+            marks: self.vuln_mask(u),
         };
         if let Some(p) = self.cache.get(&key) {
             return p.clone();
         }
-        let mut build = match &self.s.frame {
-            Some(f) => {
-                let t = self.t;
-                let until = &self.fs.until;
-                wf_engine::frame::with_frame(&self.s.build, &f.resolved, |i| until[i] > t)
-            }
-            None => self.s.build.clone(),
-        };
+        let mut build = (*self.build_for(u)).clone();
         for (i, spec) in self.s.trackers.iter().enumerate() {
             build.stacks.insert(spec.mod_name.clone(), f64::from(stacks[i]));
         }
@@ -765,7 +799,43 @@ impl<'a> Run<'a> {
 
     fn defend(&mut self, u: usize, dt: &DamageType, amount: f64) -> Layers {
         let target = self.target_of(u, Part::Body);
-        defend(&target, &self.s.build, dt, amount)
+        let build = self.build_for(u);
+        defend(&target, &build, dt, amount)
+    }
+
+    /// The build as it stands for hits on `u`: the frame's active buffs and
+    /// the vulnerability of the marks on `u`.
+    fn build_for(&mut self, u: usize) -> Rc<Build> {
+        let key = (self.active_mask(), self.vuln_mask(u));
+        if let Some(b) = self.builds.get(&key) {
+            return b.clone();
+        }
+        let s = self.s;
+        let mut b = match &s.frame {
+            Some(f) => {
+                let t = self.t;
+                let until = &self.fs.until;
+                wf_engine::frame::with_frame(&s.build, &f.resolved, |i| until[i] > t)
+            }
+            None => s.build.clone(),
+        };
+        if let Some(f) = &s.frame {
+            for i in 0..f.resolved.outcomes.len().min(64) {
+                if key.1 & (1 << i) == 0 {
+                    continue;
+                }
+                if let Some(m) = self.mark_spec(i) {
+                    b.buffs.push(Buff {
+                        label: f.resolved.outcomes[i].ability.clone(),
+                        kind: BuffKind::Vulnerability { group: None, damage_type: None },
+                        value: m.vulnerability,
+                    });
+                }
+            }
+        }
+        let b = Rc::new(b);
+        self.builds.insert(key, b.clone());
+        b
     }
 
     // ------------------------------------------------------------ damage
@@ -817,6 +887,9 @@ impl<'a> Run<'a> {
             un.health -= l.health;
         }
         self.record(source, dealt);
+        if dealt > 0.0 && source != SPARK {
+            self.maybe_spark(u, dealt);
+        }
         dealt
     }
 
@@ -867,6 +940,8 @@ impl<'a> Run<'a> {
                 self.trace(|| format!("Bind ({bind} stack(s)) pulls {pulled} enemy(ies) within {r:.0} m"));
             }
         }
+        // Marked enemies explode (Molecular Prime).
+        self.death_explosion(u);
         // Blast stacks go off on death.
         let blast = std::mem::take(&mut self.units[u].blast);
         if !blast.is_empty() {
@@ -947,109 +1022,117 @@ impl<'a> Run<'a> {
         }
         self.rules.add("status.durations");
         let sd = 1.0 + p.status_duration;
-        let t = self.t;
         match dt {
             DamageType::Slash | DamageType::Toxin | DamageType::Electricity | DamageType::Gas => {
                 let Some(spec) = p.dot(dt) else { return };
                 self.rules.add("status.own_timers");
-                if *dt == DamageType::Gas {
-                    self.rules.add("gas.cloud");
-                    // Up to 10 clouds per host: the oldest gives way.
-                    let active: Vec<usize> = (0..self.dots.len())
-                        .filter(|&i| {
-                            self.dots[i].host == u && self.dots[i].kind == DamageType::Gas && self.dots[i].left > 0
-                        })
-                        .collect();
-                    if active.len() >= 10 {
-                        self.dots[active[0]].left = 0;
-                        *self.units[u].dots.entry(DamageType::Gas).or_default() -= 1;
-                    }
-                }
                 if spec.ticks == 0 {
                     return;
                 }
                 let raw = spec.raw[tier.min(spec.raw.len() - 1)] * k;
-                self.dots.push(Dot {
-                    host: u,
-                    kind: dt.clone(),
-                    tick_type: spec.tick_type.clone(),
-                    raw,
-                    left: spec.ticks,
-                });
-                *self.units[u].dots.entry(dt.clone()).or_default() += 1;
-                let id = self.dots.len() - 1;
-                let first = self.first_tick();
-                self.push(t + first, EvKind::DotTick(id));
+                self.start_dot(u, dt, spec.tick_type.clone(), raw, spec.ticks);
             }
             DamageType::Heat => {
                 let Some(spec) = p.dot(dt) else { return };
-                self.rules.add("heat.combined");
                 let raw = spec.raw[tier.min(spec.raw.len() - 1)] * k;
-                let dur = 6.0 * sd;
-                let steps_now = self.strip_steps(u);
-                let un = &mut self.units[u];
-                match &mut un.heat {
-                    Some(h) => {
-                        self.rules.add("heat.new_stack_next_tick");
-                        h.raw += raw;
-                        h.end = h.end.max(t + dur);
-                    }
-                    None => {
-                        un.heat = Some(HeatGroup { raw, end: t + dur });
-                        un.strip = Strip {
-                            ramp_start: t,
-                            steps_at_start: steps_now,
-                            ended: None,
-                            steps_at_end: 0,
-                            step: 0.5 * sd,
-                            recovery_step: 1.5 * sd,
-                        };
-                        let first = self.first_tick();
-                        self.push(t + first, EvKind::HeatTick(u));
-                    }
-                }
+                self.start_heat(u, raw, sd);
             }
             DamageType::Blast => {
                 if p.blast_h.is_empty() {
                     return;
                 }
-                self.rules.add("blast.fuse");
                 let h = p.blast_h[tier.min(p.blast_h.len() - 1)] * k;
-                self.next_blast += 1;
-                let id = self.next_blast;
-                self.units[u].blast.push((id, h));
-                if self.units[u].blast.len() as u32 >= p.blast_cap {
-                    let stacks = std::mem::take(&mut self.units[u].blast);
-                    self.trace(|| format!("Blast cap: {} stacks detonate", stacks.len()));
-                    for (_, h) in &stacks {
-                        let e = f64::from((0.3f32 * *h as f32).max(1.0));
-                        let l = self.defend(u, &DamageType::Blast, e);
-                        self.apply(u, &l, "Blast");
-                    }
-                    let sum: f64 = stacks.iter().map(|(_, h)| *h).sum();
-                    self.blast_radial(u, sum);
-                } else {
-                    self.push(t + 1.5 * sd, EvKind::BlastFuse { unit: u, id });
-                }
+                self.add_blast(u, h, p.blast_cap, sd);
             }
-            _ => {
-                self.rules.add("status.stack_caps");
-                let mut cap = stack_cap(dt);
-                if *dt == DamageType::Cold && self.units[u].overguard > 0.0 {
-                    self.rules.add("overguard.status");
-                    cap = 4;
-                }
-                let dur = status_duration(dt) * sd;
-                let q = self.units[u].timed.entry(dt.clone()).or_default();
-                while q.front().is_some_and(|e| *e <= t) {
-                    q.pop_front();
-                }
-                if q.len() >= cap {
-                    q.pop_front();
-                }
-                q.push_back(t + dur);
+            _ => self.add_timed(u, dt, sd),
+        }
+    }
+
+    fn start_dot(&mut self, u: usize, dt: &DamageType, tick_type: DamageType, raw: f64, ticks: u32) {
+        if *dt == DamageType::Gas {
+            self.rules.add("gas.cloud");
+            // Up to 10 clouds per host: the oldest gives way.
+            let active: Vec<usize> = (0..self.dots.len())
+                .filter(|&i| self.dots[i].host == u && self.dots[i].kind == DamageType::Gas && self.dots[i].left > 0)
+                .collect();
+            if active.len() >= 10 {
+                self.dots[active[0]].left = 0;
+                *self.units[u].dots.entry(DamageType::Gas).or_default() -= 1;
             }
         }
+        self.dots.push(Dot { host: u, kind: dt.clone(), tick_type, raw, left: ticks });
+        *self.units[u].dots.entry(dt.clone()).or_default() += 1;
+        let id = self.dots.len() - 1;
+        let first = self.first_tick();
+        self.push(self.t + first, EvKind::DotTick(id));
+    }
+
+    fn start_heat(&mut self, u: usize, raw: f64, sd: f64) {
+        let t = self.t;
+        self.rules.add("heat.combined");
+        let dur = 6.0 * sd;
+        let steps_now = self.strip_steps(u);
+        let un = &mut self.units[u];
+        match &mut un.heat {
+            Some(h) => {
+                self.rules.add("heat.new_stack_next_tick");
+                h.raw += raw;
+                h.end = h.end.max(t + dur);
+            }
+            None => {
+                un.heat = Some(HeatGroup { raw, end: t + dur });
+                un.strip = Strip {
+                    ramp_start: t,
+                    steps_at_start: steps_now,
+                    ended: None,
+                    steps_at_end: 0,
+                    step: 0.5 * sd,
+                    recovery_step: 1.5 * sd,
+                };
+                let first = self.first_tick();
+                self.push(t + first, EvKind::HeatTick(u));
+            }
+        }
+    }
+
+    fn add_blast(&mut self, u: usize, h: f64, cap: u32, sd: f64) {
+        let t = self.t;
+        self.rules.add("blast.fuse");
+        self.next_blast += 1;
+        let id = self.next_blast;
+        self.units[u].blast.push((id, h));
+        if self.units[u].blast.len() as u32 >= cap {
+            let stacks = std::mem::take(&mut self.units[u].blast);
+            self.trace(|| format!("Blast cap: {} stacks detonate", stacks.len()));
+            for (_, h) in &stacks {
+                let e = f64::from((0.3f32 * *h as f32).max(1.0));
+                let l = self.defend(u, &DamageType::Blast, e);
+                self.apply(u, &l, "Blast");
+            }
+            let sum: f64 = stacks.iter().map(|(_, h)| *h).sum();
+            self.blast_radial(u, sum);
+        } else {
+            self.push(t + 1.5 * sd, EvKind::BlastFuse { unit: u, id });
+        }
+    }
+
+    fn add_timed(&mut self, u: usize, dt: &DamageType, sd: f64) {
+        let t = self.t;
+        self.rules.add("status.stack_caps");
+        let mut cap = stack_cap(dt);
+        if *dt == DamageType::Cold && self.units[u].overguard > 0.0 {
+            self.rules.add("overguard.status");
+            cap = 4;
+        }
+        let dur = status_duration(dt) * sd;
+        let q = self.units[u].timed.entry(dt.clone()).or_default();
+        while q.front().is_some_and(|e| *e <= t) {
+            q.pop_front();
+        }
+        if q.len() >= cap {
+            q.pop_front();
+        }
+        q.push_back(t + dur);
     }
 
     // ------------------------------------------------------------ hits
@@ -1115,6 +1198,7 @@ impl<'a> Run<'a> {
             let source = if main { "direct".to_string() } else { p.attack_name.clone() };
             let outcome = self.hit(l.unit, &p, l.falloff, l.part, &source, main);
             self.after_hit(&outcome);
+            self.beam(l.unit);
             self.fire_trigger(Trigger::Hit);
             if l.part == Part::Head {
                 self.fire_trigger(Trigger::HeadHit);
@@ -1383,7 +1467,13 @@ impl<'a> Run<'a> {
         }
         let tpl = &self.s.templates[self.units[tgt].template];
         let aoe = self.s.weapon.attacks[attack].shot_type.as_ref().is_some_and(|s| s.value == ShotType::AoE);
-        let part = if !aoe && tpl.scaled.head_multiplier.is_some() && self.rng.chance(self.s.realism.headshot_rate) {
+        let head = tpl.scaled.head_multiplier.is_some();
+        let part = if !aoe && self.marked(tgt, |m| m.growth).is_some() && {
+            self.rules.add("realism.growth_hits");
+            self.rng.chance(self.s.realism.growth_hit_rate)
+        } {
+            Part::Growth
+        } else if !aoe && head && self.rng.chance(self.s.realism.headshot_rate) {
             Part::Head
         } else {
             Part::Body
@@ -1467,6 +1557,7 @@ impl<'a> Run<'a> {
                     heat: None,
                     strip: Strip::default(),
                     blast: Vec::new(),
+                    marks: Vec::new(),
                 });
             }
             if dummy {
@@ -1614,6 +1705,9 @@ impl<'a> Run<'a> {
                 EvKind::DotTick(id) => self.dot_tick(id),
                 EvKind::HeatTick(u) => self.heat_tick(u),
                 EvKind::BlastFuse { unit, id } => self.blast_fuse(unit, id),
+                EvKind::Mark { cast, unit } => self.put_mark(unit, cast),
+                EvKind::Pulse { cast, effect, generation } => self.pulse(cast, effect, generation),
+                EvKind::Spark { from, cast, amount } => self.spark(from, cast, amount),
                 EvKind::End => self.ended = true,
             }
         }
@@ -1652,7 +1746,7 @@ impl<'a> Run<'a> {
                     on -= (fs.until[i] - end).max(0.0);
                 }
                 let share = if end > 0.0 { (on / end).clamp(0.0, 1.0) } else { 0.0 };
-                if oc.drain.is_some() || !oc.effects.is_empty() {
+                if oc.drain.is_some() || oc.placed || !oc.effects.is_empty() || !oc.enemy.is_empty() {
                     o.buff_uptime.insert(oc.ability.clone(), share);
                     o.buff_stacks.insert(oc.ability.clone(), share);
                 }
@@ -1780,9 +1874,11 @@ impl<'a> Run<'a> {
         self.energy_update();
         let t = self.t;
         let o = &f.resolved.outcomes[i];
-        if o.drain.is_some() {
+        if o.drain.is_some() || o.placed {
+            if self.fs.since[i].is_none() {
+                self.fs.since[i] = Some(t);
+            }
             self.fs.until[i] = f64::INFINITY;
-            self.fs.since[i] = Some(t);
             if f.weapon_channel == Some(i) && self.s.peacemaker && self.s.build.ramp_bursts.is_none() {
                 // A new Peacemaker starts its ramp over.
                 self.player.ramp_shots = 0;
@@ -1797,6 +1893,305 @@ impl<'a> Run<'a> {
         if let Some((x, d)) = o.energy_multiplier {
             self.fs.mult = x;
             self.fs.mult_until = t + d;
+        }
+        for (ei, e) in o.enemy.iter().enumerate() {
+            self.enemy_effect(i, ei, e);
+        }
+    }
+
+    // ------------------------------------------------------------ abilities on enemies
+
+    fn event(&mut self, what: &str) {
+        *self.out.ability_events.entry(what.to_string()).or_default() += 1;
+    }
+
+    fn ability_name(&self, i: usize) -> String {
+        self.s.frame.as_ref().map(|f| f.resolved.outcomes[i].ability.clone()).unwrap_or_default()
+    }
+
+    /// The mark cast `i` puts on enemies, if it has one.
+    fn mark_spec(&self, i: usize) -> Option<&'a Mark> {
+        let s: &'a Setup = self.s;
+        s.frame.as_ref()?.resolved.outcomes.get(i)?.enemy.iter().find_map(|e| match e {
+            EnemyEffect::Mark(m) => Some(m),
+            _ => None,
+        })
+    }
+
+    /// The first mark on `u` still on that passes `pick`: (cast, mark).
+    fn marked(&self, u: usize, pick: impl Fn(&Mark) -> bool) -> Option<(usize, &'a Mark)> {
+        let t = self.t;
+        self.units[u]
+            .marks
+            .iter()
+            .filter(|(_, until)| *until > t)
+            .find_map(|&(i, _)| self.mark_spec(i).filter(|m| pick(m)).map(|m| (i, m)))
+    }
+
+    /// Bits of the casts whose vulnerability marks are on `u`.
+    fn vuln_mask(&self, u: usize) -> u64 {
+        let t = self.t;
+        let mut m = 0u64;
+        for &(i, until) in &self.units[u].marks {
+            if until > t && i < 64 && self.mark_spec(i).is_some_and(|mk| mk.vulnerability != 0.0) {
+                m |= 1 << i;
+            }
+        }
+        m
+    }
+
+    /// Status duration abilities get: 1 + the status duration buffs of
+    /// active casts (Prismatic Gem).
+    fn ability_status_duration(&self) -> f64 {
+        let Some(f) = &self.s.frame else { return 1.0 };
+        let t = self.t;
+        let extra: f64 = f
+            .resolved
+            .outcomes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.fs.until[*i] > t)
+            .flat_map(|(_, o)| o.effects.iter())
+            .filter(|e| e.buff.kind == BuffKind::StatusDuration)
+            .map(|e| e.buff.value)
+            .sum();
+        1.0 + extra
+    }
+
+    /// A proc from an ability hit of `damage` (`ability.status`): DoTs tick
+    /// like a weapon's on the ability's damage.
+    fn ability_proc(&mut self, u: usize, dt: &DamageType, damage: f64) {
+        if !self.units[u].alive {
+            return;
+        }
+        self.rules.add("ability.status");
+        self.rules.add("status.durations");
+        let sd = self.ability_status_duration();
+        match dt {
+            DamageType::Slash | DamageType::Toxin | DamageType::Electricity | DamageType::Gas => {
+                let (coef, tick_type) =
+                    if *dt == DamageType::Slash { (0.35, DamageType::Cinematic) } else { (0.5, dt.clone()) };
+                let first = self.first_tick();
+                let ticks = tick_count(1.0, 6.0 * sd, first);
+                if ticks > 0 {
+                    self.start_dot(u, dt, tick_type, (damage * coef).max(1.0), ticks);
+                }
+            }
+            DamageType::Heat => self.start_heat(u, (damage * 0.5).max(1.0), sd),
+            DamageType::Blast => {
+                let cap = if self.s.templates[self.units[u].template].boss { 4 } else { 10 };
+                self.add_blast(u, damage * 0.5, cap, sd);
+            }
+            _ => self.add_timed(u, dt, sd),
+        }
+    }
+
+    /// One ability hit on `u`; procs its type when `proc`. Returns the type
+    /// procced, for on-status triggers.
+    fn ability_hit(&mut self, u: usize, dt: &DamageType, damage: f64, proc: bool, source: &str) {
+        if !self.units[u].alive {
+            return;
+        }
+        let l = self.defend(u, dt, damage);
+        self.apply(u, &l, source);
+        if proc {
+            self.ability_proc(u, dt, damage);
+        }
+    }
+
+    fn enemy_effect(&mut self, i: usize, ei: usize, e: &'a EnemyEffect) {
+        let t = self.t;
+        let name = self.ability_name(i);
+        self.rules.add("ability.marks_at_cast");
+        match e {
+            EnemyEffect::Mark(m) => {
+                let mut now = 0;
+                for u in self.alive_units() {
+                    let d = dist(self.pos(u), (0.0, 0.0));
+                    if d > m.radius + HIT_RADIUS {
+                        continue;
+                    }
+                    let delay = if m.wave_speed > 0.0 { ((d - m.wave_start) / m.wave_speed).max(0.0) } else { 0.0 };
+                    if delay <= 0.0 {
+                        self.put_mark(u, i);
+                        now += 1;
+                    } else {
+                        self.push(t + delay, EvKind::Mark { cast: i, unit: u });
+                    }
+                }
+                self.trace(|| format!("{name} marks {now} enemy(ies) now"));
+            }
+            EnemyEffect::Strike { hits, radius, procs } => {
+                let mut n = 0;
+                for v in self.alive_units() {
+                    if dist(self.pos(v), (0.0, 0.0)) > radius + HIT_RADIUS {
+                        continue;
+                    }
+                    n += 1;
+                    for h in hits {
+                        self.ability_hit(v, &h.damage_type, h.damage, *procs, &name);
+                    }
+                    self.check_death(v, None);
+                }
+                self.event(&format!("{name} hits"));
+                self.trace(|| format!("{name} hits {n} enemy(ies)"));
+            }
+            EnemyEffect::Pulse { every, count, .. } => {
+                self.fs.pulse_gen[i] += 1;
+                self.fs.pulses_left[i] = *count;
+                let generation = self.fs.pulse_gen[i];
+                self.push(t + every, EvKind::Pulse { cast: i, effect: ei, generation });
+            }
+            EnemyEffect::Beam { .. } => self.fs.beam_ready[i] = t,
+        }
+    }
+
+    fn put_mark(&mut self, u: usize, i: usize) {
+        let Some(m) = self.mark_spec(i) else { return };
+        if !self.units[u].alive {
+            return;
+        }
+        let until = self.t + m.seconds;
+        let marks = &mut self.units[u].marks;
+        match marks.iter_mut().find(|(c, _)| *c == i) {
+            Some(e) => e.1 = e.1.max(until),
+            None => marks.push((i, until)),
+        }
+        if m.immobilize && self.units[u].overguard <= 0.0 {
+            let p = self.pos(u);
+            let un = &mut self.units[u];
+            un.pos0 = p;
+            un.move_t = un.move_t.max(until);
+        }
+        let name = self.ability_name(i);
+        self.event(&format!("{name} marks"));
+    }
+
+    fn pulse(&mut self, i: usize, ei: usize, generation: u32) {
+        let s: &'a Setup = self.s;
+        let Some(f) = &s.frame else { return };
+        if self.fs.pulse_gen[i] != generation || self.fs.until[i] <= self.t {
+            return;
+        }
+        let EnemyEffect::Pulse { hit, every, targets, radius, status_chance, .. } = &f.resolved.outcomes[i].enemy[ei]
+        else {
+            return;
+        };
+        let name = f.resolved.outcomes[i].ability.clone();
+        let mut near: Vec<(usize, f64)> = self
+            .alive_units()
+            .into_iter()
+            .map(|v| (v, dist(self.pos(v), (0.0, 0.0))))
+            .filter(|(_, d)| *d <= radius + HIT_RADIUS)
+            .collect();
+        near.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let hit_any = !near.is_empty();
+        for (v, _) in near.into_iter().take(*targets as usize) {
+            let proc = self.rng.chance(*status_chance);
+            self.ability_hit(v, &hit.damage_type, hit.damage, proc, &name);
+            self.check_death(v, None);
+        }
+        if hit_any {
+            self.event(&format!("{name} pulses"));
+            if let Some(n) = &mut self.fs.pulses_left[i] {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    return;
+                }
+            }
+        }
+        if self.fs.until[i] > self.t + every {
+            self.push(self.t + every, EvKind::Pulse { cast: i, effect: ei, generation });
+        }
+    }
+
+    /// Prismatic Gem: a weapon hit on `u` sends the beam's hits at it.
+    fn beam(&mut self, u: usize) {
+        let s: &'a Setup = self.s;
+        let Some(f) = &s.frame else { return };
+        let t = self.t;
+        for i in 0..f.resolved.outcomes.len() {
+            if self.fs.until[i] <= t || self.fs.beam_ready[i] > t + 1e-9 {
+                continue;
+            }
+            for e in &f.resolved.outcomes[i].enemy {
+                let EnemyEffect::Beam { hits, every, procs, .. } = e else { continue };
+                self.fs.beam_ready[i] = t + every;
+                let name = f.resolved.outcomes[i].ability.clone();
+                let mut out = HitOutcome::default();
+                for h in hits {
+                    if !self.units[u].alive {
+                        break;
+                    }
+                    self.ability_hit(u, &h.damage_type, h.damage, *procs, &name);
+                    if *procs {
+                        out.procs.push(h.damage_type.clone());
+                    }
+                }
+                self.event(&format!("{name} beams"));
+                self.after_hit(&out);
+                self.check_death(u, None);
+            }
+        }
+    }
+
+    /// Breach Surge: damage to a marked enemy may release a spark.
+    fn maybe_spark(&mut self, u: usize, dealt: f64) {
+        let Some((i, m)) = self.marked(u, |m| m.sparks.is_some()) else { return };
+        let Some(sp) = &m.sparks else { return };
+        let un = &self.units[u];
+        if un.overguard > 0.0 {
+            return;
+        }
+        let killed = !un.dummy && un.health <= 0.0;
+        if !self.rng.chance(if killed { 1.0 } else { sp.chance }) {
+            return;
+        }
+        let amount = (dealt * sp.multiplier).min(sp.cap.unwrap_or(f64::INFINITY)) * sp.crit_multiplier;
+        self.push(self.t, EvKind::Spark { from: u, cast: i, amount });
+    }
+
+    fn spark(&mut self, from: usize, i: usize, amount: f64) {
+        let Some(sp) = self.mark_spec(i).and_then(|m| m.sparks.as_ref()) else { return };
+        self.rules.add("ability.spark_chain");
+        let center = self.pos(from);
+        let near: Vec<usize> = self
+            .alive_units()
+            .into_iter()
+            .filter(|&v| v != from && dist(self.pos(v), center) <= sp.radius + HIT_RADIUS)
+            .collect();
+        self.event("sparks");
+        if near.is_empty() {
+            return;
+        }
+        let v = near[((self.rng.f64() * near.len() as f64) as usize).min(near.len() - 1)];
+        let l = self.defend(v, &sp.damage_type, amount);
+        let dealt = self.apply(v, &l, SPARK);
+        if self.rng.chance(sp.status_chance) {
+            self.ability_proc(v, &sp.damage_type, amount);
+        }
+        self.trace(|| format!("spark hits for {dealt:.0}"));
+        self.check_death(v, None);
+    }
+
+    /// A marked enemy that dies explodes (Molecular Prime); explosions can
+    /// kill and so chain.
+    fn death_explosion(&mut self, u: usize) {
+        let Some((i, m)) = self.marked(u, |m| m.explosion.is_some()) else { return };
+        let Some(x) = &m.explosion else { return };
+        self.rules.add("ability.explosion_mods");
+        let name = self.ability_name(i);
+        self.event(&format!("{name} explosions"));
+        let center = self.pos(u);
+        for v in self.alive_units() {
+            let d = dist(self.pos(v), center);
+            if v == u || d > x.radius + HIT_RADIUS {
+                continue;
+            }
+            let k = 1.0 - x.falloff * (d / x.radius).min(1.0);
+            let proc = self.rng.chance(x.status_chance);
+            self.ability_hit(v, &x.damage_type, x.damage * k, proc, &name);
+            self.check_death(v, None);
         }
     }
 }

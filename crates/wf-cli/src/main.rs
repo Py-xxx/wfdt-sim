@@ -711,6 +711,9 @@ fn main() -> Result<()> {
                 for e in &o.effects {
                     println!("    {} {:?} {:.4} for {:.1} s", e.buff.label, e.buff.kind, e.buff.value, e.duration);
                 }
+                for e in &o.enemy {
+                    println!("    enemies: {}", serde_json::to_string(e)?);
+                }
             }
             for n in &rf.notes {
                 println!("  note: {n}");
@@ -814,6 +817,9 @@ fn print_sim(r: &SimReport) {
         println!("energy spent      {}", spread(&f.energy_spent));
         println!("channel drops     {}", spread(&f.channel_drops));
         println!("waiting on energy {} s", spread(&f.energy_wait));
+        for (k, v) in &f.enemy_events {
+            println!("{k:<17} {}", spread(v));
+        }
     }
     if !r.timeline.is_empty() {
         let t: Vec<String> = r.timeline.iter().take(20).map(|d| num1(*d)).collect();
