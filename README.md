@@ -108,6 +108,41 @@ weapon builds with each companion and Warframe, and also without the companion:
 ./target/release/thicc loadout request.json   # an optimize request plus "companions", "frames", "beam"
 ```
 
+## Synergies
+
+Every part of a loadout gets tags for what it produces and what it uses. The
+tags come from the data: mod and arcane conditions ("On Primary Weapon Kill"
+uses `kill:primary`), weapon status odds (`proc:slash`), what an ability script
+does (`slow`, `vulnerability`, `proc:heat`), and precepts. A few links come from
+wiki articles, each with a revision id (Prismatic Gem reacts to companion
+attacks; Condition Overload counts procs from any source). A link exists where
+one part produces what another uses. Only measured fights say what a link is
+worth.
+
+```sh
+./target/release/thicc audit build.json --scenario room.json --tags-only   # tags and links, no fights
+./target/release/thicc audit build.json --scenario room.json --runs 100    # each part's worth, linked pairs
+./target/release/thicc audit build.json --scenario room.json --pair "cast: Prismatic Gem" "companion: Dorma Hound"
+```
+
+A pair is measured from four fights on the same seeds: with both parts, A only,
+B only, and neither. Synergy = g(both)·g(neither)/(g(A)·g(B)) − 1, where g is
+how good the result is. A positive value means the two are worth more together.
+A negative one is an anti-synergy: they overlap, or one gets in the other's way.
+The runs are split into 5 batches; the noise is two standard errors, and values
+inside it are reported as not distinguishable. Links the engine can't simulate
+(enemy pulls, movement speed) are listed as "not measurable yet", not measured.
+
+The MCP tools:
+- `find_synergies`: graph only, fast. Give it an item, a mechanic or a build.
+- `explain_synergy`: the four fights for one pair.
+- `audit_loadout`: a job that measures every linked pair and flags
+  anti-synergies and parts worth nothing.
+
+Companion weapon attacks fire their own Prismatic Gem beam (one per ally, wiki).
+A hound with no `"weapon"` fights with its model's weapon: Bhaira the Lacerten,
+Dorma the Batoten, Hec the Akaten.
+
 ## Desktop app
 
 A Tauri 2 app (React, shadcn/ui) in `app/` shows what Claude runs: it reads the same
@@ -115,8 +150,9 @@ SQLite file as the MCP server. **Jobs** follows optimizer searches live and list
 ranked builds; **Builds** lays a build out as a mod board (cards with the mod's art,
 rarity frame, drain in its slot, rank and the text at that rank; capacity and Forma as
 the optimizer fits them), with one hit, the Warframe's stats, casts and EHP, the
-companion's board and stats, the carried weapons, a JSON
-editor, and side-by-side comparison; **Results** replays a stored fight from its seed
+companion's board and stats, the carried weapons, its synergies (the links its tags
+make and the latest audit Claude ran on it), a JSON editor, and side-by-side
+comparison; **Results** replays a stored fight from its seed
 with distributions, DPS over time, uptimes, energy and ammo, and survival. ⌘K searches
 builds, mods, weapons, Warframes, enemies, companions and rules, with a preview of each.
 **Mechanics** lists every rule with its status, wiki source (with revision), why it
@@ -163,6 +199,7 @@ contradicted. `thicc sync` reads new patch notes after importing a new game vers
 - `wf-core`: data types. `wf-store`: SQLite. `wf-import`: Public Export + wiki import.
 - `wf-engine`: hit calculator and the mechanics rules registry (every rule sourced to a wiki revision or marked assumed).
 - `wf-sim`: event-by-event combat simulator. `wf-opt`: build optimizer.
+- `wf-synergy`: produce/use tags, the link graph, and pair measurements from matched fights.
 - `wf-calib`: sensitivity, Simulacrum test plans, verdicts, stale results, patch watcher.
 - `wf-script`: ability scripts (sandboxed Rhai), built-in scripts, validation.
 - `wf-cli` (`thicc`) and `wf-mcp` (`thicc-mcp`; also a library the app calls). `app/src-tauri` (`dummythicc-app`): the desktop app.

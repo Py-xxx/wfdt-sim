@@ -179,6 +179,51 @@ struct NameArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct FindSynergiesArgs {
+    /// An item to find partners for: "Furis Incarnon", "arcane: Cascadia Flare", "cast: Null Star",
+    /// "companion: Dorma Hound".
+    #[serde(default)]
+    item: Option<String>,
+    /// A mechanic (tag): "proc:heat", "kill", "status_variety", "slow", "companion_hit", "armor_strip".
+    #[serde(default)]
+    mechanic: Option<String>,
+    /// A build (JSON or saved name): its parts and links; with item/mechanic, its parts join the search.
+    #[serde(default)]
+    build: Option<Value>,
+    /// Keep links through generic tags (damage buffs, Vulnerability, hits), true of most pairs.
+    #[serde(default)]
+    generic: bool,
+    #[serde(default = "d_limit")]
+    limit: usize,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ExplainSynergyArgs {
+    /// A build (JSON or saved name) that has both parts.
+    build: Value,
+    /// Parts as "kind: name": "cast: Prismatic Gem", "companion: Dorma Hound", "arcane: Primary Frostbite",
+    /// "mod: Galvanized Aptitude", "precept: Cat's Eye", "frame_arcane: ...", "carried: primary".
+    a: String,
+    b: String,
+    /// As in evaluate_build (a saved scenario's name works).
+    scenario: Value,
+    #[serde(default)]
+    realism: Option<Value>,
+    #[serde(default = "d_runs")]
+    runs: u32,
+    #[serde(default = "d_seed")]
+    seed: u64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct AuditArgs {
+    /// {"build": build or saved name, "scenario": ..., "realism": ..., "runs": 100, "seed": 1,
+    ///  "pairs": [["cast: Roar", "arcane: Cascadia Flare"]] (default: every pair the tags link),
+    ///  "all_pairs": false}
+    request: Value,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct CompanionArgs {
     /// A build with a "companion", a saved build's name, or a companion's name.
     build: Value,
@@ -503,6 +548,66 @@ impl Server {
         self.read(move |_, s| tools::companion_stats(s, &a.build)).await
     }
 
+    #[tool(description = "Synergy candidates without fighting: what links to an item (abilities, arcanes, \
+        companions that use what it produces or produce what it uses), who produces and uses a mechanic \
+        (proc:heat, kill, slow, status_variety), or the links inside a build. Links come from tags derived from \
+        the data plus a few wiki-sourced hand tags; parts the engine can't simulate say so.")]
+    async fn find_synergies(&self, Parameters(a): Parameters<FindSynergiesArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| {
+            wf_mcp::synergy::find(
+                s,
+                a.item.as_deref(),
+                a.mechanic.as_deref(),
+                a.build.as_ref(),
+                a.generic,
+                a.limit.clamp(1, 200),
+            )
+        })
+        .await
+    }
+
+    #[tool(description = "Measure one pair in a build: the build, without A, without B and without both, on \
+        the same seeds. synergy_pct > 0: worth more together; < 0: an anti-synergy. Says whether the value \
+        stands out from the noise, which link connects them, and each part's own worth.")]
+    async fn explain_synergy(
+        &self,
+        Parameters(mut a): Parameters<ExplainSynergyArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| {
+            let mut d = Defaults::default();
+            d.realism(s, &mut a.realism);
+            d.scenario(s, &mut a.scenario)?;
+            let b = tools::build_arg(s, &a.build)?;
+            let sc = tools::scenario_arg(&a.scenario)?;
+            let realism = tools::realism_arg(&a.realism)?;
+            let (pa, pb) = (wf_synergy::Part::parse(&a.a)?, wf_synergy::Part::parse(&a.b)?);
+            let cat = wf_mcp::catalog::StoreCatalog::new(s);
+            let req = wf_synergy::measure::Request {
+                build: &b,
+                scenario: &sc,
+                objective: None,
+                realism: &realism,
+                runs: a.runs.clamp(5, 1000),
+                seed: a.seed,
+            };
+            let r = wf_synergy::measure::explain(&cat, &cat, &req, &pa, &pb)?;
+            let assumed = r.assumed.iter().cloned().collect();
+            d.mark(Ok(tools::envelope(s, wf_mcp::synergy::report_view(&r, false), &assumed, &r.notes)))
+        })
+        .await
+    }
+
+    #[tool(description = "Audit a loadout as a job (usually 5-60 s): each part's own worth (the loadout with \
+        and without it) and the value of every pair its tags link, from matched fights; flags anti-synergies \
+        and parts worth nothing. Returns a job id for job_status/job_result.")]
+    async fn audit_loadout(&self, Parameters(a): Parameters<AuditArgs>) -> Result<CallToolResult, ErrorData> {
+        let state = self.state.clone();
+        let out = tokio::task::spawn_blocking(move || start_audit(state, a.request))
+            .await
+            .unwrap_or_else(|e| Err(format!("internal error: {e}")));
+        reply(out)
+    }
+
     #[tool(description = "A job's status, stage, progress and best builds so far.")]
     async fn job_status(&self, Parameters(a): Parameters<JobArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(move |st, _| {
@@ -824,6 +929,94 @@ fn start_optimize(state: Arc<State>, mut request: Value) -> Out {
                     s.job_finished(id, JobStatus::Done, Some(&v), None)
                 });
             }
+            Err(e) => {
+                let status = if cancel.load(Ordering::Relaxed) { JobStatus::Cancelled } else { JobStatus::Failed };
+                w(&|s| s.job_finished(id, status, None, Some(&e)));
+            }
+        }
+        if let Ok(mut m) = st.cancels.lock() {
+            m.remove(&id);
+        }
+    });
+    d.mark(Ok(json!({"job": id, "status": "running", "poll": "job_status, then job_result"})))
+}
+
+#[derive(Deserialize)]
+struct AuditRequest {
+    build: Value,
+    scenario: Value,
+    #[serde(default)]
+    realism: Option<Value>,
+    #[serde(default = "d_runs")]
+    runs: u32,
+    #[serde(default = "d_seed")]
+    seed: u64,
+    #[serde(default)]
+    pairs: Vec<(String, String)>,
+    #[serde(default)]
+    all_pairs: bool,
+}
+
+fn start_audit(state: Arc<State>, mut request: Value) -> Out {
+    let store = tools::open(&state.db)?;
+    let mut d = Defaults::default();
+    if let Some(r) = request.get_mut("realism") {
+        let mut v = Some(r.take());
+        d.realism(&store, &mut v);
+        *r = v.unwrap_or(Value::Null);
+    } else {
+        let mut v = None;
+        d.realism(&store, &mut v);
+        request["realism"] = v.unwrap_or(Value::Null);
+    }
+    if let Some(sc) = request.get_mut("scenario") {
+        d.scenario(&store, sc)?;
+    }
+    let req: AuditRequest = serde_json::from_value(request.clone()).map_err(|e| format!("request: {e}"))?;
+    // The build is stored resolved to JSON, so the app can match audits to saved builds by name.
+    let build = tools::build_arg(&store, &req.build)?;
+    let scenario = tools::scenario_arg(&req.scenario)?;
+    let realism = tools::realism_arg(&req.realism)?;
+    let pairs = req
+        .pairs
+        .iter()
+        .map(|(a, b)| Ok((wf_synergy::Part::parse(a)?, wf_synergy::Part::parse(b)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    wf_engine::resolve(&catalog::StoreCatalog::new(&store), &build)?;
+    let all_pairs = req.all_pairs;
+    let dv = store.latest_data_version().ok().flatten().map(|d| d.id);
+    let id =
+        state.writer.lock().map_err(|e| e.to_string())?.create_job("audit", &request, dv).map_err(|e| e.to_string())?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.cancels.lock().map_err(|e| e.to_string())?.insert(id, cancel.clone());
+    let st = state.clone();
+    std::thread::spawn(move || {
+        let w = |f: &dyn Fn(&Store) -> anyhow::Result<()>| {
+            if let Ok(s) = st.writer.lock() {
+                let _ = f(&s);
+            }
+        };
+        w(&|s| s.job_started(id));
+        let outcome = (|| -> Result<Value, String> {
+            let store = tools::open(&st.db)?;
+            let cat = catalog::StoreCatalog::new(&store);
+            let req = wf_synergy::measure::Request {
+                build: &build,
+                scenario: &scenario,
+                objective: None,
+                realism: &realism,
+                runs: req.runs.clamp(5, 1000),
+                seed: req.seed,
+            };
+            let progress = |f: f64| w(&|s| s.job_progress(id, "fights", f, None));
+            let r = wf_synergy::measure::audit(&cat, &cat, &req, &pairs, all_pairs, &progress)?;
+            let mut v = wf_mcp::synergy::report_view(&r, true);
+            v["assumed"] = json!(r.assumed);
+            v["notes"] = json!(r.notes);
+            Ok(v)
+        })();
+        match outcome {
+            Ok(v) => w(&|s| s.job_finished(id, JobStatus::Done, Some(&v), None)),
             Err(e) => {
                 let status = if cancel.load(Ordering::Relaxed) { JobStatus::Cancelled } else { JobStatus::Failed };
                 w(&|s| s.job_finished(id, status, None, Some(&e)));

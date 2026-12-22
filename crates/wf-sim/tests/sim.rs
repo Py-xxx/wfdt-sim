@@ -932,6 +932,26 @@ fn beams_follow_weapon_hits_at_most_every_interval() {
     assert_eq!(rep.damage_by_source["Test Ability"].median, 2500.0);
 }
 
+/// ability.gem_companion_beam: the companion's attacks get their own beam
+/// (one per ally), on top of the player's 25.
+#[test]
+fn companion_attacks_fire_their_own_gem_beam() {
+    let w = W { magazine: 1000.0, ..W::auto(1.0) };
+    let beam = EnemyEffect::Beam {
+        hits: vec![TypedDamage { damage_type: Cold, damage: 100.0 }],
+        every: 0.4,
+        seconds: 1000.0,
+        procs: true,
+    };
+    let mut r = with_cast(&w, vec![beam]);
+    r.companion = with_pet(&W::auto(0.0), &[]).companion;
+    let rep = run_r(&r, &dummy(9.95), &[enemy("Dummy", 1e12, 0.0)], steady(true));
+    // Companion attacks at 0, 1.43, ..., 8.57 s; the first lands before the
+    // gem is placed (a cast takes hold at its end), so 6 more beams.
+    assert_eq!(events(&rep, "Test Ability beams"), 31.0);
+    assert!(rep.rules.used.contains(&"ability.gem_companion_beam"));
+}
+
 // ------------------------------------------------------------ enemies attack
 
 /// A tank that cannot die and hits for `damage` once a second.

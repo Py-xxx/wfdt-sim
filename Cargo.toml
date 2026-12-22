@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/wf-core", "crates/wf-store", "crates/wf-import", "crates/wf-engine", "crates/wf-sim", "crates/wf-opt",
-    "crates/wf-calib", "crates/wf-script", "crates/wf-mcp", "crates/wf-cli", "app/src-tauri"]
+    "crates/wf-synergy", "crates/wf-calib", "crates/wf-script", "crates/wf-mcp", "crates/wf-cli", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,7 @@ wf-import = { path = "crates/wf-import" }
 wf-engine = { path = "crates/wf-engine" }
 wf-sim = { path = "crates/wf-sim" }
 wf-opt = { path = "crates/wf-opt" }
+wf-synergy = { path = "crates/wf-synergy" }
 wf-calib = { path = "crates/wf-calib" }
 wf-script = { path = "crates/wf-script" }
 serde = { version = "1", features = ["derive"] }

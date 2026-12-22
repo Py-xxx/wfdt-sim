@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, usePoll, type Json, type JobRow } from "@/lib/api";
 import { useNav } from "@/lib/nav";
 import { Bar, Empty, ErrorBox, JobBadge, PageHeader, Section, Stat, Tag } from "@/components/bits";
+import { AuditReport } from "@/components/synergy";
 import { Thumb } from "@/components/mods";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -120,7 +121,13 @@ function JobDetail({ id }: { id: number }) {
         <Section title="Request">
           <Request req={req} />
         </Section>
-        {sum ? <Ranked sum={sum} /> : j.partial ? <Partial partial={j.partial} /> : null}
+        {j.kind === "audit" && j.result ? (
+          <AuditReport r={j.result} />
+        ) : sum ? (
+          <Ranked sum={sum} />
+        ) : j.partial ? (
+          <Partial partial={j.partial} />
+        ) : null}
       </div>
     </ScrollArea>
   );

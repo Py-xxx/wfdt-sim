@@ -4,4 +4,5 @@
 pub mod calib;
 pub mod catalog;
 pub mod frames;
+pub mod synergy;
 pub mod tools;

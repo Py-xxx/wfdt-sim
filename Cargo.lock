@@ -4432,6 +4432,7 @@ dependencies = [
  "wf-script",
  "wf-sim",
  "wf-store",
+ "wf-synergy",
 ]
 
 [[package]]
@@ -4489,6 +4490,7 @@ dependencies = [
  "wf-script",
  "wf-sim",
  "wf-store",
+ "wf-synergy",
 ]
 
 [[package]]
@@ -4537,6 +4539,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "wf-core",
+]
+
+[[package]]
+name = "wf-synergy"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde",
+ "serde_json",
+ "wf-core",
+ "wf-engine",
+ "wf-opt",
+ "wf-sim",
 ]
 
 [[package]]

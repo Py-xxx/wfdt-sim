@@ -63,6 +63,7 @@ export const api = {
   search: (query: string) => invoke<Json>("search", { query }),
   art: (name: string) => invoke<{ path: string; file: string; source: string } | null>("art", { name }),
   modBoard: (build: Json) => invoke<Json>("mod_board", { build }),
+  synergies: (name: string | null, build: Json) => invoke<Json>("synergies", { name, build }),
   preview: (name: string) => invoke<Json>("preview", { name }),
   mechanics: () => invoke<Json>("mechanics"),
   mechanic: (id: string) => invoke<Json>("mechanic", { id }),

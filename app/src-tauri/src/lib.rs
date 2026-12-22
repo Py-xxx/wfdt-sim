@@ -296,6 +296,30 @@ async fn art(app: tauri::State<'_, App>, name: String) -> Out {
     out
 }
 
+/// A build's synergies: the links its tags make (no fights), and the
+/// latest finished audit of it (an `audit_loadout` job Claude ran on this
+/// saved build by name, or on the same build JSON).
+#[tauri::command]
+async fn synergies(app: tauri::State<'_, App>, name: Option<String>, build: Value) -> Out {
+    read(app, move |s, _| {
+        let links = wf_mcp::synergy::find(s, None, None, Some(&build), false, 100)?;
+        let want = tools::build_arg(s, &build).ok();
+        let audit = s
+            .jobs(500)
+            .map_err(tools::err)?
+            .into_iter()
+            .filter(|j| j.kind == "audit" && j.result.is_some())
+            .find(|j| {
+                let input = j.input.get("build").cloned().unwrap_or_default();
+                let by_name = matches!((&input, &name), (Value::String(a), Some(n)) if a.eq_ignore_ascii_case(n));
+                by_name || (want.is_some() && tools::build_arg(s, &input).ok() == want)
+            })
+            .map(|j| json!({"job": j.id, "finished_at": j.finished_at, "report": j.result}));
+        Ok(json!({"links": links, "audit": audit}))
+    })
+    .await
+}
+
 /// A build's mods and arcanes as cards, with capacity and Forma.
 #[tauri::command]
 async fn mod_board(app: tauri::State<'_, App>, build: Value) -> Out {
@@ -450,6 +474,7 @@ pub fn run() {
             search,
             art,
             mod_board,
+            synergies,
             preview,
             mechanics,
             mechanic,

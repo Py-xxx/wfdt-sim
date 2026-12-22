@@ -16,6 +16,7 @@ wf-store.workspace = true
 wf-engine.workspace = true
 wf-sim.workspace = true
 wf-opt.workspace = true
+wf-synergy.workspace = true
 wf-calib.workspace = true
 wf-import.workspace = true
 serde.workspace = true

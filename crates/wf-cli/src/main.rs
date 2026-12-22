@@ -79,6 +79,31 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Synergies in a build: each part's worth and each linked pair's value, from matched fights.
+    Audit {
+        /// Build as JSON, or a path to a JSON file.
+        build: String,
+        #[arg(long)]
+        scenario: String,
+        /// Player realism: a preset name (casual, good, perfect) or JSON with overrides.
+        #[arg(long, default_value = "good")]
+        player: String,
+        #[arg(long, default_value_t = 100)]
+        runs: u32,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Measure only this pair: two parts like "cast: Roar" "arcane: Cascadia Flare".
+        #[arg(long, num_args = 2)]
+        pair: Vec<String>,
+        /// Also measure pairs the tags don't link.
+        #[arg(long)]
+        all_pairs: bool,
+        /// List the parts, their tags and links without simulating.
+        #[arg(long)]
+        tags_only: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// Search for the best builds: screen with the calculator, rank by simulation.
     Optimize {
         /// Request as JSON or a path: {"build": {...}, "scenario": {...}, ...}.
@@ -461,18 +486,76 @@ fn main() -> Result<()> {
                 print_report(&report);
             }
         }
+        Cmd::Audit { build, scenario, player, runs, seed, pair, all_pairs, tags_only, json } => {
+            let build: Build = json_arg(&build)?;
+            let scenario: Scenario = json_arg(&scenario)?;
+            let realism = realism_of(&player)?;
+            let cat = StoreCatalog::new(&store);
+            if tags_only {
+                let r = wf_engine::resolve(&cat, &build).map_err(anyhow::Error::msg)?;
+                let parts = wf_synergy::tags::of_loadout(&cat, &r, &build);
+                for t in &parts {
+                    let j = |v: &[wf_synergy::Tag]| v.iter().map(|t| t.as_str()).collect::<Vec<_>>().join(", ");
+                    println!("{:<34} produces [{}] uses [{}]", t.part.label(), j(&t.produces), j(&t.uses));
+                }
+                for l in wf_synergy::graph::links(&parts) {
+                    if !l.generic {
+                        println!("  {}", l.describe());
+                    }
+                }
+                return Ok(());
+            }
+            let pairs = match pair.as_slice() {
+                [a, b] => vec![(
+                    wf_synergy::Part::parse(a).map_err(anyhow::Error::msg)?,
+                    wf_synergy::Part::parse(b).map_err(anyhow::Error::msg)?,
+                )],
+                _ => vec![],
+            };
+            let req = wf_synergy::measure::Request {
+                build: &build,
+                scenario: &scenario,
+                objective: None,
+                realism: &realism,
+                runs,
+                seed,
+            };
+            let r =
+                wf_synergy::measure::audit(&cat, &cat, &req, &pairs, all_pairs, &|_| {}).map_err(anyhow::Error::msg)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                println!("{:?}: {:.2} ({} runs per variant)", r.objective, r.value, r.runs);
+                println!("worth of each part (loadout with it vs without):");
+                for w in &r.worth {
+                    println!("  {:<34} {:+7.1}%  ±{:.1}", w.part.label(), w.value_pct, w.noise_pct);
+                }
+                println!("pairs:");
+                for p in &r.pairs {
+                    println!(
+                        "  {} + {}: {:+.1}% ±{:.1}{}",
+                        p.a,
+                        p.b,
+                        p.synergy_pct,
+                        p.noise_pct,
+                        if p.distinguishable { "" } else { "  (within noise)" }
+                    );
+                    for l in &p.links {
+                        println!("      {l}");
+                    }
+                }
+                for f in &r.flags {
+                    println!("flag: {f}");
+                }
+                if !r.assumed.is_empty() {
+                    println!("assumed rules: {}", r.assumed.join(", "));
+                }
+            }
+        }
         Cmd::Sim { build, scenario, player, runs, seed, trace, json } => {
             let build: Build = json_arg(&build)?;
             let scenario: Scenario = json_arg(&scenario)?;
-            let realism = if player.trim_start().starts_with('{') {
-                serde_json::from_str::<RealismInput>(&player)?
-            } else {
-                let preset: Preset = serde_json::from_value(serde_json::Value::String(player.to_ascii_lowercase()))
-                    .map_err(|_| anyhow::anyhow!("unknown player preset {player:?}; use casual, good or perfect"))?;
-                RealismInput { preset, overrides: Default::default() }
-            }
-            .resolve()
-            .map_err(anyhow::Error::msg)?;
+            let realism = realism_of(&player)?;
             let opts = SimOptions { runs, seed, trace_seconds: trace, realism };
             let cat = StoreCatalog::new(&store);
             let report = wf_sim::simulate(&cat, &cat, &build, &scenario, &opts).map_err(anyhow::Error::msg)?;
@@ -1121,4 +1204,17 @@ fn strip_sources(v: serde_json::Value) -> serde_json::Value {
         Value::Array(a) => Value::Array(a.into_iter().map(strip_sources).collect()),
         other => other,
     }
+}
+
+/// A realism preset name or JSON with overrides.
+fn realism_of(player: &str) -> anyhow::Result<wf_sim::Realism> {
+    if player.trim_start().starts_with('{') {
+        serde_json::from_str::<RealismInput>(player)?
+    } else {
+        let preset: Preset = serde_json::from_value(serde_json::Value::String(player.to_ascii_lowercase()))
+            .map_err(|_| anyhow::anyhow!("unknown player preset {player:?}; use casual, good or perfect"))?;
+        RealismInput { preset, overrides: Default::default() }
+    }
+    .resolve()
+    .map_err(anyhow::Error::msg)
 }

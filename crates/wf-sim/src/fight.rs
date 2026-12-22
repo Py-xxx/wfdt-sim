@@ -483,8 +483,9 @@ struct FrameState {
     /// Per cast: pulses of an older cast stop when it is recast.
     pulse_gen: Vec<u32>,
     pulses_left: Vec<Option<u32>>,
-    /// Per cast: when its beam can fire again.
-    beam_ready: Vec<f64>,
+    /// Per cast: when its beam can fire again, for the player [0] and the
+    /// companion [1] (one beam per ally, `ability.gem_companion_beam`).
+    beam_ready: Vec<[f64; 2]>,
     /// Per cast, per defensive effect.
     def: Vec<Vec<DefState>>,
     def_gen: Vec<u32>,
@@ -668,7 +669,7 @@ impl<'a> Run<'a> {
                 mult: 1.0,
                 pulse_gen: vec![0; n],
                 pulses_left: vec![None; n],
-                beam_ready: vec![0.0; n],
+                beam_ready: vec![[0.0; 2]; n],
                 def: f.resolved.outcomes.iter().map(|o| vec![DefState::default(); o.defense.len()]).collect(),
                 def_gen: vec![0; n],
                 ..Default::default()
@@ -1380,7 +1381,7 @@ impl<'a> Run<'a> {
             let source = if main { "direct".to_string() } else { p.attack_name.clone() };
             let outcome = self.hit(l.unit, &p, l.falloff, l.part, &source, main);
             self.after_hit(&outcome);
-            self.beam(l.unit);
+            self.beam(l.unit, 0);
             self.fire_trigger(Trigger::Hit);
             if l.part == Part::Head {
                 self.fire_trigger(Trigger::HeadHit);
@@ -1517,6 +1518,10 @@ impl<'a> Run<'a> {
         self.out.pellets = pellets;
         self.out.companion_damage += self.out.total_damage - before;
         self.out.companion_attacks += 1;
+        // The Prismatic Gem reacts to companion attacks too.
+        if self.units[u].alive {
+            self.beam(u, 1);
+        }
         if self.rules.alt(&s.build.assume, "companion.no_player_triggers") == Some("status_triggers") {
             let mut seen: Vec<DamageType> = Vec::new();
             for dt in o.procs {
@@ -2424,7 +2429,7 @@ impl<'a> Run<'a> {
                 let generation = self.fs.pulse_gen[i];
                 self.push(t + every, EvKind::Pulse { cast: i, effect: ei, generation });
             }
-            EnemyEffect::Beam { .. } => self.fs.beam_ready[i] = t,
+            EnemyEffect::Beam { .. } => self.fs.beam_ready[i] = [t; 2],
         }
     }
 
@@ -2487,18 +2492,22 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Prismatic Gem: a weapon hit on `u` sends the beam's hits at it.
-    fn beam(&mut self, u: usize) {
+    /// Prismatic Gem: a weapon hit on `u` sends the beam's hits at it. Each
+    /// ally has its own beam: `ally` 0 is the player, 1 the companion.
+    fn beam(&mut self, u: usize, ally: usize) {
         let s: &'a Setup = self.s;
         let Some(f) = &s.frame else { return };
         let t = self.t;
         for i in 0..f.resolved.outcomes.len() {
-            if self.fs.until[i] <= t || self.fs.beam_ready[i] > t + 1e-9 {
+            if self.fs.until[i] <= t || self.fs.beam_ready[i][ally] > t + 1e-9 {
                 continue;
             }
             for e in &f.resolved.outcomes[i].enemy {
                 let EnemyEffect::Beam { hits, every, procs, .. } = e else { continue };
-                self.fs.beam_ready[i] = t + every;
+                self.fs.beam_ready[i][ally] = t + every;
+                if ally == 1 {
+                    self.rules.add("ability.gem_companion_beam");
+                }
                 let name = f.resolved.outcomes[i].ability.clone();
                 let mut out = HitOutcome::default();
                 for h in hits {

@@ -246,6 +246,16 @@ fn hunter_synergy(
 
 /// The companion, its weapon (claws for beasts unless one is given) and
 /// the mods on both.
+/// A hound's weapon comes with its model: Bhaira the Lacerten, Dorma the
+/// Batoten, Hec the Akaten (wiki "Hound (Companion)", oldid 2833726).
+fn hound_weapon(name: &str) -> Option<&'static str> {
+    let n = name.to_ascii_lowercase();
+    [("bhaira", "Lacerten"), ("dorma", "Batoten"), ("hec", "Akaten")]
+        .into_iter()
+        .find(|(m, _)| n.starts_with(m))
+        .map(|(_, w)| w)
+}
+
 pub fn resolve_companion(
     catalog: &dyn Catalog,
     cb: &crate::build::CompanionBuild,
@@ -260,10 +270,14 @@ pub fn resolve_companion(
         notes.push(format!("{} companions named {:?}; using {}", found.len(), cb.name, found[0].id));
     }
     let companion = found.remove(0);
-    let weapon_name = match (&cb.weapon, &companion.claws) {
-        (Some(w), _) => w.clone(),
-        (None, Some(c)) => c.clone(),
-        (None, None) => {
+    let weapon_name = match (&cb.weapon, &companion.claws, hound_weapon(&companion.name)) {
+        (Some(w), _, _) => w.clone(),
+        (None, Some(c), _) => c.clone(),
+        (None, None, Some(h)) => {
+            notes.push(format!("{}: fights with its model's {h} (Hound (Companion) article)", companion.name));
+            h.to_string()
+        }
+        (None, None, None) => {
             return Err(format!(
                 "{} is a {}: give the companion's weapon (\"weapon\": \"...\")",
                 companion.name,

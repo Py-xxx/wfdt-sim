@@ -8,6 +8,7 @@ import { api, useArt, usePoll, type Json, type SavedBuild } from "@/lib/api";
 import { useNav } from "@/lib/nav";
 import { ConfidenceBadge, DamageBar, Empty, ErrorBox, Figure, PageHeader, Section, Stat, Tag } from "@/components/bits";
 import { ArcaneCard, EmptySlot, ModCard, Pips, Polarity, Thumb, rarity } from "@/components/mods";
+import { Synergies } from "@/components/synergy";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -87,6 +88,7 @@ export function Builds() {
 function BuildDetail({ saved, onSaved }: { saved: SavedBuild; onSaved: () => void }) {
   const detail = usePoll(() => api.buildDetail(saved.build), 0, saved.updated_at);
   const board = usePoll(() => api.modBoard(saved.build), 0, saved.updated_at);
+  const syn = usePoll(() => api.synergies(saved.name, saved.build), 0, saved.updated_at);
   const d = detail.data;
   const b = d?.build ?? saved.build;
   const art = useArt(b.weapon);
@@ -130,6 +132,7 @@ function BuildDetail({ saved, onSaved }: { saved: SavedBuild; onSaved: () => voi
             {b.frame && <TabsTrigger value="frame">Warframe</TabsTrigger>}
             {b.companion && <TabsTrigger value="companion">Companion</TabsTrigger>}
             {b.loadout && <TabsTrigger value="loadout">Loadout</TabsTrigger>}
+            <TabsTrigger value="synergies">Synergies</TabsTrigger>
             <TabsTrigger value="edit">Edit JSON</TabsTrigger>
           </TabsList>
           <TabsContent value="board">
@@ -165,6 +168,10 @@ function BuildDetail({ saved, onSaved }: { saved: SavedBuild; onSaved: () => voi
               )}
             </TabsContent>
           )}
+          <TabsContent value="synergies">
+            <ErrorBox error={syn.error} />
+            <Synergies data={syn.data} />
+          </TabsContent>
           <TabsContent value="edit">
             <Editor saved={saved} onSaved={onSaved} />
           </TabsContent>

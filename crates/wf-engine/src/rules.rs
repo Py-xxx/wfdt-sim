@@ -44,6 +44,7 @@ pub struct Rule {
 
 const CALC: &str = "https://wiki.warframe.com/w/Damage/Calculation?oldid=2831612";
 const BUFFS_DEFENSE: &str = "https://wiki.warframe.com/w/Buff_%26_Debuff/Buffs/Defense?oldid=2812916";
+const PRISMATIC_GEM_ALLIES: &str = "https://wiki.warframe.com/w/Prismatic_Gem?oldid=2821928";
 const COMPANION: &str = "https://wiki.warframe.com/w/Companion?oldid=2826089";
 const SHARPENED_CLAWS: &str = "https://wiki.warframe.com/w/Sharpened_Claws?oldid=2795302";
 const HUNTER_SYNERGY: &str = "https://wiki.warframe.com/w/Hunter_Synergy?oldid=2738023";
@@ -564,6 +565,8 @@ pub static RULES: &[Rule] = &[
         "Some buffs, Roar among them, say they affect allies; companions may count."),
     rule!("companion.hunter_synergy", WikiStated, HUNTER_SYNERGY,
         "Hunter Synergy adds its share (30% at max rank) of the primary weapon's total modded critical chance to the companion's claws, after their other mods; the Incarnon form does not raise it."),
+    rule!("ability.gem_companion_beam", WikiStated, PRISMATIC_GEM_ALLIES,
+        "Companion weapon attacks make the Prismatic Gem fire too, one beam per ally with its own 0.4 s retarget delay; companions don't get the gem's status bonuses."),
     rule!("precept.sharpened_claws", WikiStated, SHARPENED_CLAWS,
         "Sharpened Claws: every 4 s the Kavat's attack deals its mod's damage multiplier (300% at max rank, multiplying all other bonuses) and strips its armor percentage (120%) of that enemy's armor, once per enemy, for good."),
     rule!("precept.cats_eye", WikiStated, CATS_EYE,
