@@ -7,9 +7,12 @@ fn on_cast(a) {
     let s = a.value("duration");
     let r = a.value("grab radius");
     let dps = a.value("strength") / 3.0;
-    a.mark(#{ seconds: s, radius: r, immobilize: true, disarm: true, vulnerability: 1.0 });
+    a.mark(#{
+        seconds: s, radius: r, immobilize: true, disarm: true, vulnerability: 1.0,
+        weapon_cast_share: 0.5, weapon_cast_immune: true,
+    });
+    a.rule("ability.whipclaw_marks");
     for t in ["Impact", "Puncture", "Slash"] {
         a.pulse(#{ hit: #{ type: t, damage: dps }, every: 1.0, targets: 26, radius: r, seconds: s });
     }
-    a.note("Whipclaw should not get the vulnerability, but does here");
 }

@@ -290,6 +290,10 @@ pub fn simulate_resolved(
             }
             if !rf.outcomes.is_empty() {
                 rules.add("realism.energy_income");
+                rules.add("frame.energy_regen");
+                if opts.realism.energy_per_s <= 0.0 {
+                    rules.add("realism.no_orbs_simulacrum");
+                }
             }
             Some(fight::SimFrame {
                 resolved: rf.clone(),

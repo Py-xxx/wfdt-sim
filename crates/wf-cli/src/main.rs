@@ -1049,6 +1049,12 @@ fn print_sim(r: &SimReport) {
         for (k, v) in &f.enemy_events {
             println!("{k:<17} {}", spread(v));
         }
+        if !f.abilities.is_empty() {
+            println!("abilities");
+            for (k, v) in &f.abilities {
+                println!("  {k:<30} {}", spread(v));
+            }
+        }
     }
     if let Some(s) = &r.survival {
         let d = &s.defense;

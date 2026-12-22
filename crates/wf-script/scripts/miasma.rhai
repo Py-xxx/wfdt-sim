@@ -2,6 +2,8 @@
 // duration, x4 on spored enemies, a guaranteed Viral proc on cast; spored
 // enemies that die while sickened spread their spores (Miasma@2821586).
 fn on_cast(a) {
+    a.cast_time(1.5);
+    a.rule("frame.cast_times");
     a.rule("ability.miasma");
     a.rule("ability.infected_multiplier");
     let r = a.value("range");

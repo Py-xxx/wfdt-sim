@@ -129,7 +129,9 @@ pub struct Realism {
     /// Aiming down sights while firing (for `When Aiming` effects).
     pub aiming: bool,
     /// Warframe energy per second from orbs, Zenurik, Energize and allies
-    /// (`realism.energy_income`); 1000 never runs short.
+    /// (`realism.energy_income`): off by default, as in the Simulacrum
+    /// (`realism.no_orbs_simulacrum`); 1000 never runs short. Mods such as
+    /// Energy Siphon regenerate on top (`frame.energy_regen`).
     #[serde(default = "default_energy")]
     pub energy_per_s: f64,
     /// Share of shots at a crystallized enemy that hit its growth
@@ -167,7 +169,7 @@ fn default_growth() -> f64 {
 }
 
 fn default_energy() -> f64 {
-    3.0
+    0.0
 }
 
 impl Realism {
@@ -182,7 +184,7 @@ impl Realism {
                 manual_reload: false,
                 ammo_pickup_chance: 0.3,
                 aiming: false,
-                energy_per_s: 1.5,
+                energy_per_s: 0.0,
                 growth_hit_rate: 0.5,
                 incoming_hit_rate: 0.5,
                 enemy_fire_share: 0.6,
@@ -197,7 +199,7 @@ impl Realism {
                 manual_reload: false,
                 ammo_pickup_chance: 0.4,
                 aiming: true,
-                energy_per_s: 3.0,
+                energy_per_s: 0.0,
                 growth_hit_rate: 0.8,
                 incoming_hit_rate: 0.3,
                 enemy_fire_share: 0.4,

@@ -79,7 +79,8 @@ struct Totals {
     crit_damage_multiplier: f64,
     weapon_multipliers: Vec<(String, f64)>,
     vulnerabilities: Vec<Vulnerability>,
-    extra_hits: Vec<(String, DamageType, f64)>,
+    /// (label, type, share, forced proc).
+    extra_hits: Vec<(String, DamageType, f64, bool)>,
     tier_up: f64,
     fire_rate: f64,
     reload_speed: f64,
@@ -250,9 +251,15 @@ fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
                     value: v,
                 })
             }
-            BuffKind::ExtraHit { damage_type } => {
+            BuffKind::ExtraHit { damage_type, only, forced_proc, .. } => {
+                let melee = matches!(*ctx.weapon.slot, WeaponSlot::Melee);
+                match only.as_deref() {
+                    Some("melee") if !melee => continue,
+                    Some("gun") if melee => continue,
+                    _ => {}
+                }
                 ctx.rules.add("extra_hit.formula");
-                t.extra_hits.push((label.clone(), damage_type.clone(), v))
+                t.extra_hits.push((label.clone(), damage_type.clone(), v, *forced_proc))
             }
             BuffKind::HeadshotMultiplier => t.headshot += v,
             BuffKind::WeakPointDamage => t.weak_point += v,
@@ -631,6 +638,10 @@ pub struct ExtraHit {
     pub damage_type: DamageType,
     pub raw: f64,
     pub damage: Layers,
+    /// A forced proc of its type: the raw tick (before the target's
+    /// defenses) and the tick count (`extra_hit.forced_proc`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proc_tick: Option<(f64, u32)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -898,9 +909,26 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
         let extra_hits: Vec<ExtraHit> = t
             .extra_hits
             .iter()
-            .map(|(label, dt, share)| {
+            .map(|(label, dt, share, forced)| {
                 let r = raw_total * share * (1.0 + t.faction);
-                ExtraHit { label: label.clone(), damage_type: dt.clone(), raw: r, damage: defense.apply(dt, r) }
+                // Its forced proc ticks on the extra hit: half of it for the
+                // DoT types, with the type's mods and faction once more
+                // (Toxic Lash@2833607: 200 x 0.3 x 1.3 = 78, ticking 39).
+                let proc_tick = forced.then(|| {
+                    ctx.rules.add("extra_hit.forced_proc");
+                    let bonus = t.element_bonus.get(dt).copied().unwrap_or(0.0);
+                    let tick = r * 0.5 * (1.0 + bonus) * (1.0 + t.faction) * (1.0 + t.status_damage);
+                    let first =
+                        if ctx.rules.alt(&ctx.build.assume, "dot.first_tick") == Some("on_proc") { 0.0 } else { 1.0 };
+                    (tick, tick_count(1.0, 6.0 * (1.0 + t.status_duration), first))
+                });
+                ExtraHit {
+                    label: label.clone(),
+                    damage_type: dt.clone(),
+                    raw: r,
+                    damage: defense.apply(dt, r),
+                    proc_tick,
+                }
             })
             .collect();
         let mut with_extra = layers.clone();

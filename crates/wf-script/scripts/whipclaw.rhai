@@ -6,5 +6,4 @@ fn on_cast(a) {
     let r = a.value("explosion radius");
     if r > 10.0 { r = 10.0; }
     a.weapon_cast("Whipclaw", r);
-    a.note("Ensnare's x2 and Strangledome's spread to held enemies are not modelled");
 }

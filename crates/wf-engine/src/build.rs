@@ -242,6 +242,18 @@ pub enum BuffKind {
     /// An extra hit like Xata's Whisper: value is the share of the weapon hit.
     ExtraHit {
         damage_type: DamageType,
+        /// Only for this kind of weapon: "melee" or "gun" (Toxic Lash's
+        /// melee value is twice its gun value).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<String>,
+        /// Each hit forces a proc of its type, ticking on the extra hit's
+        /// damage (Toxic Lash's Toxin).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forced_proc: bool,
+        /// It lands twice on infected enemies, the second time with no proc
+        /// (Toxic Lash on Spores).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        infected_twice: bool,
     },
     HeadshotMultiplier,
     WeakPointDamage,

@@ -2,6 +2,7 @@
 // then flat crit chance: 5% plus 1.5% per 100 damage (x Strength), capped
 // at 50%, x4 on weak points up to 200% (Covenant@2821447).
 fn on_cast(a) {
+    a.rule("frame.cast_times");
     a.rule("ability.covenant");
     a.cast_time(3.0);
     let inv = a.value("invulnerability time");

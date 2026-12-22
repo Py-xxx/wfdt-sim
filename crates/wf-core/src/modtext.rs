@@ -57,6 +57,7 @@ const PHRASES: &[Phrase] = &[
     ("Status Damage", || Stat::StatusDamage),
     ("Overguard Max", || Stat::Overguard),
     ("Accuracy", || Stat::Accuracy),
+    ("Energy Regen", || Stat::EnergyRegen),
     ("Energy", || Stat::Energy),
     ("Heavy Attack Efficiency", || Stat::HeavyAttackEfficiency),
     ("Critical Chance on Weak Points", || Stat::WeakPointCritChance),
@@ -289,6 +290,7 @@ mod tests {
         assert_eq!((s.value, s.percent), (30.0, false));
         assert_eq!(one("+2s Combo Duration").stat, Stat::ComboDuration);
         assert_eq!(one("+100% Energy Max").stat, Stat::Energy);
+        assert_eq!(one("Squad receives +0.6 Energy Regen/s").stat, Stat::EnergyRegen);
         assert_eq!(one("+100% Energy Max").qualifier, None);
         assert_eq!(one("+50% to Headshot Multiplier").stat, Stat::HeadshotMultiplier);
     }

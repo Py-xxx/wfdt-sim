@@ -11,11 +11,13 @@ use wf_store::Store;
 use wf_synergy::graph::{self, Link};
 use wf_synergy::{hand, tags, Part, PartKind, Tag, Tagged};
 
-/// Everything an item can pair with: every scripted ability (cast at the
-/// Warframe's base stats), every arcane with a trigger, every companion
-/// that fights with its own claws or model weapon, and the hand-tagged
-/// items the engine doesn't simulate yet.
-pub fn universe(store: &Store) -> Result<(Vec<Tagged>, Vec<String>), String> {
+/// Everything an item can pair with: every scripted ability, every arcane
+/// with a trigger, every companion that fights with its own claws or model
+/// weapon, and the hand-tagged items the engine doesn't simulate yet.
+/// Abilities are cast with the given build's Warframe mods, arcanes and
+/// shards (its Strength, Duration, Range and Efficiency), else at the
+/// Warframe's base stats.
+pub fn universe(store: &Store, with: Option<&FrameBuild>) -> Result<(Vec<Tagged>, Vec<String>), String> {
     let cat = StoreCatalog::new(store);
     let mut out: Vec<Tagged> = Vec::new();
     let mut notes = Vec::new();
@@ -28,7 +30,17 @@ pub fn universe(store: &Store) -> Result<(Vec<Tagged>, Vec<String>), String> {
                 continue;
             }
             let plan: CastPlan = serde_json::from_value(json!(a.name)).map_err(err)?;
-            let fb = FrameBuild { warframe: w.name.clone(), casts: vec![plan], ..Default::default() };
+            let fb = match with {
+                Some(b) => FrameBuild {
+                    warframe: w.name.clone(),
+                    mods: b.mods.clone(),
+                    arcanes: b.arcanes.clone(),
+                    shards: b.shards.clone(),
+                    casts: vec![plan],
+                    ..Default::default()
+                },
+                None => FrameBuild { warframe: w.name.clone(), casts: vec![plan], ..Default::default() },
+            };
             match resolve_frame(&cat, &fb, &mut RulesUsed::default()) {
                 Ok(rf) => out.extend(rf.outcomes.iter().map(tags::of_cast)),
                 Err(e) => notes.push(format!("{}: {e}", a.name)),
@@ -107,14 +119,16 @@ pub fn find(
     let cat = StoreCatalog::new(store);
     let mut notes = Vec::new();
     let mut loadout: Vec<Tagged> = Vec::new();
+    let mut frame: Option<FrameBuild> = None;
     if let Some(bv) = build {
         let b = build_arg(store, bv)?;
+        frame = b.frame.clone();
         let r = resolve(&cat, &b)?;
         loadout = tags::of_loadout(&cat, &r, &b);
         notes.extend(r.notes);
     }
     let v = if let Some(item) = item {
-        let (universe, un) = universe(store)?;
+        let (universe, un) = universe(store, frame.as_ref())?;
         notes.extend(un);
         let it = item_tags(store, &universe, item)?;
         let pool: Vec<Tagged> = universe.into_iter().chain(loadout.iter().cloned()).collect();
@@ -131,7 +145,7 @@ pub fn find(
             "next": "explain_synergy measures a pair inside a build that has both parts",
         })
     } else if let Some(m) = mechanic {
-        let (universe, un) = universe(store)?;
+        let (universe, un) = universe(store, frame.as_ref())?;
         notes.extend(un);
         let pool: Vec<Tagged> = universe.into_iter().chain(loadout.iter().cloned()).collect();
         let mm = graph::mechanic(&pool, &Tag::new(m));

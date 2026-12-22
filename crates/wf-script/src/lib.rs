@@ -14,7 +14,10 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use wf_core::{Ability, DamageType, Scaling};
-use wf_engine::frame::{CastOutcome, Defense, EnemyEffect, FrameStats, Grow, SlotAbility, TimedBuff};
+use wf_engine::frame::{
+    CastOutcome, Casting, Defense, EnemyEffect, FrameStats, Grow, HeatChange, PerTarget, Sacrifice, SlotAbility,
+    TimedBuff, Wall,
+};
 use wf_engine::{rules, Buff};
 
 /// The script API, as given to script authors (and Claude).
@@ -131,6 +134,34 @@ What the cast does for the player (fractions: 0.8 = 80% less damage):
                                  evasion 0.5: half of enemy shots miss while on (Razorwing);
                                  blocks: enemy hits stopped outright, one charge each, each
                                  giving block_invulnerable s of invulnerability (Mesmer Skin)
+How the cast plays out (ability realism):
+  a.one_handed()                 a one-handed action: the player keeps firing while casting
+  a.holster()                    while on, the player cannot fire guns (Spectral Scream)
+  a.drain(x)                     x energy per second after Efficiency and Duration, as a channel's drain
+  a.energy_per_target(cap)       costs the article's energy per enemy (after Efficiency) for each enemy
+                                 its strike or mark reaches, at most cap of them (Inferno)
+  a.heat(#{rate, take})          adds rate to the heat rate of a heat-building defense and removes
+                                 `take` of its heat (Inferno +0.03, Fire Blast -0.02 and 0.5)
+  a.sacrifice(#{base, per_shield, max})  lasts base + per_shield x the shields sacrificed at the cast,
+                                 at most max s; shields drop to 0 (Penance)
+  a.wall(#{width, distance})     a wall placed in front of the player: the cast's weapon buffs apply only
+                                 to gun hits on enemies seen through it (Electric Shield)
+  a.extra_hit(#{type, gun, melee, seconds, forced_proc, infected_twice})
+                                 an Extra Hit of `type`: `gun` share for guns, `melee` for melee weapons;
+                                 forced_proc: each hit forces a proc ticking on the extra hit; infected_twice:
+                                 it lands twice on infected enemies (Toxic Lash)
+  a.defense(#{..., heat_reduction, heat_rate, heat_drain})  heat-building reduction (Immolation): heat
+                                 rises from 0 at heat_rate per s; the reduction goes from damage_reduction
+                                 to heat_reduction at full heat, where energy drain grows by heat_drain per s
+  a.pulse(#{..., cone, heat_bonus, chain, around_marked})  cone: only within this many degrees around the
+                                 nearest enemy; heat_bonus: x(1 + this x heat at the cast); chain: each hit
+                                 enemy passes the hit to one more within this radius; around_marked: every
+                                 enemy carrying the cast's mark hits everyone within this radius of it
+  a.strike(#{..., cone})         only within this many degrees around the nearest enemy
+  a.mark(#{..., spread, weapon_cast_multiplier, weapon_cast_share, weapon_cast_immune})
+                                 spread: the mark passes to unmarked enemies within this radius each second;
+                                 weapon-cast (Whipclaw) hits on it x multiplier; share: such a hit reaches
+                                 the cast's other marked enemies at this share; immune: no vulnerability for them
   a.rule(id)                     the mechanics rule this behaviour rests on (see list_mechanics)
   a.note(text)                   something the script leaves out
 
@@ -236,6 +267,7 @@ struct Out {
     defense: Vec<Defense>,
     grows: Vec<Grow>,
     weapon_attack: Option<f64>,
+    casting: Casting,
     /// Base energy cost the script sets where the article's is missing or 0.
     cost: Option<f64>,
     rules: Vec<&'static str>,
@@ -463,6 +495,41 @@ impl Cast {
         Ok(())
     }
 
+    /// An Extra Hit with its gun and melee shares (Toxic Lash).
+    fn extra_hit(&mut self, m: rhai::Map) -> R<()> {
+        let get = |k: &str| m.get(k).cloned();
+        let ty = get("type").and_then(|d| d.into_string().ok()).ok_or("extra_hit: give type")?;
+        let dt = match DamageType::parse_name(&ty) {
+            DamageType::Other(t) => return err(format!("unknown damage type {t:?}")),
+            dt => dt,
+        };
+        let seconds = num(&get("seconds").ok_or("extra_hit: give seconds")?, "seconds")?;
+        let flag = |k: &str| get(k).and_then(|d| d.as_bool().ok()).unwrap_or(false);
+        let (forced_proc, infected_twice) = (flag("forced_proc"), flag("infected_twice"));
+        for k in m.keys() {
+            if !["type", "gun", "melee", "seconds", "forced_proc", "infected_twice"].contains(&k.as_str()) {
+                return err(format!("extra_hit: unknown field {k:?}"));
+            }
+        }
+        let label = self.0.borrow().ability.name.clone();
+        for (only, key) in [("gun", "gun"), ("melee", "melee")] {
+            let Some(v) = get(key) else { continue };
+            let value = num(&v, key)?;
+            let buff = Buff {
+                label: label.clone(),
+                kind: wf_engine::BuffKind::ExtraHit {
+                    damage_type: dt.clone(),
+                    only: Some(only.to_string()),
+                    forced_proc,
+                    infected_twice,
+                },
+                value,
+            };
+            self.0.borrow_mut().out.effects.push((buff, seconds));
+        }
+        Ok(())
+    }
+
     fn grow(&mut self, m: rhai::Map) -> R<()> {
         let mut j = to_json(&Dynamic::from_map(m), "grow")?;
         // "buff": a buff kind as in a.buff; "armor" grows the Warframe's armor.
@@ -640,6 +707,58 @@ fn engine() -> Engine {
         a.0.borrow_mut().out.energy_multiplier = Some((x, s));
         Ok(())
     });
+    e.register_fn("one_handed", |a: &mut Cast| {
+        a.0.borrow_mut().out.casting.one_handed = true;
+    });
+    e.register_fn("holster", |a: &mut Cast| {
+        a.0.borrow_mut().out.casting.holsters = true;
+    });
+    e.register_fn("drain", |a: &mut Cast, x: Dynamic| -> R<f64> {
+        let x = num(&x, "drain")?;
+        Ok(a.0.borrow().stats.drain(x))
+    });
+    e.register_fn("energy_per_target", |a: &mut Cast, cap: Dynamic| -> R<()> {
+        let cap = num(&cap, "target cap")?;
+        let mut st = a.0.borrow_mut();
+        let Some(per) = st.ability.cost_per_target else {
+            return err(format!("{} lists no energy per target", st.ability.name));
+        };
+        if !(cap.is_finite() && cap >= 1.0) {
+            return err("energy_per_target: the cap is at least 1".into());
+        }
+        let energy = st.stats.cost(per);
+        st.out.casting.per_target = Some(PerTarget { energy, cap: cap as u32 });
+        st.out.cost = Some(0.0);
+        Ok(())
+    });
+    e.register_fn("heat", |a: &mut Cast, m: rhai::Map| -> R<()> {
+        let j = to_json(&Dynamic::from_map(m), "heat")?;
+        let h: HeatChange = serde_json::from_value(j).map_err(|x| format!("heat: {x}"))?;
+        if !(0.0..=1.0).contains(&h.take) || !h.rate.is_finite() {
+            return err("heat: take is a fraction from 0 to 1 and rate a number".into());
+        }
+        a.0.borrow_mut().out.casting.heat = Some(h);
+        Ok(())
+    });
+    e.register_fn("sacrifice", |a: &mut Cast, m: rhai::Map| -> R<()> {
+        let j = to_json(&Dynamic::from_map(m), "sacrifice")?;
+        let x: Sacrifice = serde_json::from_value(j).map_err(|x| format!("sacrifice: {x}"))?;
+        if !(x.base >= 0.0 && x.per_shield >= 0.0 && x.max > 0.0) {
+            return err("sacrifice: base and per_shield are 0 or more, max above 0".into());
+        }
+        a.0.borrow_mut().out.casting.sacrifice = Some(x);
+        Ok(())
+    });
+    e.register_fn("wall", |a: &mut Cast, m: rhai::Map| -> R<()> {
+        let j = to_json(&Dynamic::from_map(m), "wall")?;
+        let w: Wall = serde_json::from_value(j).map_err(|x| format!("wall: {x}"))?;
+        if !(w.width > 0.0 && w.distance > 0.0) {
+            return err("wall: width and distance must be above 0".into());
+        }
+        a.0.borrow_mut().out.casting.wall = Some(w);
+        Ok(())
+    });
+    e.register_fn("extra_hit", |a: &mut Cast, m: rhai::Map| -> R<()> { a.extra_hit(m) });
     e.register_fn("rule", |a: &mut Cast, id: &str| -> R<()> {
         match rules::rule(id) {
             Some(r) => {
@@ -739,6 +858,7 @@ fn run(e: &Engine, ast: &AST, slot: &SlotAbility, stats: &FrameStats) -> Result<
         defense: o.defense.clone(),
         grows: o.grows.clone(),
         weapon_attack: o.weapon_attack,
+        casting: o.casting.clone(),
         rules: rules_used,
         notes,
     })
@@ -831,6 +951,7 @@ pub fn validate(source: &str, ability: &Ability) -> Validation {
         base_shield: 0.0,
         base_armor: 0.0,
         battery: wf_engine::frame::GAUSS_BATTERY,
+        energy_regen: 0.0,
         sources: vec![],
     };
     let mut setups = vec![
@@ -914,6 +1035,7 @@ mod tests {
             base_shield: 0.0,
             base_armor: 0.0,
             battery: wf_engine::frame::GAUSS_BATTERY,
+            energy_regen: 0.0,
             sources: vec![],
         }
     }

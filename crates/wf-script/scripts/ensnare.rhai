@@ -8,6 +8,8 @@ fn on_cast(a) {
         radius: 2.0 * a.value("spread radius"),
         immobilize: true,
         disarm: true,
+        weapon_cast_multiplier: 2.0,
     });
+    a.rule("ability.whipclaw_marks");
     a.note("held enemies are those within twice the spread radius of the player (target and branch pulls); the pull itself is not modelled");
 }

@@ -117,6 +117,9 @@ pub struct FrameStats {
     pub base_armor: f64,
     /// Gauss's battery level, 0 to 1 (`realism.gauss_battery`).
     pub battery: f64,
+    /// Energy per second from the build's mods (Energy Siphon, Energy
+    /// Nexus); Warframes have no other passive regeneration (`frame.energy_regen`).
+    pub energy_regen: f64,
     /// Where each bonus came from: (source, stat, value).
     pub sources: Vec<(String, String, f64)>,
 }
@@ -221,8 +224,74 @@ pub struct CastOutcome {
     /// `cost` energy and takes `cast_time` (Whipclaw). The value is the
     /// radius it hits around its target (0: the target only).
     pub weapon_attack: Option<f64>,
+    /// How the cast plays out beyond its effects (one-handed, heat, sacrifice, wall).
+    pub casting: Casting,
     pub rules: Vec<&'static str>,
     pub notes: Vec<String>,
+}
+
+/// How a cast plays out in the fight beyond what it gives (ability realism).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Casting {
+    /// A one-handed action: the player keeps firing while casting
+    /// (`frame.one_handed`).
+    #[serde(default)]
+    pub one_handed: bool,
+    /// Changes the heat of a heat-building defense (Immolation): its heat
+    /// rate, and a share of the heat taken at once.
+    #[serde(default)]
+    pub heat: Option<HeatChange>,
+    /// Lasts `base` + `per_shield` x the shields (and overshields) it
+    /// sacrifices at the cast, at most `max` s; shields drop to 0 (Penance).
+    #[serde(default)]
+    pub sacrifice: Option<Sacrifice>,
+    /// A wall placed `distance` m in front of the player (towards the
+    /// nearest enemy), `width` m wide: the cast's weapon buffs apply only to
+    /// non-melee hits on enemies seen through it (Electric Shield).
+    #[serde(default)]
+    pub wall: Option<Wall>,
+    /// While on, the player cannot fire guns (melee still works): Spectral
+    /// Scream holsters Chroma's weapons.
+    #[serde(default)]
+    pub holsters: bool,
+    /// Costs `energy` (after Efficiency) per enemy its strike or mark
+    /// reaches, for at most `cap` enemies, instead of a fixed cost (Inferno).
+    #[serde(default)]
+    pub per_target: Option<PerTarget>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PerTarget {
+    pub energy: f64,
+    pub cap: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeatChange {
+    /// Added to the heat rate (fraction of the bar per second).
+    #[serde(default)]
+    pub rate: f64,
+    /// Share of the current heat removed at the cast.
+    #[serde(default)]
+    pub take: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sacrifice {
+    pub base: f64,
+    pub per_shield: f64,
+    pub max: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wall {
+    pub width: f64,
+    pub distance: f64,
 }
 
 /// Damage of one type from an ability.
@@ -247,6 +316,10 @@ pub enum EnemyEffect {
         /// Each hit procs its own type (100% status for that type).
         #[serde(default)]
         procs: bool,
+        /// Only enemies inside a cone this many degrees wide, aimed at the
+        /// nearest enemy (0: all around; `ability.cone`).
+        #[serde(default)]
+        cone: f64,
     },
     /// Damage every `every` seconds to the `targets` nearest enemies within
     /// `radius`, for `seconds` or `count` pulses (Shock Mote, Null Star).
@@ -268,6 +341,23 @@ pub enum EnemyEffect {
         /// +25%; the bonus counts the hit itself).
         #[serde(default)]
         ramp: f64,
+        /// Only enemies inside a cone this many degrees wide, aimed at the
+        /// nearest enemy (0: all around; `ability.cone`).
+        #[serde(default)]
+        cone: f64,
+        /// Damage times 1 + this x the heat of a heat-building defense at the
+        /// cast (Inferno's rings: up to +100% at full Immolation heat).
+        #[serde(default)]
+        heat_bonus: f64,
+        /// Each enemy hit also sends the hit on to one other enemy within
+        /// this many metres of it (Spectral Scream's 10 m stream).
+        #[serde(default)]
+        chain: f64,
+        /// The damage comes from every enemy carrying this cast's mark, to
+        /// every enemy within this many metres of it, itself included
+        /// (Inferno's rings of fire); `targets` and `radius` are then unused.
+        #[serde(default)]
+        around_marked: f64,
     },
     /// While on (`seconds`), each weapon hit sends hits at the enemy the
     /// weapon hit, at most once per `every` seconds (Prismatic Gem).
@@ -446,6 +536,22 @@ pub struct Mark {
     /// it to enemies inside (Magnetize).
     #[serde(default)]
     pub field: Option<Box<Field>>,
+    /// Hits of a weapon cast (Whipclaw) on it deal this many times the
+    /// damage (Ensnare 2.0; 0 = no change).
+    #[serde(default)]
+    pub weapon_cast_multiplier: f64,
+    /// A weapon cast's hit on one enemy of this cast's group reaches every
+    /// other one at this share, crits and procs rolled anew (Strangledome 0.5).
+    #[serde(default)]
+    pub weapon_cast_share: f64,
+    /// Its vulnerability does not apply to weapon-cast hits (Strangledome
+    /// and Whipclaw).
+    #[serde(default)]
+    pub weapon_cast_immune: bool,
+    /// Each second, the mark spreads to unmarked enemies within this many
+    /// metres of a marked one, with a fresh duration (Inferno's rings).
+    #[serde(default)]
+    pub spread: f64,
 }
 
 /// Magnetize's field (`ability.magnetize_field`): it stores `absorb` of the
@@ -531,6 +637,16 @@ pub struct Defense {
     pub blocks: u32,
     #[serde(default)]
     pub block_invulnerable: f64,
+    /// Heat-building reduction (Immolation): heat rises from 0 at
+    /// `heat_rate` of the bar per second, and the reduction goes linearly
+    /// from `damage_reduction` (no heat) to this (full heat).
+    #[serde(default)]
+    pub heat_reduction: f64,
+    #[serde(default)]
+    pub heat_rate: f64,
+    /// At full heat, energy drain grows by this per second, every second.
+    #[serde(default)]
+    pub heat_drain: f64,
 }
 
 impl Defense {
@@ -752,6 +868,7 @@ pub fn resolve_frame(
 
     let (mut strength, mut duration, mut range, mut efficiency, mut casting) = (1.0, 1.0, 1.0, 1.0, 0.0);
     let (mut energy_b, mut health_b, mut shield_b, mut armor_b) = (0.0, 0.0, 0.0, 0.0);
+    let mut regen = 0.0;
     let mut sources = Vec::new();
     let weapon_lines: Vec<ResolvedMod> = lines
         .iter()
@@ -781,6 +898,9 @@ pub fn resolve_frame(
                 Stat::AbilityRange => &mut range,
                 Stat::AbilityEfficiency => &mut efficiency,
                 Stat::CastingSpeed => &mut casting,
+                // Mods read before the parser knew "Energy Regen" stored it as Energy.
+                Stat::Energy if s.raw.contains("Energy Regen") => &mut regen,
+                Stat::EnergyRegen => &mut regen,
                 Stat::Energy => &mut energy_b,
                 Stat::Health => &mut health_b,
                 Stat::Shield => &mut shield_b,
@@ -814,6 +934,7 @@ pub fn resolve_frame(
         base_shield: shield0,
         base_armor: warframe.armor.value,
         battery: fb.battery.unwrap_or(GAUSS_BATTERY).clamp(0.0, 1.0),
+        energy_regen: regen,
         sources,
     };
     rules.add("frame.cost_drain");
@@ -885,6 +1006,7 @@ mod tests {
             base_shield: 0.0,
             base_armor: 0.0,
             battery: GAUSS_BATTERY,
+            energy_regen: 0.0,
             sources: vec![],
         }
     }
