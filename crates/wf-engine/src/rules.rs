@@ -126,6 +126,11 @@ const PRESERVING_SHELL: &str = "https://wiki.warframe.com/w/Preserving_Shell?old
 const SHATTER_SHIELD: &str = "https://wiki.warframe.com/w/Shatter_Shield?oldid=2821491";
 const IRON_SKIN: &str = "https://wiki.warframe.com/w/Iron_Skin?oldid=2831400";
 const ENEMIES: &str = "https://wiki.warframe.com/w/Module:Enemies/data?oldid=2830875";
+const MELEE_COMBO: &str = "https://wiki.warframe.com/w/Melee_Combo?oldid=2834845";
+const HOLSTER: &str = "https://wiki.warframe.com/w/Holster?oldid=2797787";
+const PRIMARY_DEXTERITY: &str = "https://wiki.warframe.com/w/Primary_Dexterity?oldid=2821994";
+const VIGOROUS_SWAP: &str = "https://wiki.warframe.com/w/Vigorous_Swap?oldid=2792672";
+const FURAX_BODY_COUNT: &str = "https://wiki.warframe.com/w/Amalgam_Furax_Body_Count?oldid=2831726";
 const NONE: &str = "";
 
 macro_rules! rule {
@@ -669,6 +674,34 @@ pub static RULES: &[Rule] = &[
     rule!("precept.player_only", Assumed, NONE,
         "Precept buffs for allies reach the player's weapon; the companion's own weapon is not counted among the allies.",
         "Whether Cat's Eye raises the Kavat's own critical chance is not stated."),
+    rule!("switch.time", WikiStated, HOLSTER,
+        "Swapping between primary and secondary takes about 0.3 s; swapping between a gun and melee is instant.",
+        ""),
+    rule!("switch.rotation", Assumed, NONE,
+        "With a loadout and no rotation, the player holds melee while an enemy is within its reach and the build's own weapon otherwise.",
+        "Players swap for many reasons; give a rotation to test another habit."),
+    rule!("switch.own_state", Assumed, NONE,
+        "Each weapon keeps its own magazine, reserve and charges; a holstered weapon does not reload.",
+        "Holstered-reload mods (Tactical Reload, the Synth set) and weapons that reload holstered are not modelled."),
+    rule!("melee.reach", Assumed, NONE,
+        "Melee reaches an enemy within its range (the export's range); in a loadout the player closes in on one up to the rotation's distance at 10 m/s first.",
+        "The fight does not move the player; 10 m/s stands for a slide or bullet jump."),
+    rule!("melee.combo", WikiStated, MELEE_COMBO,
+        "The melee combo counts melee hits; each refreshes its timer (5 s base, the weapon's own where it has one, plus Combo Duration bonuses, at least 0.1 s) and it resets to 0 when the timer runs out, holstered or not. Its multiplier is 1x below 20 hits, then +1x per 20 hits up to 12x at 220."),
+    rule!("melee.combo_points", Assumed, NONE,
+        "Each enemy a melee attack hits adds one point to the combo counter.",
+        "Stances change points per hit; their multipliers are not in the data."),
+    rule!("melee.combo_duration_any_slot", WikiStated, PRIMARY_DEXTERITY,
+        "Combo Duration from any equipped weapon counts, an arch-gun that is never deployed included (Primary Dexterity: up to +30 s from primary, secondary and arch-gun)."),
+    rule!("mods.decay_one_stack", WikiStated, PRIMARY_DEXTERITY,
+        "Primary and Secondary Dexterity: each melee kill adds a stack and refreshes the timer; when it runs out one stack is lost and the timer starts again."),
+    rule!("mods.other_slot", WikiStated, FURAX_BODY_COUNT,
+        "An effect worded for another weapon slot (\"+45% Fire Rate for Secondary Weapons\", \"to Pistols\") acts on that slot's weapon in the loadout."),
+    rule!("mods.slot_kill", Assumed, NONE,
+        "\"On Melee Kill\" (and primary, secondary) counts kills whose last damage came from a weapon of that slot, its status ticks included; a companion's claws count as melee.",
+        "Kills by abilities do not count."),
+    rule!("mods.on_equip", WikiStated, VIGOROUS_SWAP,
+        "On Equip effects (Vigorous Swap) start when a gun swap ends and refresh on the next swap; they act on guns only."),
 
 ];
 

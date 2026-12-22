@@ -88,12 +88,15 @@ static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[(?:[^\]|]*\|)?(
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").unwrap());
 static BR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<br\s*/?>").unwrap());
 static NUM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[+-]?\d[\d,]*(?:\.\d+)?|[+-]?\.\d+").unwrap());
-/// "150 / 300 / 500 / 800 %" or "+100% / +115%" at the start of a segment.
+/// "150 / 300 / 500 / 800 %", "+100% / +115%", ranges "10-50 / 40-85 %"
+/// and counts "5%×1 / 40%×2" at the start of a segment.
 static SERIES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^\s*((?:[+-]?\d[\d,]*(?:\.\d+)?\s*(?:%|m/s|m|s|x|°)?\s*/\s*)*[+-]?\d[\d,]*(?:\.\d+)?)\s*(%|m/s|m|s|x|°)?",
-    )
-    .unwrap()
+    let item = r"[+-]?\d[\d,]*(?:\.\d+)?\s*(?:%|m/s|m\b|s\b|x\b|°)?(?:\s*[-–]\s*\d[\d,]*(?:\.\d+)?\s*(?:%|m/s|m\b|s\b|x\b|°)?)?(?:\s*[×x]\s*\d+(?:\.\d+)?)?";
+    Regex::new(&format!(r"^\s*((?:{item}\s*/\s*)*{item})\s*(%|m/s|m\b|s\b|x\b|°)?")).unwrap()
+});
+/// One item of a series: value, range top, count.
+static ITEM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"([+-]?\d[\d,]*(?:\.\d+)?)\s*(?:%|m/s|m\b|s\b|x\b|°)?(?:\s*[-–]\s*(\d[\d,]*(?:\.\d+)?)\s*(?:%|m/s|m\b|s\b|x\b|°)?)?(?:\s*[×x]\s*(\d+(?:\.\d+)?))?").unwrap()
 });
 /// "5 million": written out, so the "m" is not read as metres.
 static MILLION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(\d[\d,]*(?:\.\d+)?)\s*million").unwrap());
@@ -151,16 +154,26 @@ fn segment(seg: &str, scaling: Scaling) -> Option<AbilityValue> {
             }
         }
     }
-    let ranks: Vec<f64> = NUM.find_iter(series).filter_map(|m| num(m.as_str())).collect();
+    let items: Vec<(f64, Option<f64>, Option<f64>)> = series
+        .split('/')
+        .filter_map(|it| ITEM.captures(it.trim()))
+        .filter_map(|c| {
+            let v = num(&c[1])?;
+            Some((v, c.get(2).and_then(|m| num(m.as_str())), c.get(3).and_then(|m| num(m.as_str()))))
+        })
+        .collect();
+    let ranks: Vec<f64> = items.iter().map(|i| i.0).collect();
     if ranks.is_empty() {
         return None;
     }
+    let upper = items.iter().any(|i| i.1.is_some()).then(|| items.iter().map(|i| i.1.unwrap_or(i.0)).collect());
+    let counts = items.iter().any(|i| i.2.is_some()).then(|| items.iter().map(|i| i.2.unwrap_or(1.0)).collect());
     let rest = text[c.get(0)?.end()..].trim();
     let mut label = rest.trim_start_matches('(').trim_end_matches(')').replace(['(', ')'], "").trim().to_string();
     if !prefix.is_empty() {
         label = format!("{prefix} {label}").trim().to_string();
     }
-    Some(AbilityValue { label, scaling, ranks, unit, helminth: None, raw: seg.trim().to_string() })
+    Some(AbilityValue { label, scaling, ranks, unit, helminth: None, upper, counts, raw: seg.trim().to_string() })
 }
 
 /// The infobox's top-level fields (stops at `| info`).
@@ -378,6 +391,49 @@ mod tests {
         assert!(a.unparsed.is_empty(), "{:?}", a.unparsed);
     }
 
+    /// Real infobox segments (Immolation@2823544, Inferno@2821423, Hall of
+    /// Mirrors@2836516, Fire Blast@2821422).
+    #[test]
+    fn ranges_and_counts() {
+        let v = segment("10-50 / 20-65 / 30-75 / 40-85 % (damage reduction)", Scaling::Strength).unwrap();
+        assert_eq!(
+            (v.ranks.clone(), v.upper.clone(), v.unit.as_str()),
+            (vec![10.0, 20.0, 30.0, 40.0], Some(vec![50.0, 65.0, 75.0, 85.0]), "%")
+        );
+        assert_eq!(v.label, "damage reduction");
+        let v = segment(
+            "200 - 400 / 350 - 500 / 300 - 600 / 350 - 700 ({{D|Heat}} ring damage per second)",
+            Scaling::Strength,
+        )
+        .unwrap();
+        assert_eq!(
+            (v.ranks.clone(), v.upper.clone()),
+            (vec![200.0, 350.0, 300.0, 350.0], Some(vec![400.0, 500.0, 600.0, 700.0]))
+        );
+        assert_eq!(v.label, "Heat ring damage per second");
+        let v = segment("5%×1 / 20%×1 / 22.5%×2 / 40%×2 (ranged weapon damage)", Scaling::Strength).unwrap();
+        assert_eq!(
+            (v.ranks.clone(), v.counts.clone(), v.unit.as_str()),
+            (vec![5.0, 20.0, 22.5, 40.0], Some(vec![1.0, 1.0, 2.0, 2.0]), "%")
+        );
+        assert_eq!(v.label, "ranged weapon damage");
+        let v = segment("50-100% (armor reduction)", Scaling::Strength).unwrap();
+        assert_eq!(
+            (v.ranks.clone(), v.upper.clone(), v.label.as_str()),
+            (vec![50.0], Some(vec![100.0]), "armor reduction")
+        );
+        // Unchanged: plain series, per-second units and x multipliers.
+        let v = segment("-2%/s (heat generation rate reduction for Immolation)", Scaling::None).unwrap();
+        assert_eq!((v.ranks.clone(), v.upper.clone()), (vec![-2.0], None));
+        // A unit letter only counts as a whole word.
+        let v = segment("5% minimum damage reduction", Scaling::None).unwrap();
+        assert_eq!((v.unit.as_str(), v.label.as_str()), ("%", "minimum damage reduction"));
+        let v = segment("40% status chance", Scaling::None).unwrap();
+        assert_eq!(v.label, "status chance");
+        let v = segment("0.05x / 0.2x / 0.225x / 0.4x Modified Critical and Status Chance", Scaling::None).unwrap();
+        assert_eq!((v.ranks.clone(), v.counts.clone(), v.unit.as_str()), (vec![0.05, 0.2, 0.225, 0.4], None, "x"));
+    }
+
     #[test]
     fn signed_percent_series_and_degrees() {
         let a = parse("Peacemaker", Some("Mesa"), PEACE, "P@1").unwrap();
@@ -430,7 +486,15 @@ fn alternates(name: &str) -> Vec<String> {
 
 /// Refreshes stored ability numbers: one revision check per 50 articles,
 /// then content only for the articles whose revision changed.
+/// Bumped when `parse` reads articles differently: stored abilities are
+/// then parsed again even if their revisions did not change.
+/// 3: ranges ("10-50 %") and counts ("20%×4"); unit letters only as words.
+pub const PARSER_VERSION: &str = "3";
+const PARSER_KEY: &str = "ability parser";
+
 pub fn sync(store: &wf_store::Store, fetcher: &dyn Fetcher, force: bool) -> Result<AbilitySync> {
+    let reparse = store.sync_hash(wf_core::SourceKind::Wiki, PARSER_KEY)?.as_deref() != Some(PARSER_VERSION);
+    let force = force || reparse;
     let frames: Vec<Warframe> = store.all_warframes()?;
     let owner = owners(&frames);
     let names = titles(&frames);
@@ -481,5 +545,6 @@ pub fn sync(store: &wf_store::Store, fetcher: &dyn Fetcher, force: bool) -> Resu
             None => out.missing.push(name),
         }
     }
+    store.set_sync_hash(wf_core::SourceKind::Wiki, PARSER_KEY, PARSER_VERSION)?;
     Ok(out)
 }

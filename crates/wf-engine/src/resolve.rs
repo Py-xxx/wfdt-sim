@@ -42,11 +42,31 @@ pub struct Resolved {
     pub mods: Vec<ResolvedMod>,
     /// How many of `mods` are mods (the rest are arcanes).
     pub mod_count: usize,
+    /// What each arcane goes on (the wiki's Type: "Warframe", "Primary",
+    /// ...), in the order of `mods[mod_count..]`; empty for custom ones.
+    pub arcane_on: Vec<String>,
     pub frame: Option<crate::frame::ResolvedFrame>,
     /// Rules the frame and its casts used.
     pub frame_rules: Vec<&'static str>,
     pub notes: Vec<String>,
     pub companion: Option<ResolvedCompanion>,
+    /// The loadout's other weapons, resolved: primary, secondary, melee and
+    /// arch-gun, in that order, each that the build lists.
+    pub loadout: Vec<ResolvedWeapon>,
+}
+
+/// A loadout weapon with its mods and arcanes resolved.
+#[derive(Debug, Clone)]
+pub struct ResolvedWeapon {
+    /// "primary", "secondary", "melee" or "archgun".
+    pub role: String,
+    pub weapon: Weapon,
+    pub attack_index: usize,
+    /// Mods, then arcanes.
+    pub mods: Vec<ResolvedMod>,
+    pub mod_count: usize,
+    /// Its own build (the player's `assume` carried over).
+    pub build: Build,
 }
 
 /// A companion and the weapon it fights with, its mods resolved.
@@ -86,12 +106,14 @@ pub fn resolve(catalog: &dyn Catalog, build: &Build) -> Result<Resolved, String>
     }
     let mod_count = mods.len();
     let (mut weapon_arcanes, mut frame_arcanes) = (0, 0);
+    let mut arcane_on = Vec::new();
     for a in &build.arcanes {
         let r = match a {
             BuildMod::Named { name, rank } => {
                 let found: Vec<Mod> = catalog.mods(name).into_iter().filter(|m| m.arcane.is_some()).collect();
                 let chosen = found.into_iter().next().ok_or_else(|| format!("no arcane named {name:?}"))?;
                 let on = chosen.arcane.clone().unwrap_or_default();
+                arcane_on.push(on.clone());
                 if on.eq_ignore_ascii_case("warframe") {
                     frame_arcanes += 1;
                 } else {
@@ -114,6 +136,7 @@ pub fn resolve(catalog: &dyn Catalog, build: &Build) -> Result<Resolved, String>
                 ResolvedMod { name: chosen.name.clone(), rank: Some(r), stats }
             }
             BuildMod::Custom { custom } => {
+                arcane_on.push(String::new());
                 ResolvedMod { name: custom.name.clone(), rank: None, stats: parse_rank(&custom.lines) }
             }
         };
@@ -142,15 +165,37 @@ pub fn resolve(catalog: &dyn Catalog, build: &Build) -> Result<Resolved, String>
         }
         None => None,
     };
+    let mut loadout = Vec::new();
+    if let Some(l) = &build.loadout {
+        for (role, b) in
+            [("primary", &l.primary), ("secondary", &l.secondary), ("melee", &l.melee), ("archgun", &l.archgun)]
+        {
+            let Some(b) = b else { continue };
+            let mut b = (**b).clone();
+            b.assume = build.assume.clone();
+            let r = resolve(catalog, &b).map_err(|e| format!("loadout {role}: {e}"))?;
+            notes.extend(r.notes.iter().map(|n| format!("loadout {role}: {n}")));
+            loadout.push(ResolvedWeapon {
+                role: role.to_string(),
+                weapon: r.weapon,
+                attack_index: r.attack_index,
+                mods: r.mods,
+                mod_count: r.mod_count,
+                build: b,
+            });
+        }
+    }
     Ok(Resolved {
         weapon,
         attack_index,
         mods,
         mod_count,
+        arcane_on,
         frame,
         frame_rules: frame_rules.ids().collect(),
         notes,
         companion,
+        loadout,
     })
 }
 
@@ -342,8 +387,10 @@ pub fn weapon_is(weapon: &Weapon, kind: &str) -> bool {
 /// Whether an arcane for `on` (the wiki's Type) fits this weapon.
 pub fn arcane_fits(weapon: &Weapon, on: &str) -> bool {
     match on.to_ascii_lowercase().as_str() {
-        "primary" => mod_slot(weapon) == WeaponSlot::Primary,
-        "secondary" => mod_slot(weapon) == WeaponSlot::Secondary,
+        // Primary and Secondary arcanes also go on an arch-gun (Primary
+        // Dexterity@2821994: "When equipped on an Archgun ...").
+        "primary" => matches!(mod_slot(weapon), WeaponSlot::Primary | WeaponSlot::ArchGun),
+        "secondary" => matches!(mod_slot(weapon), WeaponSlot::Secondary | WeaponSlot::ArchGun),
         "melee" => mod_slot(weapon) == WeaponSlot::Melee,
         "shotgun" | "bow" => weapon_is(weapon, on),
         "kitgun" => weapon.compat_tags.iter().any(|t| t.contains("KITGUN")) || weapon.name.contains("Kitgun"),

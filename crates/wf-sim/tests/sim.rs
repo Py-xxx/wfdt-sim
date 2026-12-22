@@ -120,10 +120,12 @@ impl W {
                 })
                 .collect(),
             mod_count: mods.len(),
+            arcane_on: vec![],
             frame: None,
             frame_rules: vec![],
             notes: vec![],
             companion: None,
+            loadout: vec![],
         }
     }
 }
@@ -813,6 +815,7 @@ fn with_casts(w: &W, enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved
         casts: vec![CastPlan { ability: "Test Ability".into(), mode: CastMode::KeepUp, variant: None }],
         outcomes: vec![outcome],
         notes: vec![],
+        weapon_lines: vec![],
     });
     r
 }

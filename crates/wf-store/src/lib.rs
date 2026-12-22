@@ -194,6 +194,16 @@ impl Store {
             .optional()?)
     }
 
+    /// Records one sync-state entry on its own (a parser version, say).
+    pub fn set_sync_hash(&self, source: SourceKind, name: &str, hash: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sync_state(source, name, hash, updated_at) VALUES (?1, ?2, ?3, datetime('now'))
+             ON CONFLICT(source, name) DO UPDATE SET hash = excluded.hash, updated_at = excluded.updated_at",
+            params![source.as_str(), name, hash],
+        )?;
+        Ok(())
+    }
+
     pub fn sync_hashes(&self, source: SourceKind) -> Result<BTreeMap<String, String>> {
         let mut stmt = self.conn.prepare("SELECT name, hash FROM sync_state WHERE source = ?1")?;
         let rows = stmt.query_map(params![source.as_str()], |r| Ok((r.get(0)?, r.get(1)?)))?;

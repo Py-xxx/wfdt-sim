@@ -27,6 +27,9 @@ Reading numbers (max rank; percentages come back as fractions, 50% -> 0.5):
                   the ability is subsumed and its article states them.
   a.raw(label)    the same value, unscaled
   a.has(label)    whether such a value exists
+  a.upper(label), a.raw_upper(label)   the top of a range ("10-50 / ... / 40-85 %": 0.85),
+                  scaled or not; the value itself when it is not a range
+  a.count(label)  the count after a value ("20%×4": 4); 1 when none is written
   a.strength, a.duration, a.range, a.efficiency   the frame's stats (1.0 = 100%)
   a.health, a.shield, a.armor                      the frame's modded health, shields, armor
   a.base_health, a.base_shield, a.base_armor       the same before mods (rank 30)
@@ -237,8 +240,20 @@ fn num(d: &Dynamic, what: &str) -> R<f64> {
     err(format!("{what} must be a number, got {}", d.type_name()))
 }
 
+/// Which number of a value a lookup reads.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Value,
+    Upper,
+    Count,
+}
+
 impl Cast {
     fn lookup(&self, label: &str, scaled: bool) -> R<f64> {
+        self.lookup_part(label, scaled, Part::Value)
+    }
+
+    fn lookup_part(&self, label: &str, scaled: bool, part: Part) -> R<f64> {
         let st = self.0.borrow();
         let Some(v) = st.ability.value(label) else {
             let labels: Vec<String> = st
@@ -249,8 +264,13 @@ impl Cast {
                 .collect();
             return err(format!("{} has no value {label:?}; it has: {}", st.ability.name, labels.join(", ")));
         };
-        let ranks = match (&v.helminth, st.helminth) {
-            (Some(h), true) => h,
+        let ranks = match (part, &v.helminth, st.helminth) {
+            (Part::Upper, _, _) => v.upper.as_ref().unwrap_or(&v.ranks),
+            (Part::Count, _, _) => match &v.counts {
+                Some(c) => return Ok(c.last().copied().unwrap_or(1.0)),
+                None => return Ok(1.0),
+            },
+            (_, Some(h), true) => h,
             _ => &v.ranks,
         };
         let mut x = ranks.last().copied().unwrap_or(0.0);
@@ -507,6 +527,9 @@ fn engine() -> Engine {
     e.register_type_with_name::<Cast>("Cast");
     e.register_fn("value", |a: &mut Cast, label: &str| a.lookup(label, true));
     e.register_fn("raw", |a: &mut Cast, label: &str| a.lookup(label, false));
+    e.register_fn("upper", |a: &mut Cast, label: &str| a.lookup_part(label, true, Part::Upper));
+    e.register_fn("raw_upper", |a: &mut Cast, label: &str| a.lookup_part(label, false, Part::Upper));
+    e.register_fn("count", |a: &mut Cast, label: &str| a.lookup_part(label, false, Part::Count));
     e.register_fn("has", |a: &mut Cast, label: &str| a.0.borrow().ability.value(label).is_some());
     e.register_get("strength", |a: &mut Cast| a.0.borrow().stats.strength);
     e.register_get("duration", |a: &mut Cast| a.0.borrow().stats.duration);
@@ -798,6 +821,8 @@ mod tests {
 
     fn val(label: &str, scaling: Scaling, ranks: &[f64], unit: &str) -> AbilityValue {
         AbilityValue {
+            upper: None,
+            counts: None,
             label: label.into(),
             scaling,
             ranks: ranks.to_vec(),

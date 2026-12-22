@@ -8,8 +8,9 @@ fn on_cast(a) {
     a.energy_cost(75.0);
     let r = a.value("wave radius");
     a.strike(#{ hits: [#{ type: "Heat", damage: a.value("Heat damage") }], radius: r, procs: true });
-    let strip = 0.5 * a.strength;
-    if strip > 1.0 { strip = 1.0; }
+    // "50-100%": 50% x Strength at no heat, capped at the top of the range.
+    let strip = a.value("armor reduction");
+    if strip > a.raw_upper("armor reduction") { strip = a.raw_upper("armor reduction"); }
     a.mark(#{ seconds: 0.1, radius: r, armor_strip: strip });
     a.note("Immolation's heat (more strip, lower cost) is not modelled: the no-heat values are used");
 }

@@ -28,6 +28,13 @@ pub struct AbilityValue {
     /// The Helminth version's ranks where the article states them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helminth: Option<Vec<f64>>,
+    /// The top of each rank's range ("10-50 / ... / 40-85 %": 50 ... 85),
+    /// when the article gives ranges; `ranks` holds the bottom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upper: Option<Vec<f64>>,
+    /// Counts written after each value ("5%×1 / ... / 40%×2": 1 ... 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts: Option<Vec<f64>>,
     /// The infobox text it came from.
     pub raw: String,
 }

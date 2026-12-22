@@ -145,6 +145,10 @@ pub struct ResolvedFrame {
     /// What each planned cast does, in `casts` order.
     pub outcomes: Vec<CastOutcome>,
     pub notes: Vec<String>,
+    /// Mod and arcane lines with conditions the fight drives on weapons
+    /// (Vigorous Swap's "On Equip").
+    #[serde(skip)]
+    pub weapon_lines: Vec<ResolvedMod>,
 }
 
 impl ResolvedFrame {
@@ -690,6 +694,18 @@ pub fn resolve_frame(
     let (mut strength, mut duration, mut range, mut efficiency, mut casting) = (1.0, 1.0, 1.0, 1.0, 0.0);
     let (mut energy_b, mut health_b, mut shield_b, mut armor_b) = (0.0, 0.0, 0.0, 0.0);
     let mut sources = Vec::new();
+    let weapon_lines: Vec<ResolvedMod> = lines
+        .iter()
+        .filter_map(|(_, rm, _)| {
+            let stats: Vec<_> = rm
+                .stats
+                .iter()
+                .filter(|s| s.condition.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("On Equip")))
+                .cloned()
+                .collect();
+            (!stats.is_empty()).then(|| ResolvedMod { name: rm.name.clone(), rank: rm.rank, stats })
+        })
+        .collect();
     for (name, rm, mult) in &lines {
         if rm.stats.is_empty() {
             notes.push(format!("{name}: no stat the engine reads"));
@@ -741,7 +757,15 @@ pub fn resolve_frame(
         sources,
     };
     rules.add("frame.cost_drain");
-    let mut rf = ResolvedFrame { warframe, abilities, stats, casts: fb.casts.clone(), outcomes: Vec::new(), notes };
+    let mut rf = ResolvedFrame {
+        warframe,
+        abilities,
+        stats,
+        casts: fb.casts.clone(),
+        outcomes: Vec::new(),
+        notes,
+        weapon_lines,
+    };
     for c in &fb.casts {
         let mut slot = rf.slot(&c.ability).cloned().expect("checked above");
         slot.variant = c.variant.clone();

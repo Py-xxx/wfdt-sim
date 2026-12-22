@@ -80,6 +80,10 @@ pub fn parse(stat: &StatMod) -> Condition {
         ("to shotguns", "shotgun"),
         ("to bows", "bow"),
         ("to melee", "melee"),
+        // Amalgam Furax Body Count: "+45% Fire Rate for Secondary Weapons".
+        ("for secondary weapons", "secondary"),
+        ("for primary weapons", "primary"),
+        ("for melee weapons", "melee"),
     ] {
         if lower.starts_with(word) || lower.contains(&format!(" {word}")) {
             c.applies_to = Some(kind.to_string());
@@ -115,6 +119,13 @@ mod tests {
 
     fn cond(lines: &[&str]) -> Vec<Condition> {
         parse_rank(&lines.iter().map(|s| s.to_string()).collect::<Vec<_>>()).iter().map(parse).collect()
+    }
+
+    #[test]
+    fn other_slot_wording() {
+        let c = cond(&["+15s Combo Duration\r\n+45% Fire Rate for Secondary Weapons\r\n<LINE_SEPARATOR>"]);
+        assert_eq!(c[1].applies_to.as_deref(), Some("secondary"));
+        assert!(c[1].is_always_on());
     }
 
     #[test]

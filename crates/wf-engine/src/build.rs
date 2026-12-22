@@ -62,6 +62,26 @@ pub struct Build {
     /// effects that read them (Hunter Synergy reads the primary).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loadout: Option<Loadout>,
+    /// Which weapon to hold, in order of preference: the first step whose
+    /// conditions hold wins. With a loadout and no rotation the default is
+    /// melee when an enemy is in reach, else the first loaded gun (the
+    /// fired weapon first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<Vec<RotationStep>>,
+}
+
+/// One step of a rotation: `{"weapon": "melee", "within": 6}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RotationStep {
+    /// "main" (the build's own weapon), "primary", "secondary" or "melee".
+    pub weapon: String,
+    /// Only while an enemy is this close (metres). The player closes the
+    /// rest of the way to a melee target (`melee.closing`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<f64>,
+    /// Only while it has rounds in its magazine (guns).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loaded: bool,
 }
 
 /// Weapons the player carries besides the one fired, each as its own build
@@ -74,6 +94,10 @@ pub struct Loadout {
     pub secondary: Option<Box<Build>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub melee: Option<Box<Build>>,
+    /// Carried, never fired here; its arcanes still count (Primary
+    /// Dexterity's combo duration works from an arch-gun).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archgun: Option<Box<Build>>,
 }
 
 /// `{"name": "Adarza Kavat", "mods": ["Maul", "Bite"]}` or
