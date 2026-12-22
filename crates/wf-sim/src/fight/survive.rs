@@ -136,7 +136,26 @@ impl<'a> Run<'a> {
             self.push(self.t + d.charge_every, EvKind::Charge { cast: i, effect: di, generation });
         } else if d.damage_reduction <= 0.0 {
             st.until = self.t;
+            self.spent(i);
         }
+    }
+
+    /// A cast whose defenses are all spent ends (and can be cast again),
+    /// unless something else of it lasts.
+    fn spent(&mut self, i: usize) {
+        let t = self.t;
+        let Some(f) = self.s.frame.as_ref() else { return };
+        let o = &f.resolved.outcomes[i];
+        let other = o.effects.iter().map(|e| e.duration).chain(o.enemy.iter().map(|e| e.lasts())).fold(0.0, f64::max);
+        if o.drain.is_some() || o.placed || other > 0.0 || self.fs.def[i].iter().any(|d| d.until > t) {
+            return;
+        }
+        if let Some(since) = self.fs.since[i].take() {
+            self.fs.covered[i] += t - since;
+        }
+        self.fs.until[i] = t;
+        let name = o.ability.clone();
+        self.trace(|| format!("{name} spent"));
     }
 
     /// A kill adds to reductions that grow with kills.
@@ -161,21 +180,19 @@ impl<'a> Run<'a> {
         let Some(g) = self.s.templates[tpl].gun.as_ref() else { return };
         let t = self.t;
         // Blinded or held: try again when the mark ends.
-        if self.units[u].overguard <= 0.0 {
-            if self.marked(u, |m| m.disarm).is_some() {
-                let until = self.units[u]
-                    .marks
-                    .iter()
-                    .filter(|(i, until)| *until > t && self.mark_spec(*i).is_some_and(|m| m.disarm))
-                    .map(|(_, until)| *until)
-                    .fold(t, f64::max);
-                self.rules.add("ability.disarm");
-                if let Some(sv) = self.out.survival.as_mut() {
-                    sv.disarmed += 1;
-                }
-                self.push(until.max(t + 0.05), EvKind::EnemyAttack(u));
-                return;
+        if self.units[u].overguard <= 0.0 && self.marked(u, |m| m.disarm).is_some() {
+            let until = self.units[u]
+                .marks
+                .iter()
+                .filter(|(i, until)| *until > t && self.mark_spec(*i).is_some_and(|m| m.disarm))
+                .map(|(_, until)| *until)
+                .fold(t, f64::max);
+            self.rules.add("ability.disarm");
+            if let Some(sv) = self.out.survival.as_mut() {
+                sv.disarmed += 1;
             }
+            self.push(until.max(t + 0.05), EvKind::EnemyAttack(u));
+            return;
         }
         let share = self.s.realism.enemy_fire_share.clamp(0.0, 1.0);
         if share < 1.0 {

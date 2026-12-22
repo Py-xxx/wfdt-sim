@@ -8,6 +8,7 @@
 //! - `patches`: flags rules that new patch notes mention.
 
 pub mod catalog;
+pub mod incoming;
 pub mod patches;
 pub mod plan;
 pub mod sensitivity;
@@ -109,6 +110,32 @@ pub struct Recorded {
 /// the rule: a reading that alone fits becomes Measured (an alternative is
 /// adopted as the engine's default); no reading fitting marks the rule
 /// Contradicted; an inconclusive test changes nothing.
+/// What an incoming-damage test says. It changes no rule by itself: the
+/// fitting preset is a realism choice, and a per-hit or timing mismatch
+/// points at the rule to fix.
+fn incoming_change(v: &verdict::Verdict) -> String {
+    let off = |key: &str| v.checks.iter().all(|c| c.mismatched.iter().any(|m| m.key == key));
+    let mut out = Vec::new();
+    for (key, rule) in [
+        ("incoming.shield_per_hit", "enemy.damage_scaling / player.shields"),
+        ("incoming.health_per_hit", "enemy.damage_scaling / player.armor"),
+        ("incoming.shots_10s", "enemy.fire_timing"),
+    ] {
+        if off(key) {
+            out.push(format!("{key} differs from the engine: check {rule}"));
+        }
+    }
+    match (&v.outcome, &v.hypothesis) {
+        (Outcome::SupportsDefault, _) => out.push("time to down fits the default (good) preset's incoming fire".into()),
+        (Outcome::SupportsAlternative, Some(h)) => out.push(format!(
+            "time to down fits the {h} preset's incoming fire: use realism \"{h}\" (or its incoming_hit_rate and enemy_fire_share) for survival"
+        )),
+        _ if out.is_empty() => out.push("inconclusive: the observations fit several presets or none".into()),
+        _ => {}
+    }
+    format!("nothing changed automatically; {}", out.join("; "))
+}
+
 pub fn record(store: &Store, test_id: i64, observations: Vec<Observation>) -> Result<Recorded> {
     let t = store.test(test_id)?.ok_or_else(|| anyhow!("no test {test_id}"))?;
     let plan: Plan = serde_json::from_value(t.plan.clone()).context("stored plan")?;
@@ -118,6 +145,9 @@ pub fn record(store: &Store, test_id: i64, observations: Vec<Observation>) -> Re
     let verdict = verdict::judge(&plan, &observations);
     let dv = store.latest_data_version()?.map(|d| d.id);
     let mut change = String::from("nothing: build tests do not change rules");
+    if plan.kind == "incoming" {
+        change = incoming_change(&verdict);
+    }
     let (mut before, mut after) = (None, None);
     if plan.kind == "rule" {
         let id = plan.subject.as_str();

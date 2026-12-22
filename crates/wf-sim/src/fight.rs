@@ -1968,6 +1968,8 @@ impl<'a> Run<'a> {
             let due = match mode {
                 wf_engine::CastMode::Channel => !on,
                 wf_engine::CastMode::Once => self.fs.casts[i] == 0,
+                // A cast that lasts no time is cast once, not again every instant.
+                wf_engine::CastMode::KeepUp if o.lasts() <= 0.0 => self.fs.casts[i] == 0,
                 wf_engine::CastMode::KeepUp => !on || (o.refreshable && self.fs.until[i] - t < REFRESH_LEAD),
             };
             if !due {
@@ -2023,7 +2025,8 @@ impl<'a> Run<'a> {
         self.energy_update();
         let t = self.t;
         let o = &f.resolved.outcomes[i];
-        if o.drain.is_some() || o.placed {
+        // Channelled, placed, or up until its charges are spent.
+        if o.lasts().is_infinite() {
             if self.fs.since[i].is_none() {
                 self.fs.since[i] = Some(t);
             }

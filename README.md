@@ -63,6 +63,23 @@ written through the MCP server are validated before they can be promoted.
 ./target/release/wfsim script-draft Eclipse eclipse.rhai && ./target/release/wfsim script-promote 1
 ```
 
+## Survival
+
+When a build has a Warframe, enemies shoot back (`"enemies_attack": false` turns it off).
+Each enemy fires its wiki attack, scaled by level and faction, at its weapon's fire rate,
+magazine and reload. Hits go through Overguard, overshields, shields (half damage; Toxin
+skips them), the shield gate and armored health in game order, and ability reductions
+(Null Star, Preserving Shell, Shatter Shield, Iron Skin) multiply in. Blinding or holding
+abilities stop attacks; slows stretch them. Reports add survival chance, time to death,
+damage taken and shield gates, and the optimizer ranks first the builds that survive 95%
+of runs (`min_survival`, `null` turns it off). How much enemy fire lands is a realism
+setting (`incoming_hit_rate`, `enemy_fire_share`) until measured.
+
+```bash
+./target/release/wfsim survival build.json --enemy "Heavy Gunner" --level 200   # EHP, gate, hits to go down
+./target/release/wfsim incoming-test build.json --enemy Lancer --level 100       # Simulacrum plan for incoming damage
+```
+
 ## Calibration
 
 Rules are wiki-stated, assumed, measured or contradicted. Assumed rules with another

@@ -1015,7 +1015,8 @@ fn slowed_enemies_attack_half_as_often() {
 /// and the reduction falls with them.
 #[test]
 fn charges_leave_and_reduction_falls() {
-    let ns = Defense { charges: 3, per_charge: 0.3, cap: Some(0.9), charge_every: 1.0, radius: 100.0, ..Default::default() };
+    let ns =
+        Defense { charges: 3, per_charge: 0.3, cap: Some(0.9), charge_every: 1.0, radius: 100.0, ..Default::default() };
     let r = under_fire(vec![ns], vec![], &[(Toxin, 100.0)]);
     let s = r.survival.as_ref().unwrap();
     // Toxin 100 × 0.75 armor: 75 a hit once the particles are gone; with

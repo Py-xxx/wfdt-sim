@@ -25,12 +25,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 use wf_core::{Mod, Stat};
-use wf_sim::Foe;
 use wf_engine::calc::ResolvedMod;
 use wf_engine::resolve::{mod_slot, slot_mod_type};
 use wf_engine::rules::RulesUsed;
 use wf_engine::target::Target;
 use wf_engine::{resolve, Build, BuildMod, Catalog, Resolved};
+use wf_sim::Foe;
 use wf_sim::{lookup_units, simulate_resolved, EnemyCatalog, RealismInput, Scenario, ScenarioKind, SimOptions};
 use wf_sim::{SimReport, Spread};
 

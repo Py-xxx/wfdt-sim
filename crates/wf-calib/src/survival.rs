@@ -102,4 +102,3 @@ pub fn check(
     v["rules"] = json!(ids);
     Ok((v, ids))
 }
-

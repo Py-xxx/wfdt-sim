@@ -114,6 +114,34 @@ pub fn plan_test(
     Ok(envelope(store, v, &BTreeSet::new(), &[]))
 }
 
+/// Plans a Simulacrum test of incoming damage and saves it.
+pub fn plan_incoming_test(
+    writer: &Mutex<Store>,
+    store: &Store,
+    build: &Value,
+    enemy: &str,
+    level: f64,
+    count: u32,
+) -> Out {
+    let b = build_arg(store, build)?;
+    let p = wf_calib::incoming::plan(
+        &StoreCatalog::new(store),
+        wf_calib::incoming::IncomingInput { build: b, enemy, level, count },
+    )?;
+    let id = wf_calib::save_plan(&*writer.lock().map_err(err)?, &p).map_err(err)?;
+    let mut v = serde_json::to_value(&p).map_err(err)?;
+    v["test"] = json!(id);
+    v["next"] = json!(
+        "Run the steps in the Simulacrum, then call record_test with this test id and what was seen, as \
+         [{\"key\": <observe key>, \"value\": <number>}]; for time to down give the median of the tries."
+    );
+    if let Value::Object(m) = &mut v {
+        m.remove("build");
+        m.remove("scenario");
+    }
+    Ok(envelope(store, v, &BTreeSet::new(), &[]))
+}
+
 pub fn record_test(writer: &Mutex<Store>, store: &Store, test: i64, observations: Value) -> Out {
     let obs: Vec<Observation> = serde_json::from_value(observations)
         .map_err(|e| format!("observations: {e} (expected [{{\"key\", \"value\"}}])"))?;

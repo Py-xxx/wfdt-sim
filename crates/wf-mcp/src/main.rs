@@ -144,6 +144,20 @@ struct PlanTestArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct IncomingTestArgs {
+    /// A build with a "frame", or a saved build's name. Its casts are ignored.
+    build: Value,
+    /// The enemy that shoots, e.g. "Lancer".
+    enemy: String,
+    /// Enemy level in the Simulacrum. Default 100.
+    #[serde(default)]
+    level: Option<f64>,
+    /// Enemies for the time-to-down run. Default 3.
+    #[serde(default)]
+    count: Option<u32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct RecordTestArgs {
     /// The test id from plan_test.
     test: i64,
@@ -558,6 +572,20 @@ impl Server {
         self.read(move |st, s| calib::plan_test(&st.writer, s, a.rule, a.build, a.target, a.scenario)).await
     }
 
+    #[tool(description = "Plan a Simulacrum test of the damage a Warframe takes: shield and health lost per \
+        enemy hit, the enemy's shots in 10 s, and time to be downed against a group with no abilities, with one \
+        prediction per realism preset. Checks enemy damage scaling and fire timing, and picks the preset whose \
+        incoming fire fits. Saved as a test id for record_test.")]
+    async fn plan_incoming_test(
+        &self,
+        Parameters(a): Parameters<IncomingTestArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, s| {
+            calib::plan_incoming_test(&st.writer, s, &a.build, &a.enemy, a.level.unwrap_or(100.0), a.count.unwrap_or(3))
+        })
+        .await
+    }
+
     #[tool(description = "Record what was seen for a planned test. Convert the user's words into observations \
         keyed like the plan. The engine judges which reading fits: one alone fits -> the rule becomes measured \
         (an alternative is adopted as the engine's default); none fits -> contradicted; several -> inconclusive.")]
@@ -609,10 +637,7 @@ impl Server {
         enemy and level, its damage per hit and hits to break shields and to kill. For survival in a fight \
         (time to death, survival chance) use evaluate_build: enemies attack a build with a frame.")]
     async fn survival(&self, Parameters(a): Parameters<SurvivalArgs>) -> Result<CallToolResult, ErrorData> {
-        self.read(move |_, s| {
-            frames::survival(s, &a.build, a.enemy.as_deref(), a.level.unwrap_or(100.0))
-        })
-        .await
+        self.read(move |_, s| frames::survival(s, &a.build, a.enemy.as_deref(), a.level.unwrap_or(100.0))).await
     }
 
     #[tool(description = "Write a script for an ability that has none, or a better one. Saved as a draft and \

@@ -404,13 +404,14 @@ pub struct TimedBuff {
 }
 
 impl CastOutcome {
-    /// How long the cast's effects last (the longest buff).
+    /// How long the cast's effects last (the longest buff); a defense with
+    /// no `seconds` lasts until its charges are spent.
     pub fn lasts(&self) -> f64 {
         if self.drain.is_some() || self.placed {
             return f64::INFINITY;
         }
         let buffs = self.effects.iter().map(|e| e.duration);
-        let defense = self.defense.iter().map(|d| d.seconds.unwrap_or(0.0));
+        let defense = self.defense.iter().map(|d| d.seconds.unwrap_or(f64::INFINITY));
         buffs.chain(self.enemy.iter().map(EnemyEffect::lasts)).chain(defense).fold(0.0, f64::max)
     }
 }

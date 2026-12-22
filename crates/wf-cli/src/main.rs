@@ -119,6 +119,18 @@ enum Cmd {
         #[arg(long)]
         scenario: Option<String>,
     },
+    /// Plan a Simulacrum test of the damage a Warframe build takes from an enemy.
+    IncomingTest {
+        /// Build as JSON (with "frame"), or a path to a JSON file
+        build: String,
+        #[arg(long)]
+        enemy: String,
+        #[arg(long, default_value_t = 100.0)]
+        level: f64,
+        /// Enemies for the time-to-down run.
+        #[arg(long, default_value_t = 3)]
+        count: u32,
+    },
     /// Record observations for a planned test: [{"key": "dot.Slash.ticks", "value": 7}, ...].
     RecordTest { test: i64, observations: String },
     /// Planned and recorded tests.
@@ -171,6 +183,31 @@ enum Cmd {
         #[arg(long, default_value_t = 100.0)]
         level: f64,
     },
+}
+
+/// Saves a plan and prints it.
+fn print_plan(store: &Store, p: &wf_calib::Plan) -> anyhow::Result<()> {
+    let id = wf_calib::save_plan(store, p)?;
+    println!("test {id}: {} {}", p.kind, p.subject);
+    for (i, s) in p.steps.iter().enumerate() {
+        println!("  {}. {s}", i + 1);
+    }
+    println!("read:");
+    for o in &p.observe {
+        let vals: Vec<String> = p
+            .hypotheses
+            .iter()
+            .map(|h| format!("{} = {}", h.name, h.values.get(&o.key).cloned().unwrap_or_default()))
+            .collect();
+        println!("  {:<26} {}  [{}]", o.key, o.what, vals.join("; "));
+    }
+    for (k, n) in &p.samples_needed {
+        println!("  {k}: count about {n} procs to tell the readings apart");
+    }
+    for n in &p.notes {
+        println!("note: {n}");
+    }
+    Ok(())
 }
 
 fn print_opt(r: &wf_opt::OptimizeResult) {
@@ -556,26 +593,16 @@ fn main() -> Result<()> {
                 },
             )
             .map_err(anyhow::Error::msg)?;
-            let id = wf_calib::save_plan(&store, &p)?;
-            println!("test {id}: {} {}", p.kind, p.subject);
-            for (i, s) in p.steps.iter().enumerate() {
-                println!("  {}. {s}", i + 1);
-            }
-            println!("read:");
-            for o in &p.observe {
-                let vals: Vec<String> = p
-                    .hypotheses
-                    .iter()
-                    .map(|h| format!("{} = {}", h.name, h.values.get(&o.key).cloned().unwrap_or_default()))
-                    .collect();
-                println!("  {:<26} {}  [{}]", o.key, o.what, vals.join("; "));
-            }
-            for (k, n) in &p.samples_needed {
-                println!("  {k}: count about {n} procs to tell the readings apart");
-            }
-            for n in &p.notes {
-                println!("note: {n}");
-            }
+            print_plan(&store, &p)?;
+        }
+        Cmd::IncomingTest { build, enemy, level, count } => {
+            let b: Build = json_arg(&build)?;
+            let p = wf_calib::incoming::plan(
+                &StoreCatalog::new(&store),
+                wf_calib::incoming::IncomingInput { build: b, enemy: &enemy, level, count },
+            )
+            .map_err(anyhow::Error::msg)?;
+            print_plan(&store, &p)?;
         }
         Cmd::RecordTest { test, observations } => {
             let obs: Vec<wf_calib::Observation> = if observations.trim_start().starts_with('[') {

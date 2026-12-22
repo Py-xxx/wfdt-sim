@@ -706,7 +706,10 @@ pub fn compact_opt(r: &Value) -> Value {
         for b in builds {
             if let Some(Value::Object(s)) = b.get_mut("summary") {
                 s.retain(|k, _| {
-                    matches!(k.as_str(), "cleared_share" | "burst_dps" | "sustained_dps" | "survival_chance" | "time_to_death")
+                    matches!(
+                        k.as_str(),
+                        "cleared_share" | "burst_dps" | "sustained_dps" | "survival_chance" | "time_to_death"
+                    )
                 });
                 for x in s.values_mut() {
                     if let Some(m) = x.get("median").cloned() {

@@ -737,6 +737,31 @@ mod tests {
     }
 
     #[test]
+    fn defense_from_maps_is_checked() {
+        let src = r#"fn on_cast(a) {
+            a.defense(#{ charges: 5, per_charge: 0.05 * a.strength, cap: 0.9, charge_every: 1, radius: 10 });
+        }"#;
+        let v = validate(src, &roar());
+        assert!(v.ok, "{:?}", v.errors);
+        let o = v.samples[1].1.as_ref().unwrap();
+        assert_eq!(o.defense[0].charges, 5);
+        // 5% × 250% per particle, five of them: 62.5%, under the cap; 0.9 caps more.
+        assert!((o.defense[0].reduction(0.0, 5) - 0.625).abs() < 1e-12);
+        assert!((o.defense[0].reduction(0.0, 10) - 0.9).abs() < 1e-12);
+        assert!(o.rules.contains(&"ability.defense"));
+        for bad in [
+            "a.defense(#{ cap: 1.5 })",
+            "a.defense(#{ damage_reduction: -0.1 })",
+            "a.defense(#{ seconds: 0 })",
+            "a.defense(#{ charges: 3, charge_every: 1 })",
+            "a.defense(#{ typo: 1 })",
+        ] {
+            let v = validate(&format!("fn on_cast(a) {{ {bad}; }}"), &roar());
+            assert!(!v.ok, "{bad} passed");
+        }
+    }
+
+    #[test]
     fn every_builtin_compiles() {
         let e = engine();
         for (k, src) in BUILTIN {

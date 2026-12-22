@@ -14,11 +14,11 @@ pub mod rng;
 pub mod scaling;
 pub mod scenario;
 
-pub use fight::{RunResult, TraceLine};
+pub use fight::{Gun, RunResult, TraceLine};
 pub use report::{SimReport, Spread};
 pub use scenario::{Preset, Realism, RealismInput, Scenario, ScenarioKind, Spawn};
 
-use fight::{Gun, PlayerDefense, Run, Setup, Template, TrackerSpec, Trigger};
+use fight::{PlayerDefense, Run, Setup, Template, TrackerSpec, Trigger};
 use rayon::prelude::*;
 use wf_core::{AttackForm, DamageType, Enemy, Weapon};
 use wf_engine::rules::RulesUsed;
@@ -280,7 +280,11 @@ pub fn simulate_resolved(
                     Some(g) if !g.melee && g.weapon.is_none() => notes.push(format!(
                         "{}: weapon {} not found; firing once a second",
                         t.scaled.name,
-                        if foe.enemy.weapons.is_empty() { "not listed".to_string() } else { foe.enemy.weapons.join(", ") }
+                        if foe.enemy.weapons.is_empty() {
+                            "not listed".to_string()
+                        } else {
+                            foe.enemy.weapons.join(", ")
+                        }
                     )),
                     _ => {}
                 }

@@ -61,9 +61,11 @@ impl EnemyCatalog for StoreCatalog<'_> {
     }
     fn enemy_weapon(&self, name: &str) -> Option<Weapon> {
         // A gun with a fire rate (a melee weapon's timing is not its shots).
-        self.store.weapons_named(name).ok()?.into_iter().find(|w| {
-            w.slot.value != wf_core::WeaponSlot::Melee && w.attacks.iter().any(|a| a.fire_rate.is_some())
-        })
+        self.store
+            .weapons_named(name)
+            .ok()?
+            .into_iter()
+            .find(|w| w.slot.value != wf_core::WeaponSlot::Melee && w.attacks.iter().any(|a| a.fire_rate.is_some()))
     }
 }
 
