@@ -271,6 +271,22 @@ fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
             BuffKind::WeakPointCritChanceFlat => t.weak_point_crit_flat += v,
             BuffKind::ChanceMultiplier => t.chance_multiplier *= v,
             BuffKind::CritDamageMultiplier => t.crit_damage_multiplier *= 1.0 + v,
+            BuffKind::AttackSpeed | BuffKind::GunFireRate | BuffKind::MeleeCritChanceFlat => {
+                let melee = *ctx.weapon.slot == WeaponSlot::Melee;
+                match (&b.kind, melee) {
+                    (BuffKind::AttackSpeed, true) => {
+                        ctx.rules.add("melee.attack_speed");
+                        t.fire_rate += v
+                    }
+                    (BuffKind::GunFireRate, false) => {
+                        ctx.rules.add("timing.fire_rate");
+                        t.fire_rate += v
+                    }
+                    (BuffKind::MeleeCritChanceFlat, true) => t.crit_chance_flat += v,
+                    // Not for this weapon: leave it out of the applied list.
+                    _ => continue,
+                }
+            }
         }
         t.applied.push(Applied { source: label, stat: format!("{:?}", b.kind), value: v, condition: None });
     }

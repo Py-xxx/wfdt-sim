@@ -34,7 +34,15 @@ pub struct FrameBuild {
     /// Abilities the player casts in the fight, in priority order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub casts: Vec<CastPlan>,
+    /// Gauss's battery level the player keeps (0 to 1) for abilities that
+    /// scale with it; absent: `GAUSS_BATTERY` (`realism.gauss_battery`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<f64>,
 }
+
+/// The battery level Gauss keeps when the build sets none: an estimate of
+/// real play between sprints and casts (`realism.gauss_battery`).
+pub const GAUSS_BATTERY: f64 = 0.75;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HelminthSwap {
@@ -107,6 +115,8 @@ pub struct FrameStats {
     pub base_health: f64,
     pub base_shield: f64,
     pub base_armor: f64,
+    /// Gauss's battery level, 0 to 1 (`realism.gauss_battery`).
+    pub battery: f64,
     /// Where each bonus came from: (source, stat, value).
     pub sources: Vec<(String, String, f64)>,
 }
@@ -286,6 +296,14 @@ pub enum EnemyEffect {
         #[serde(default)]
         melee_share: Option<f64>,
         seconds: f64,
+        /// Crit and status chance stay whole whatever the share (Celestial
+        /// Twin uses the player's mods at a damage multiplier).
+        #[serde(default)]
+        keep_chances: bool,
+        /// An AI ally rather than a copy: it repeats only the share of hits a
+        /// summon spends attacking (`companion.attack_rate`).
+        #[serde(default)]
+        summon: bool,
     },
 }
 
@@ -340,6 +358,9 @@ pub struct Grow {
     /// Grows the Warframe's armor by this share of its base armor (Scorn).
     #[serde(default)]
     pub armor: bool,
+    /// Grows the Warframe's armor by the value in armor points (Defy).
+    #[serde(default)]
+    pub armor_points: bool,
     #[serde(default)]
     pub base: f64,
     #[serde(default)]
@@ -407,6 +428,44 @@ pub struct Mark {
     /// Acts this much slower while marked (0.5 = attacks half as often).
     #[serde(default)]
     pub slow: f64,
+    /// Marks at most this many enemies, nearest first (0: every one in range).
+    #[serde(default)]
+    pub targets: u32,
+    /// Only enemies inside a cone this many degrees wide, aimed at the
+    /// nearest enemy (0: all around).
+    #[serde(default)]
+    pub cone: f64,
+    /// Armor removed while marked, a share (Terrify; adds to other strips).
+    #[serde(default)]
+    pub armor_reduction: f64,
+    /// Damage the player deals to one enemy of this cast's marked group
+    /// reaches every other one at this share (Collective Curse).
+    #[serde(default)]
+    pub curse: f64,
+    /// A field around the marked enemy that stores weapon damage and deals
+    /// it to enemies inside (Magnetize).
+    #[serde(default)]
+    pub field: Option<Box<Field>>,
+}
+
+/// Magnetize's field (`ability.magnetize_field`): it stores `absorb` of the
+/// damage of every player bullet that hits an enemy inside it (before
+/// crits and type bonuses) and deals the stored total per second, in
+/// half-second ticks, to every enemy inside, less towards its edge (down to
+/// `edge` of it). If the marked enemy dies, the field explodes when it ends:
+/// the explosion's damage plus the stored total for every enemy each tick hit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Field {
+    pub radius: f64,
+    pub absorb: f64,
+    #[serde(rename = "type")]
+    pub damage_type: DamageType,
+    /// Share of the damage at the field's edge (0.5: half).
+    #[serde(default = "one")]
+    pub edge: f64,
+    #[serde(default)]
+    pub explosion: Option<Explosion>,
 }
 
 /// What a cast does for the player's survival (`ability.defense`).
@@ -754,6 +813,7 @@ pub fn resolve_frame(
         base_health: health0,
         base_shield: shield0,
         base_armor: warframe.armor.value,
+        battery: fb.battery.unwrap_or(GAUSS_BATTERY).clamp(0.0, 1.0),
         sources,
     };
     rules.add("frame.cost_drain");
@@ -824,6 +884,7 @@ mod tests {
             base_health: 0.0,
             base_shield: 0.0,
             base_armor: 0.0,
+            battery: GAUSS_BATTERY,
             sources: vec![],
         }
     }

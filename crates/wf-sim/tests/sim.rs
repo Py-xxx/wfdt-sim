@@ -742,8 +742,8 @@ fn bind_pulls_on_death() {
 // ------------------------------------------------------------ abilities on enemies
 
 use wf_engine::frame::{
-    CastMode, CastOutcome, CastPlan, Defense, EnemyEffect, Explosion, FrameStats, Grow, Infect, Mark, ResolvedFrame,
-    Sparks, TypedDamage,
+    CastMode, CastOutcome, CastPlan, Defense, EnemyEffect, Explosion, Field, FrameStats, Grow, Infect, Mark,
+    ResolvedFrame, Sparks, TimedBuff, TypedDamage,
 };
 
 /// A Warframe whose one cast (free, instant) does `enemy` to enemies.
@@ -788,6 +788,7 @@ fn with_casts(w: &W, enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved
         base_health: 0.0,
         base_shield: 0.0,
         base_armor: 0.0,
+        battery: 0.75,
         sources: vec![],
     };
     let outcome = CastOutcome {
@@ -836,6 +837,11 @@ fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
         slow: 0.0,
         spread_on_death: false,
         armor_strip: 0.0,
+        targets: 0,
+        cone: 0.0,
+        armor_reduction: 0.0,
+        curse: 0.0,
+        field: None,
     };
     m(&mut x);
     EnemyEffect::Mark(x)
@@ -1298,8 +1304,15 @@ fn holograms_add_their_share() {
     let w = W::auto(100.0);
     let units = [enemy("Dummy", 1e12, 0.0)];
     let plain = run_r(&w.resolved(&[]), &dummy(10.0), &units, steady(true));
-    let clones =
-        EnemyEffect::Clones { count: 2, share: 0.4, melee_count: Some(4), melee_share: Some(0.2), seconds: 1e6 };
+    let clones = EnemyEffect::Clones {
+        count: 2,
+        share: 0.4,
+        melee_count: Some(4),
+        melee_share: Some(0.2),
+        seconds: 1e6,
+        keep_chances: false,
+        summon: false,
+    };
     let rep = run_r(&with_cast(&w, vec![clones]), &dummy(10.0), &units, steady(true));
     assert!(close(rep.total_damage.median, 1.8 * plain.total_damage.median, 1e-6));
     assert!(rep.rules.used.contains(&"ability.hologram_hits"));
@@ -1309,6 +1322,7 @@ fn grow(f: impl FnOnce(&mut Grow)) -> Grow {
     let mut g = Grow {
         buff: None,
         armor: false,
+        armor_points: false,
         base: 0.0,
         per_health_lost: 0.0,
         per_shield_lost: 0.0,
@@ -1763,4 +1777,166 @@ fn heavy_only_lines_skip_light_attacks() {
     let heavy = sim_with(&heavy_weapon(100.0, "Hammer", None, kb), &heavy_at(0), &room(1, 10.0), &foe);
     assert!(close(heavy.total_damage.median, 7.0 * 1000.0, 1e-9), "{}", heavy.total_damage.median);
     assert!(heavy.rules.used.contains(&"melee.heavy_only_lines"));
+}
+
+// ------------------------------------------------------------ M11 marks
+
+/// Terrify: a full temporary armor reduction leaves an armored enemy as
+/// soft as an unarmored one while it lasts, and no longer.
+#[test]
+fn armor_reduction_lasts_only_while_marked() {
+    let w = W::auto(100.0);
+    let bare = run_r(&w.resolved(&[]), &dummy(10.0), &[enemy("Dummy", 1e12, 0.0)], steady(true));
+    let armored = run_r(&w.resolved(&[]), &dummy(10.0), &[enemy("Dummy", 1e12, 500.0)], steady(true));
+    let terrify = with_cast(&w, vec![mark(|m| m.armor_reduction = 1.0)]);
+    let rep = run_r(&terrify, &dummy(10.0), &[enemy("Dummy", 1e12, 500.0)], steady(true));
+    assert!(close(rep.total_damage.median, bare.total_damage.median, 1e-6));
+    assert!(rep.rules.used.contains(&"ability.mark_strip_largest"));
+    // A mark that runs out after 2 s (and is not recast) helps only then.
+    let mut short = with_cast(
+        &w,
+        vec![mark(|m| {
+            m.armor_reduction = 1.0;
+            m.seconds = 2.0;
+        })],
+    );
+    short.frame.as_mut().unwrap().casts[0].mode = CastMode::Once;
+    let rep = run_r(&short, &dummy(10.0), &[enemy("Dummy", 1e12, 500.0)], steady(true));
+    let (lo, hi) = (armored.total_damage.median, bare.total_damage.median);
+    let got = rep.total_damage.median;
+    assert!(got > lo + 0.1 * (hi - lo) && got < lo + 0.4 * (hi - lo), "{lo} < {got} < {hi}");
+}
+
+/// Collective Curse: every weapon hit on one cursed enemy reaches the
+/// other at the curse's share, ignoring its armor.
+#[test]
+fn curse_shares_weapon_damage() {
+    let w = W { magazine: 1000.0, ..W::auto(100.0) };
+    let cursed = with_cast(&w, vec![mark(|m| m.curse = 0.5)]);
+    let rep = run_r(&cursed, &pair_room(), &[enemy("Tank", 1e12, 300.0)], steady(true));
+    let direct = source(&rep, "direct");
+    let shared = source(&rep, "Test Ability");
+    // Half of what the hit took through 300 armor; the other's armor does
+    // not reduce it again.
+    assert!(close(shared, 0.5 * direct, 1e-9), "shared {shared} vs direct {direct}");
+    let unarmored = run_r(&cursed, &pair_room(), &[enemy("Tank", 1e12, 0.0)], steady(true));
+    assert!(close(source(&unarmored, "Test Ability"), 0.5 * source(&unarmored, "direct"), 1e-9));
+    assert!(rep.rules.used.contains(&"ability.collective_curse"));
+}
+
+/// A mark with a target count picks the nearest enemies only; one aimed
+/// at a cone leaves out enemies off to the side.
+#[test]
+fn marks_pick_targets_nearest_first_and_inside_the_cone() {
+    let w = W { magazine: 1000.0, ..W::auto(100.0) };
+    // Curse one enemy only: there is no one to share with.
+    let one = with_cast(
+        &w,
+        vec![mark(|m| {
+            m.curse = 0.5;
+            m.targets = 1;
+        })],
+    );
+    let rep = run_r(&one, &pair_room(), &[enemy("Tank", 1e12, 0.0)], steady(true));
+    assert_eq!(source(&rep, "Test Ability"), 0.0);
+    // Two enemies 1 m apart at 25 m sit 2.3 degrees apart: a 1 degree cone
+    // holds only the nearer one; a 10 degree cone holds both.
+    let room = Scenario { spread: 1.0, ..pair_room() };
+    let narrow = with_cast(
+        &w,
+        vec![mark(|m| {
+            m.curse = 0.5;
+            m.cone = 1.0;
+        })],
+    );
+    let wide = with_cast(
+        &w,
+        vec![mark(|m| {
+            m.curse = 0.5;
+            m.cone = 10.0;
+        })],
+    );
+    let n = run_r(&narrow, &room, &[enemy("Tank", 1e12, 0.0)], steady(true));
+    let v = run_r(&wide, &room, &[enemy("Tank", 1e12, 0.0)], steady(true));
+    assert!(source(&v, "Test Ability") > 0.0);
+    assert!(source(&n, "Test Ability") < source(&v, "Test Ability"));
+}
+
+/// Magnetize: one 100-damage bullet stores 25; the field then deals the
+/// stored 25 per second in half-second ticks to the enemy it holds.
+#[test]
+fn field_stores_bullet_damage_and_deals_it_per_second() {
+    let w = one_shot("Impact", 1.0, 1.0);
+    let field = Field { radius: 4.0, absorb: 0.25, damage_type: Magnetic, edge: 0.5, explosion: None };
+    let r = with_cast(
+        &w,
+        vec![mark(|m| {
+            m.targets = 1;
+            m.field = Some(Box::new(field));
+        })],
+    );
+    let rep = run_r(&r, &dummy(10.0), &[enemy("Dummy", 1e12, 0.0)], steady(true));
+    let ticks = source(&rep, "Test Ability") / 12.5;
+    assert!((19.0..=20.0).contains(&ticks), "{ticks} ticks of 12.5");
+    assert!(rep.rules.used.contains(&"ability.magnetize_field"));
+}
+
+/// If the held enemy dies, the field explodes when it ends.
+#[test]
+fn field_explodes_when_its_enemy_died() {
+    let w = one_shot("Impact", 1.0, 1.0);
+    let x = Explosion { damage_type: Blast, damage: 300.0, radius: 15.0, falloff: 0.5, status_chance: 0.0 };
+    let field = Field { radius: 4.0, absorb: 0.25, damage_type: Magnetic, edge: 0.5, explosion: Some(x) };
+    let r = with_cast(
+        &w,
+        vec![mark(|m| {
+            m.targets = 1;
+            m.seconds = 3.0;
+            m.field = Some(Box::new(field));
+        })],
+    );
+    // The second enemy stands 8 m away: outside the field, inside the blast.
+    let sc = Scenario { duration: 5.0, spread: 8.0, ..pair_room() };
+    let rep = run_r(&r, &sc, &[enemy("Tank", 50.0, 0.0)], steady(true));
+    assert_eq!(events(&rep, "Test Ability explodes"), 1.0);
+    // 300 Blast, half at the edge: enough to kill the 50-health Tank.
+    assert_eq!(source(&rep, "Test Ability"), 50.0, "{:?}", rep.damage_by_source);
+}
+
+/// Celestial Twin: a summon at 1x repeats only the share of hits a summon
+/// spends attacking (70%); with keep_chances its crits stay whole.
+#[test]
+fn summon_clones_attack_part_of_the_time() {
+    let w = W { magazine: 1000.0, cc: 0.5, ..W::auto(100.0) };
+    let units = [enemy("Dummy", 1e12, 0.0)];
+    let plain = run_r(&w.resolved(&[]), &dummy(30.0), &units, steady(true));
+    let twin = EnemyEffect::Clones {
+        count: 1,
+        share: 1.0,
+        melee_count: None,
+        melee_share: None,
+        seconds: 1e6,
+        keep_chances: true,
+        summon: true,
+    };
+    let rep = run_r(&with_cast(&w, vec![twin]), &dummy(30.0), &units, steady(true));
+    let ratio = source(&rep, "Test Ability") / plain.total_damage.median;
+    assert!((0.65..0.75).contains(&ratio), "twin did {ratio} of the player's damage");
+    assert!(rep.rules.used.contains(&"companion.attack_rate"));
+}
+
+/// Redline's buffs: gun fire rate speeds up a gun, melee attack speed does not.
+#[test]
+fn gun_fire_rate_and_attack_speed_buffs_pick_their_weapons() {
+    let w = W { magazine: 1e6, ..W::auto(100.0) };
+    let units = [enemy("Dummy", 1e12, 0.0)];
+    let plain = run_r(&w.resolved(&[]), &dummy(10.0), &units, steady(true));
+    let with_buff = |kind: BuffKind| {
+        let mut r = with_cast(&w, vec![]);
+        let o = &mut r.frame.as_mut().unwrap().outcomes[0];
+        o.effects.push(TimedBuff { buff: Buff { label: "Test Ability".into(), kind, value: 1.0 }, duration: 1e6 });
+        run_r(&r, &dummy(10.0), &units, steady(true)).total_damage.median
+    };
+    assert!(close(with_buff(BuffKind::GunFireRate), 2.0 * plain.total_damage.median, 0.02));
+    assert!(close(with_buff(BuffKind::AttackSpeed), plain.total_damage.median, 1e-9));
 }

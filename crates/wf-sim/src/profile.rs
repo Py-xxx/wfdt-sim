@@ -41,6 +41,9 @@ pub struct Profile {
     /// Share of the hit that range falloff does not reduce (the Condition
     /// Overload part of an Adding attack).
     pub falloff_exempt: f64,
+    /// One pellet's damage after mods, before crits, faction and the
+    /// target (what Magnetize stores a share of).
+    pub raw_pellet: f64,
 }
 
 impl Profile {
@@ -94,6 +97,7 @@ impl Profile {
             status_duration: r.modded.status_duration,
             expected_pellet_health: r.expected.per_pellet.health,
             falloff_exempt: r.modded.condition_overload.falloff_exempt,
+            raw_pellet: r.modded.total_per_pellet / (1.0 + r.modded.faction_bonus).max(1e-9),
         }
     }
 

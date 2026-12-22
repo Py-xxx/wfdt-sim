@@ -64,6 +64,19 @@ const IMMOLATION: &str = "https://wiki.warframe.com/w/Immolation?oldid=2823544";
 const INFERNO: &str = "https://wiki.warframe.com/w/Inferno?oldid=2821423";
 const MESMER_SKIN: &str = "https://wiki.warframe.com/w/Mesmer_Skin?oldid=2821544";
 const PENANCE: &str = "https://wiki.warframe.com/w/Penance?oldid=2821445";
+const RHINO_STOMP: &str = "https://wiki.warframe.com/w/Rhino_Stomp?oldid=2821542";
+const TERRIFY: &str = "https://wiki.warframe.com/w/Terrify?oldid=2821497";
+const SOUL_PUNCH: &str = "https://wiki.warframe.com/w/Soul_Punch?oldid=2828780";
+const MAGNETIZE: &str = "https://wiki.warframe.com/w/Magnetize?oldid=2821494";
+const POLARIZE: &str = "https://wiki.warframe.com/w/Polarize?oldid=2821495";
+const REDLINE: &str = "https://wiki.warframe.com/w/Redline?oldid=2834310";
+const THERMAL_SUNDER: &str = "https://wiki.warframe.com/w/Thermal_Sunder?oldid=2829785";
+const KINETIC_PLATING: &str = "https://wiki.warframe.com/w/Kinetic_Plating?oldid=2821439";
+const CELESTIAL_TWIN: &str = "https://wiki.warframe.com/w/Celestial_Twin?oldid=2821610";
+const DEFY: &str = "https://wiki.warframe.com/w/Defy?oldid=2821612";
+const PRIMAL_FURY: &str = "https://wiki.warframe.com/w/Primal_Fury?oldid=2821613";
+const WRATHFUL_ADVANCE: &str = "https://wiki.warframe.com/w/Wrathful_Advance?oldid=2821477";
+const COLLECTIVE_CURSE: &str = "https://wiki.warframe.com/w/Collective_Curse?oldid=2821479";
 const PRISM: &str = "https://wiki.warframe.com/w/Prism?oldid=2821504";
 const SHOCK: &str = "https://wiki.warframe.com/w/Shock?oldid=2821594";
 const SPECTRAL_SCREAM: &str = "https://wiki.warframe.com/w/Spectral_Scream?oldid=2824228";
@@ -731,6 +744,73 @@ pub static RULES: &[Rule] = &[
     rule!("melee.combo_duration_percent", Assumed, NONE,
         "Percent Combo Duration bonuses (Corrupt Charge's -50%) scale the base plus flat bonuses: (base + flat) x (1 + percent).",
         "The wiki gives no formula for mixing flat and percent combo duration."),
+    rule!("ability.rhino_stomp", WikiStated, RHINO_STOMP,
+        "Rhino Stomp deals its Blast damage (x Strength) to every enemy within its range (x Range), unblocked and without falloff, and slows them by 97.5% for its duration (x Duration): marked enemies stop and attack 97.5% less often."),
+    rule!("ability.rhino_stomp_inner", Assumed, NONE,
+        "Rhino Stomp's first, inner damage instance (about 5 m, with falloff and blocked by walls) is left out; only the second, full-range instance is dealt.",
+        "The wiki gives the inner radius only at rank 3 and no falloff figure; leaving it out understates Stomp's damage up close."),
+    rule!("ability.terrify", WikiStated, TERRIFY,
+        "Terrify panics up to 20 enemies (x Strength) within 15 m (x Range), nearest first, for 25 s (x Duration): they do not attack and lose 60% (x Strength) of their armor while panicked, all of it at 167% Strength."),
+    rule!("ability.mark_strip_largest", Assumed, ARMOR,
+        "A temporary armor reduction (Terrify) and a lasting strip (Fire Blast, Sunder precepts) do not add: the largest counts.",
+        "The Terrify article says its reduction adds to Corrosive Projection's; whether two ability strips add is not stated. Taking the largest understates armor loss when both are on."),
+    rule!("ability.soul_punch", WikiStated, SOUL_PUNCH,
+        "Soul Punch hits the nearest enemy within 50 m (x Range) for 500 Impact (x Strength)."),
+    rule!("ability.soul_punch_execute", Assumed, NONE,
+        "Soul Punch's execute on enemies at or below 25% health, its 50 Impact projectile and 100 Impact burst around the target, the projectile hitting more enemies on its way (each doubling its damage) and the Shadows it marks are left out.",
+        "They depend on where enemies stand in a line and on Shadows of the Dead, which is not modelled yet; leaving them out understates Soul Punch."),
+    rule!("ability.magnetize", WikiStated, MAGNETIZE,
+        "Magnetize (targeted) holds one enemy in place for 15 s (x Duration) and gives it 2x (x Strength) damage vulnerability; only that enemy is vulnerable."),
+    rule!("ability.magnetize_field", WikiStated, MAGNETIZE,
+        "Magnetize's 4 m (x Range) field stores 25% of the damage of every bullet that hits an enemy inside it, before crits and damage type bonuses, explosive weapons excepted; it deals the stored total per second as Magnetic damage, in half-second ticks, to every enemy inside, down to 50% at its edge. If the held enemy dies, the field explodes at its end for 300 Blast (x Strength) plus the stored total for each enemy each tick hit, within 15 m."),
+    rule!("ability.magnetize_store", Assumed, NONE,
+        "The field keeps everything it stored until it ends (the per-second damage only grows), counts only the player's bullets, and its explosion falls off by half at the edge of its 15 m radius.",
+        "The wiki says the stored damage is dealt per second in full but not whether it ever drains, gives no falloff figure for the explosion, and does not say whether companions' shots are stored. A Simulacrum test (one shot, then watch the ticks) settles the first."),
+    rule!("ability.polarize", WikiStated, POLARIZE,
+        "Polarize's pulse deals 400 True damage (x Strength) to every enemy it reaches: 8 m (x Range) at once, then 5.9 m/s for 5 s (x Duration)."),
+    rule!("ability.polarize_parts", Assumed, NONE,
+        "Polarize's shield explosion (2.5x the shields it removed, as Magnetic), its armor removal on hit enemies, its shards and the shields it restores are left out; the pulse lands at once rather than spreading.",
+        "Those parts depend on enemy shields and on shards the player walks over; leaving them out understates Polarize against shielded enemies."),
+    rule!("realism.gauss_battery", Assumed, NONE,
+        "Gauss keeps his battery at 75% (the build's `battery` sets it): Redline, Kinetic Plating and Thermal Sunder use the value at that level.",
+        "The battery rises with sprinting and falls with casts and Redline's drain; 75% is a guess at sustained play, between the 80% redline mark and what casts drain. Set it lower for a build that rarely sprints."),
+    rule!("ability.redline", WikiStated, REDLINE,
+        "Redline gives guns up to 75% fire rate, melee up to 40% attack speed and up to 50% reload speed, each from 1/5 of the top at an empty battery to the top at full; the wiki scales these bonuses with Ability Duration, as it does the 30 s it lasts."),
+    rule!("ability.redline_parts", Assumed, NONE,
+        "Redline's casting speed bonus, its electric bolts while the battery is above 80% and its battery locking are left out.",
+        "The bolts depend on a battery above the default; leaving them out understates Redline at full battery."),
+    rule!("ability.thermal_sunder", WikiStated, THERMAL_SUNDER,
+        "Thermal Sunder deals 300-1500 Heat (or 150-750 Cold) by battery level, x Strength, with a guaranteed proc, to every enemy within 12 m (x Range) at the cast."),
+    rule!("ability.thermal_sunder_parts", Assumed, NONE,
+        "Thermal Sunder's damage over time inside the shrinking area, the bonus from Heat procs already on the enemy, and the Blast combination of Heat and Cold are left out.",
+        "The area damage shrinks with the area and the Heat bonus compounds across recasts; leaving them out understates Thermal Sunder on repeated casts."),
+    rule!("ability.kinetic_plating", WikiStated, KINETIC_PLATING,
+        "Kinetic Plating reduces Impact, Puncture, Slash, Cold, Heat and Blast damage by min + (max - min) x battery, the minimum 20% x Strength (at most 50%) and the maximum 100% x Strength (at most 100%), for 30 s (x Duration)."),
+    rule!("ability.kinetic_plating_types", Assumed, NONE,
+        "Kinetic Plating's reduction applies to all incoming damage.",
+        "It does not stop Toxin, Electricity, Corrosive, Gas, Magnetic, Radiation or Viral; against enemies that deal those it overstates survival. Incoming damage has no per-type split yet."),
+    rule!("ability.celestial_twin", WikiStated, CELESTIAL_TWIN,
+        "Celestial Twin fights with the player's mods at 0.5x damage, with crit and status chance whole, and lasts until it dies."),
+    rule!("ability.twin_hits", Assumed, NONE,
+        "The twin repeats the player's hits on the same target at 0.5x for the share of time a summon spends attacking (companion.attack_rate), and is never killed.",
+        "In game it fights with Wukong's other weapon, picks its own targets and can die; this is a stand-in until a Simulacrum test measures its damage."),
+    rule!("ability.defy", WikiStated, DEFY,
+        "Defy makes Wukong invulnerable for 2 s (x Duration) and then gives him 1.5x (x Strength) the damage it stopped as armor, at least 100 and at most 1,500, for 25 s (x Duration)."),
+    rule!("ability.defy_parts", Assumed, NONE,
+        "Defy's armor is 100 plus 1.5x the damage stopped (not the larger of the two), and its spin deals only the 500 minimum as Impact.",
+        "The spin's damage is 7.5x the damage stopped and its type is not given; leaving that out understates Defy."),
+    rule!("ability.primal_fury", WikiStated, PRIMAL_FURY,
+        "Primal Fury gives the Iron Staff, an Exalted melee weapon, and drains 5 energy per second while on."),
+    rule!("ability.wrathful_advance", WikiStated, WRATHFUL_ADVANCE,
+        "Wrathful Advance adds 200% (x Strength) final critical chance, after mods, to melee weapons for 10 s (x Duration)."),
+    rule!("ability.wrathful_advance_strike", Assumed, NONE,
+        "Wrathful Advance's teleport heavy attack is left out; the cast only gives the crit bonus.",
+        "It is one heavy attack per cast; leaving it out slightly understates melee damage."),
+    rule!("ability.collective_curse", WikiStated, COLLECTIVE_CURSE,
+        "Collective Curse chains the enemies in a 65 degree cone up to 25 m (x Range) for 25 s (x Duration); the player's weapon and ability damage to one of them reaches every other at 50% (x Strength, at most 100%), ignoring armor; status damage and Overguard damage are not shared."),
+    rule!("ability.curse_share", Assumed, NONE,
+        "Shared damage is a share of what the hit actually took from the enemy (not overkill) and goes to shields and then health like True damage.",
+        "The wiki says shield damage spreads to shields and health damage to health only; mixing them changes little against unshielded enemies."),
     rule!("melee.combo_duration_any_slot", WikiStated, PRIMARY_DEXTERITY,
         "Combo Duration from any equipped weapon counts, an arch-gun that is never deployed included (Primary Dexterity: up to +30 s from primary, secondary and arch-gun)."),
     rule!("mods.decay_one_stack", WikiStated, PRIMARY_DEXTERITY,

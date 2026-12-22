@@ -55,8 +55,11 @@ strikes (Fractured Blast), pulses (Shock Mote, Null Star) and Prismatic Gem's be
 form with `variant` (`{"ability": "Reservoirs", "variant": "Shock"}`); cast instant
 abilities with `"mode": "once"`.
 
-Scripted Warframes: Nova, Mesa, Titania, Citrine, Wisp, Rhino (Roar, Iron Skin), Saryn,
-Chroma, Mirage, Khora, Ember, Volt, Harrow and Revenant (41 abilities in all). Some
+Scripted Warframes: Nova, Mesa, Titania, Citrine, Wisp, Rhino (Roar, Iron Skin, Rhino
+Stomp), Saryn, Chroma, Mirage, Khora, Ember, Volt, Harrow, Revenant, Nekros (Terrify, Soul
+Punch), Mag (Magnetize, Polarize), Gauss (Redline, Thermal Sunder, Kinetic Plating), Wukong
+(Celestial Twin, Defy, Primal Fury) and Kullervo (Wrathful Advance, Collective Curse): 54
+abilities in all. Some
 abilities follow the fight as it goes:
 - Spores spreads from dying hosts and decays with none left; Toxic Lash hits burst it,
   and Miasma deals ×4 on spored enemies.
@@ -65,6 +68,19 @@ abilities follow the fight as it goes:
   damage it stops into flat crit chance (×4 on weak points).
 - Each Whipclaw attack is a cast with a ×1–×12 combo.
 - Prism ramps +25% per hit; Fire Blast strips armor; Mesmer Skin charges stop hits.
+- Magnetize holds the player's target at 2x vulnerability; its field stores 25% of the
+  bullet damage that hits enemies inside and deals the stored total each second, and
+  explodes if the target died.
+- Collective Curse shares the player's weapon and ability damage on one cursed enemy with
+  every other one in its cone (50%, x Strength, at most 100%), past their armor.
+- Terrify panics up to 20 enemies, nearest first: no attacks and 60% less armor while it
+  lasts. Celestial Twin repeats the player's hits at 0.5x for the share of time a summon
+  attacks.
+- Gauss's abilities scale with his battery: the build's `"battery": 0.6` in `frame` sets
+  it (default 0.75, rule `realism.gauss_battery`).
+
+Each simplification is an `Assumed` rule (for example `ability.magnetize_store`: the field
+never drains its stored damage), so reports list it.
 
 `thicc scripts --check` validates every built-in script against the stored ability data.
 

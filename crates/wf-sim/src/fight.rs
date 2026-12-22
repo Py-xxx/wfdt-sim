@@ -425,6 +425,11 @@ enum EvKind {
         effect: usize,
         generation: u32,
     },
+    /// A field deals its stored damage (Magnetize, every half second).
+    Field {
+        cast: usize,
+        generation: u32,
+    },
     /// An infection deals its damage and grows (once a second).
     Infect {
         cast: usize,
@@ -653,6 +658,8 @@ struct FrameState {
     /// Per cast: its infection (Spores), and its growing buffs.
     infect: Vec<InfectState>,
     grow: Vec<Vec<GrowState>>,
+    /// Per cast: its field (Magnetize).
+    fields: Vec<FieldState>,
 }
 
 /// A defensive effect's state since its last cast.
@@ -758,7 +765,9 @@ pub struct Run<'a> {
     /// Who the damage being dealt now comes from.
     src: Src,
     /// While a hologram's hit is worked out: its damage share.
-    clone_share: Option<f64>,
+    clone_share: Option<(f64, bool)>,
+    /// Damage being shared by a curse (it does not spread again).
+    spreading: bool,
     /// Whipclaw's combo (casts in a row) and when it was last cast.
     whip_combo: u32,
     whip_last: f64,
@@ -784,7 +793,9 @@ struct PetKey {
 /// Damage source name of Breach Surge-style sparks (sparks make no sparks).
 const SPARK: &str = "spark";
 
+mod fields;
 mod powers;
+use fields::FieldState;
 mod survive;
 use powers::{GrowState, InfectState, Src};
 
@@ -870,6 +881,7 @@ impl<'a> Run<'a> {
             precept_covered: vec![0.0; s.companion.as_ref().map_or(0, |c| c.precepts.len())],
             src: Src::Weapon,
             clone_share: None,
+            spreading: false,
             whip_combo: 0,
             whip_last: f64::NEG_INFINITY,
         };
@@ -890,6 +902,7 @@ impl<'a> Run<'a> {
                 def_gen: vec![0; n],
                 infect: vec![InfectState::default(); n],
                 grow: f.resolved.outcomes.iter().map(|o| vec![GrowState::default(); o.grows.len()]).collect(),
+                fields: vec![FieldState::default(); n],
                 ..Default::default()
             };
         }
@@ -1028,7 +1041,7 @@ impl<'a> Run<'a> {
         Target {
             faction: Some(faction),
             armor: base_armor * (1.0 - heat_strip_fraction(steps)),
-            armor_strip: self.units[u].sundered,
+            armor_strip: self.units[u].sundered.max(self.mark_armor_reduction(u)),
             statuses: st,
             location: Location {
                 part,
@@ -1798,6 +1811,12 @@ impl<'a> Run<'a> {
             let l = p.tiers[ti].scaled(k);
             let d = self.apply(u, &l, source);
             dealt += d;
+            if self.src == Src::Weapon {
+                if main && !self.w().melee() {
+                    self.field_absorb(u, p.raw_pellet * k);
+                }
+                self.curse_spread(u, d);
+            }
             if main {
                 self.out.direct_damage += l.health;
                 self.out.direct_pellets += 1;
@@ -2761,6 +2780,7 @@ impl<'a> Run<'a> {
                 EvKind::BlastFuse { unit, id } => self.blast_fuse(unit, id),
                 EvKind::Mark { cast, unit } => self.put_mark(unit, cast),
                 EvKind::Pulse { cast, effect, generation } => self.pulse(cast, effect, generation),
+                EvKind::Field { cast, generation } => self.field_tick(cast, generation),
                 EvKind::Spark { from, cast, amount } => self.spark(from, cast, amount),
                 EvKind::EnemyAttack(u) => self.enemy_attack(u),
                 EvKind::Companion => self.companion_step(),
@@ -3115,8 +3135,9 @@ impl<'a> Run<'a> {
         if before == Src::Weapon {
             self.src = Src::Ability;
         }
-        self.apply(u, &l, source);
+        let dealt = self.apply(u, &l, source);
         self.src = before;
+        self.curse_spread(u, dealt);
         if proc {
             self.ability_proc(u, dt, damage);
         }
@@ -3129,11 +3150,7 @@ impl<'a> Run<'a> {
         match e {
             EnemyEffect::Mark(m) => {
                 let mut now = 0;
-                for u in self.alive_units() {
-                    let d = dist(self.pos(u), (0.0, 0.0));
-                    if d > m.radius + HIT_RADIUS {
-                        continue;
-                    }
+                for (u, d) in self.mark_targets(m) {
                     let delay = if m.wave_speed > 0.0 { ((d - m.wave_start) / m.wave_speed).max(0.0) } else { 0.0 };
                     if delay <= 0.0 {
                         self.put_mark(u, i);
@@ -3184,10 +3201,14 @@ impl<'a> Run<'a> {
             Some(e) => e.1 = e.1.max(until),
             None => marks.push((i, until)),
         }
+        if m.armor_reduction > 0.0 {
+            self.rules.add("ability.mark_strip_largest");
+        }
         if m.armor_strip > 0.0 && self.units[u].sundered < m.armor_strip {
             self.rules.add("ability.armor_strip");
             self.units[u].sundered = m.armor_strip.min(1.0);
         }
+        self.field_start(i, u, until);
         if m.immobilize && self.units[u].overguard <= 0.0 {
             let p = self.pos(u);
             let un = &mut self.units[u];

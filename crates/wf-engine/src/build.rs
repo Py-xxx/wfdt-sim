@@ -259,4 +259,11 @@ pub enum BuffKind {
     ChanceMultiplier,
     /// Multiplies the critical damage multiplier (Electric Shield ×2).
     CritDamageMultiplier,
+    /// Melee attack speed; nothing for guns (Redline).
+    AttackSpeed,
+    /// Fire rate for guns only; nothing for melee (Redline).
+    GunFireRate,
+    /// Flat critical chance after mods, for melee weapons only (Wrathful
+    /// Advance's "final critical chance").
+    MeleeCritChanceFlat,
 }

@@ -31,6 +31,7 @@ Reading numbers (max rank; percentages come back as fractions, 50% -> 0.5):
                   scaled or not; the value itself when it is not a range
   a.count(label)  the count after a value ("20%×4": 4); 1 when none is written
   a.strength, a.duration, a.range, a.efficiency   the frame's stats (1.0 = 100%)
+  a.battery       Gauss's battery level, 0 to 1 (the build's `battery`, else 0.75)
   a.health, a.shield, a.armor                      the frame's modded health, shields, armor
   a.base_health, a.base_shield, a.base_armor       the same before mods (rank 30)
   a.helminth      true when cast through the Helminth
@@ -39,6 +40,8 @@ Saying what the cast does:
   a.buff(kind, value, seconds)   a weapon buff; seconds <= 0 lasts while a channel is on
        kind: base_damage | faction | multiplier | multishot | fire_rate | reload_speed |
              crit_chance | crit_chance_flat | crit_damage | crit_damage_multiplier |
+             attack_speed (melee only) | gun_fire_rate (guns only) |
+             melee_crit_chance_flat (final crit chance, melee only) |
              status_chance | status_damage | status_duration |
              element:<Type> | extra_hit:<Type> | vulnerability | vulnerability:<Type>
   a.channel(weapon)              channelled: drains energy while on; weapon = the Exalted
@@ -74,6 +77,17 @@ What the cast does to enemies (maps; distances in metres from the player; types 
   a.mark(#{..., spread_on_death, armor_strip})  spread_on_death: a marked infected enemy spreads
                                  its infection however it dies; armor_strip 0.5: half its armor
                                  gone for good (Fire Blast)
+  a.mark(#{..., targets, cone, armor_reduction, curse, field})
+                                 targets: at most this many, nearest first (Terrify 20; 1 = the
+                                 player's target); cone: only within this many degrees around the
+                                 nearest enemy (Collective Curse 65); armor_reduction 0.6: armor
+                                 down 60% while marked (Terrify); curse 0.5: the player's weapon
+                                 and ability damage to one marked enemy reaches each other one of
+                                 the cast at 50% (cap it at 1.0 yourself);
+                                 field: #{radius, absorb, type, edge, explosion} stores `absorb` of
+                                 the player's bullet damage on enemies within radius of the marked
+                                 one and deals the stored total per second to them (Magnetize);
+                                 explosion when the marked enemy dies, at the field's end
   a.infect(#{type, dps, growth, growth_cap, status_chance, spores, range, spread_radius,
              spread_max, reset_decay, decay, decay_every})
                                  Spores: `spores` on the nearest enemy within range; each deals
@@ -84,10 +98,11 @@ What the cast does to enemies (maps; distances in metres from the player; types 
                                  spread_max each); with none infected, dps loses reset_decay, then
                                  decay every decay_every s, down to dps; recast when none is left
   a.burst(#{seconds})            while on, weapon hits on an infected enemy spread it (Toxic Lash)
-  a.clones(#{count, share, melee_count, melee_share, seconds})
+  a.clones(#{count, share, melee_count, melee_share, seconds, keep_chances, summon})
                                  holograms: each copies the player's weapon hits at `share` of the
                                  damage (melee weapons: melee_count, melee_share); crit and status
-                                 chance x share while share < 1
+                                 chance x share while share < 1 unless keep_chances; summon: an AI
+                                 ally that repeats only the share of hits a summon spends attacking
   a.weapon_cast(weapon, radius)  each attack of this Exalted weapon is one cast: it costs the
                                  ability's energy and takes its cast time, and hits every enemy
                                  within radius of its target (Whipclaw); the build's "weapon" must
@@ -95,8 +110,8 @@ What the cast does to enemies (maps; distances in metres from the player; types 
 What grows with the fight:
   a.grow(#{buff, base, per_health_lost, per_shield_lost, per_kill, kills, per_absorbed, cap,
            weak_point_multiplier, weak_point_cap, collect, seconds})
-                                 buff: a buff kind (as in a.buff) or "armor" (a share of base
-                                 armor); value = base + per point of health / shields lost + per
+                                 buff: a buff kind (as in a.buff), "armor" (a share of base
+                                 armor) or "armor_points" (flat armor, Defy); value = base + per point of health / shields lost + per
                                  kill (kills: ranged | melee | any player weapon kill) + per point
                                  of damage the cast's invulnerability stopped, at most cap; it
                                  gathers for `collect` s, then acts for `seconds` (Covenant), or
@@ -126,7 +141,20 @@ Example (Roar):
   }
 "#;
 
-const BUILTIN: [(&str, &str); 41] = [
+const BUILTIN: [(&str, &str); 54] = [
+    ("rhino_stomp", include_str!("../scripts/rhino_stomp.rhai")),
+    ("terrify", include_str!("../scripts/terrify.rhai")),
+    ("soul_punch", include_str!("../scripts/soul_punch.rhai")),
+    ("magnetize", include_str!("../scripts/magnetize.rhai")),
+    ("polarize", include_str!("../scripts/polarize.rhai")),
+    ("redline", include_str!("../scripts/redline.rhai")),
+    ("thermal_sunder", include_str!("../scripts/thermal_sunder.rhai")),
+    ("kinetic_plating", include_str!("../scripts/kinetic_plating.rhai")),
+    ("celestial_twin", include_str!("../scripts/celestial_twin.rhai")),
+    ("defy", include_str!("../scripts/defy.rhai")),
+    ("primal_fury", include_str!("../scripts/primal_fury.rhai")),
+    ("wrathful_advance", include_str!("../scripts/wrathful_advance.rhai")),
+    ("collective_curse", include_str!("../scripts/collective_curse.rhai")),
     ("preserving_shell", include_str!("../scripts/preserving_shell.rhai")),
     ("shatter_shield", include_str!("../scripts/shatter_shield.rhai")),
     ("iron_skin", include_str!("../scripts/iron_skin.rhai")),
@@ -373,6 +401,23 @@ impl Cast {
                 if let Some(x) = &mk.explosion {
                     bad("explosion.radius", x.radius)?;
                 }
+                if !(0.0..=360.0).contains(&mk.cone) {
+                    return err(format!("{kind}: cone is 0 to 360 degrees, got {}", mk.cone));
+                }
+                for (what, v) in [("armor_reduction", mk.armor_reduction), ("curse", mk.curse)] {
+                    if !(v.is_finite() && v >= 0.0) {
+                        return err(format!("{kind}: {what} must be 0 or more, got {v}"));
+                    }
+                }
+                if let Some(f) = &mk.field {
+                    bad("field.radius", f.radius)?;
+                    if !(0.0..=1.0).contains(&f.absorb) || !(0.0..=1.0).contains(&f.edge) {
+                        return err(format!("{kind}: field absorb and edge are fractions from 0 to 1"));
+                    }
+                    if let Some(x) = &f.explosion {
+                        bad("field.explosion.radius", x.radius)?;
+                    }
+                }
             }
             EnemyEffect::Strike { radius, .. } => bad("radius", *radius)?,
             EnemyEffect::Pulse { every, radius, seconds, .. } => {
@@ -403,7 +448,7 @@ impl Cast {
                 }
             }
             EnemyEffect::Burst { seconds } => bad("seconds", *seconds)?,
-            EnemyEffect::Clones { count, share, melee_count, melee_share, seconds } => {
+            EnemyEffect::Clones { count, share, melee_count, melee_share, seconds, .. } => {
                 bad("seconds", *seconds)?;
                 bad("share", *share)?;
                 bad("melee_share", melee_share.unwrap_or(*share))?;
@@ -423,8 +468,8 @@ impl Cast {
         // "buff": a buff kind as in a.buff; "armor" grows the Warframe's armor.
         let kind = j.get("buff").and_then(|b| b.as_str()).map(str::to_string);
         match kind.as_deref() {
-            Some("armor") => {
-                j["armor"] = serde_json::Value::Bool(true);
+            Some(k @ ("armor" | "armor_points")) => {
+                j[k] = serde_json::Value::Bool(true);
                 j.as_object_mut().map(|o| o.remove("buff"));
             }
             Some(k) => {
@@ -533,6 +578,7 @@ fn engine() -> Engine {
     e.register_fn("count", |a: &mut Cast, label: &str| a.lookup_part(label, false, Part::Count));
     e.register_fn("has", |a: &mut Cast, label: &str| a.0.borrow().ability.value(label).is_some());
     e.register_get("strength", |a: &mut Cast| a.0.borrow().stats.strength);
+    e.register_get("battery", |a: &mut Cast| a.0.borrow().stats.battery);
     e.register_get("duration", |a: &mut Cast| a.0.borrow().stats.duration);
     e.register_get("range", |a: &mut Cast| a.0.borrow().stats.range);
     e.register_get("efficiency", |a: &mut Cast| a.0.borrow().stats.efficiency);
@@ -784,6 +830,7 @@ pub fn validate(source: &str, ability: &Ability) -> Validation {
         base_health: 0.0,
         base_shield: 0.0,
         base_armor: 0.0,
+        battery: wf_engine::frame::GAUSS_BATTERY,
         sources: vec![],
     };
     let mut setups = vec![
@@ -866,6 +913,7 @@ mod tests {
             base_health: 0.0,
             base_shield: 0.0,
             base_armor: 0.0,
+            battery: wf_engine::frame::GAUSS_BATTERY,
             sources: vec![],
         }
     }
@@ -997,5 +1045,43 @@ mod tests {
         assert!(!v.ok);
         let v = validate("import \"x\" as y; fn on_cast(a) {}", &roar());
         assert!(!v.ok);
+    }
+
+    /// Kinetic Plating@2821439's worked example: rank 3, 100% Strength,
+    /// battery at 80% gives 20% + (100% - 20%) x 80% = 84% reduction.
+    #[test]
+    fn kinetic_plating_follows_the_battery() {
+        let mut dr = val("damage reduction", Scaling::Strength, &[14.0, 16.0, 18.0, 20.0], "%");
+        dr.upper = Some(vec![70.0, 80.0, 90.0, 100.0]);
+        let plating = Ability {
+            name: "Kinetic Plating".into(),
+            frame: Some("Gauss".into()),
+            cost: Some(50.0),
+            drain: None,
+            cost_per_target: None,
+            channelled: false,
+            subsumable: false,
+            values: vec![
+                dr,
+                val("duration", Scaling::Duration, &[15.0, 20.0, 25.0, 30.0], "s"),
+                val("damage reduction cap at empty battery", Scaling::None, &[50.0], "%"),
+                val("damage reduction cap at full battery", Scaling::None, &[100.0], "%"),
+            ],
+            source: "Kinetic Plating@2821439".into(),
+            notes: vec![],
+            unparsed: vec![],
+        };
+        let sc = Scripts::default();
+        let slot = SlotAbility { ability: plating, helminth: false, variant: None };
+        let at = |strength: f64, battery: f64| {
+            let st = FrameStats { battery, ..stats(strength, 1.0, 1.0) };
+            sc.cast(&slot, &st).unwrap().defense[0].damage_reduction
+        };
+        assert!((at(1.0, 0.8) - 0.84).abs() < 1e-9);
+        // The minimum stops at 50% and the maximum at 100%, however strong.
+        assert!((at(3.0, 0.0) - 0.5).abs() < 1e-9);
+        assert!((at(3.0, 1.0) - 1.0).abs() < 1e-9);
+        // The default battery (75%).
+        assert!((at(1.0, wf_engine::frame::GAUSS_BATTERY) - 0.8).abs() < 1e-9);
     }
 }

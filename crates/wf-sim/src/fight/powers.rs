@@ -244,15 +244,26 @@ impl<'a> Run<'a> {
                 continue;
             }
             for e in &self.outcome(i).enemy {
-                let EnemyEffect::Clones { count, share, melee_count, melee_share, .. } = e else { continue };
+                let EnemyEffect::Clones { count, share, melee_count, melee_share, keep_chances, summon, .. } = e else {
+                    continue;
+                };
                 let (n, k) = if melee {
                     (melee_count.unwrap_or(*count), melee_share.unwrap_or(*share))
                 } else {
                     (*count, *share)
                 };
-                self.rules.add("ability.hologram_hits");
-                self.rules.add("ability.hologram_stacks");
-                self.clone_share = Some(k);
+                if *summon {
+                    // An AI ally attacks only part of the time (`companion.attack_rate`).
+                    self.rules.add("companion.attack_rate");
+                    let always = self.rules.alt(&self.s.build.assume, "companion.attack_rate") == Some("always");
+                    if !always && !self.rng.chance(COMPANION_ATTACK_SHARE) {
+                        continue;
+                    }
+                } else {
+                    self.rules.add("ability.hologram_hits");
+                    self.rules.add("ability.hologram_stacks");
+                }
+                self.clone_share = Some((k, *keep_chances));
                 let p = self.profile(l.attack, l.unit, l.part);
                 self.clone_share = None;
                 let name = self.ability_name(i);
@@ -353,9 +364,15 @@ impl<'a> Run<'a> {
         let Some(f) = &self.s.frame else { return 0.0 };
         let base = f.resolved.warframe.armor.value;
         self.grows()
-            .filter(|&(i, gi)| self.grow_spec(i, gi).armor)
-            .filter_map(|(i, gi)| self.grow_value(i, gi))
-            .map(|v| v * base)
+            .filter_map(|(i, gi)| {
+                let g = self.grow_spec(i, gi);
+                let v = self.grow_value(i, gi)?;
+                match (g.armor, g.armor_points) {
+                    (true, _) => Some(v * base),
+                    (_, true) => Some(v),
+                    _ => None,
+                }
+            })
             .sum()
     }
 
@@ -412,9 +429,11 @@ impl<'a> Run<'a> {
                 }
             }
         }
-        if let Some(k) = self.clone_share {
+        if let Some((k, keep)) = self.clone_share {
             out.push(Buff { label: "hologram".into(), kind: BuffKind::Multiplier, value: k - 1.0 });
-            out.push(Buff { label: "hologram".into(), kind: BuffKind::ChanceMultiplier, value: k.min(1.0) });
+            if !keep {
+                out.push(Buff { label: "hologram".into(), kind: BuffKind::ChanceMultiplier, value: k.min(1.0) });
+            }
         }
         if let (Some((w, _)), Some(f)) = (self.weapon_cast(), &self.s.frame) {
             // Ability Strength and the combo multiply base damage (Whipclaw@2821473).
