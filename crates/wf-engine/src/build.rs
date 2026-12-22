@@ -221,4 +221,14 @@ pub enum BuffKind {
     CritTierUp,
     /// Adds to fire rate mods (Mesa's passive gives secondaries +15%).
     FireRate,
+    /// Adds to reload speed mods (Penance, Speed).
+    ReloadSpeed,
+    /// Flat critical chance on head and weak point hits only, after the
+    /// body bonus (Covenant's ×4 weak point bonus).
+    WeakPointCritChanceFlat,
+    /// Multiplies the final critical and status chances (Hall of Mirrors
+    /// holograms: their damage share also cuts both chances).
+    ChanceMultiplier,
+    /// Multiplies the critical damage multiplier (Electric Shield ×2).
+    CritDamageMultiplier,
 }

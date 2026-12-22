@@ -53,7 +53,7 @@ impl<'a> Run<'a> {
     }
 
     fn armor_now(&self) -> f64 {
-        self.s.defense.as_ref().map(|d| d.armor).unwrap_or(0.0) + self.bonus(|d| d.armor_bonus)
+        self.s.defense.as_ref().map(|d| d.armor).unwrap_or(0.0) + self.bonus(|d| d.armor_bonus) + self.grow_armor()
     }
 
     /// Brings healing and shield recharge up to now.
@@ -96,10 +96,10 @@ impl<'a> Run<'a> {
         let until = match d.seconds {
             Some(sec) => t + sec,
             // Charges stay until they are spent.
-            None if d.charges > 0 => f64::INFINITY,
+            None if d.charges > 0 || d.blocks > 0 => f64::INFINITY,
             None => self.fs.until[i].max(t),
         };
-        self.fs.def[i][di] = DefState { until, dr: d.damage_reduction, dr_t: t, charges: d.charges };
+        self.fs.def[i][di] = DefState { until, dr: d.damage_reduction, dr_t: t, charges: d.charges, blocks: d.blocks };
         if d.health_bonus > 0.0 && !was_on {
             self.me.health += d.health_bonus;
         }
@@ -293,11 +293,31 @@ impl<'a> Run<'a> {
         sv_hit(self);
         let shields_empty = self.me.shield + self.me.overshield <= 0.0;
         if t < self.me.invuln_until || t < self.me.gate_until {
+            if t < self.me.invuln_until {
+                self.grow_on_absorb(other + toxin);
+            }
             if t < self.me.gate_until {
                 self.me.regen_at = self.me.regen_at.max(t + RECHARGE_DELAY_GATED);
             }
             if let Some(sv) = self.out.survival.as_mut() {
                 sv.blocked += 1;
+            }
+            return;
+        }
+        // A blocking charge stops the hit outright (Mesmer Skin).
+        if let Some((i, di)) = self.active_defenses().into_iter().find(|&(i, di)| self.fs.def[i][di].blocks > 0) {
+            self.rules.add("ability.block_charges");
+            let inv = self.defense_spec(i, di).block_invulnerable;
+            let st = &mut self.fs.def[i][di];
+            st.blocks -= 1;
+            let spent = st.blocks == 0;
+            self.me.invuln_until = self.me.invuln_until.max(t + inv);
+            if let Some(sv) = self.out.survival.as_mut() {
+                sv.blocked += 1;
+            }
+            if spent {
+                self.fs.def[i][di].until = t;
+                self.spent(i);
             }
             return;
         }
@@ -338,6 +358,7 @@ impl<'a> Run<'a> {
             self.me.replenished = 0.0;
             self.trace(|| format!("shield gate: invulnerable {len:.2} s"));
         }
+        self.grow_on_damage(r.to_shield, r.to_health);
         let health = self.me.health;
         if let Some(sv) = self.out.survival.as_mut() {
             sv.damage_taken += r.to_overguard + r.to_shield + r.to_health;

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use wf_core::modtext::parse_rank;
 use wf_core::DamageType::{self, *};
 use wf_core::*;
+use wf_engine::build::{Buff, BuffKind};
 use wf_engine::calc::{calculate, ResolvedMod};
 use wf_engine::{Build, Catalog, Resolved, Target};
 use wf_import::export::{self, NEEDED};
@@ -738,8 +739,8 @@ fn bind_pulls_on_death() {
 // ------------------------------------------------------------ abilities on enemies
 
 use wf_engine::frame::{
-    CastMode, CastOutcome, CastPlan, Defense, EnemyEffect, Explosion, FrameStats, Mark, ResolvedFrame, Sparks,
-    TypedDamage,
+    CastMode, CastOutcome, CastPlan, Defense, EnemyEffect, Explosion, FrameStats, Grow, Infect, Mark, ResolvedFrame,
+    Sparks, TypedDamage,
 };
 
 /// A Warframe whose one cast (free, instant) does `enemy` to enemies.
@@ -781,6 +782,9 @@ fn with_casts(w: &W, enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved
         health: 100.0,
         shield: 100.0,
         armor: 100.0,
+        base_health: 0.0,
+        base_shield: 0.0,
+        base_armor: 0.0,
         sources: vec![],
     };
     let outcome = CastOutcome {
@@ -796,6 +800,8 @@ fn with_casts(w: &W, enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved
         placed: false,
         enemy,
         defense,
+        grows: vec![],
+        weapon_attack: None,
         rules: vec![],
         notes: vec![],
     };
@@ -824,6 +830,8 @@ fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
         immobilize: false,
         disarm: false,
         slow: 0.0,
+        spread_on_death: false,
+        armor_strip: 0.0,
     };
     m(&mut x);
     EnemyEffect::Mark(x)
@@ -909,6 +917,8 @@ fn pulses_stop_at_their_count() {
         seconds: 100.0,
         count: Some(3),
         status_chance: 0.0,
+        infected_multiplier: 0.0,
+        ramp: 0.0,
     };
     let rep = run_r(&with_cast(&w, vec![pulse]), &dummy(10.0), &[enemy("Dummy", 1e12, 0.0)], steady(true));
     assert_eq!(rep.damage_by_source["Test Ability"].median, 300.0);
@@ -1170,4 +1180,259 @@ fn cats_eye_buffs_the_player_a_third_of_the_time() {
     let rep = pet_run(&r, &build(), &dummy(30.0), &[enemy("Dummy", 1e12, 0.0)]);
     assert!(close(rep.buff_uptime["Cat's Eye"].median, 1.0 / 3.0, 1e-6), "{:?}", rep.buff_uptime);
     assert!(rep.rules.used.contains(&"precept.cats_eye"));
+}
+
+// ------------------------------------------------------------ M9 mechanics
+
+/// The test frame with its one cast changed by `f`.
+fn with_outcome(w: &W, f: impl FnOnce(&mut CastOutcome)) -> Resolved {
+    let mut r = with_casts(w, vec![], vec![]);
+    f(&mut r.frame.as_mut().unwrap().outcomes[0]);
+    r
+}
+
+fn spores(dps: f64) -> EnemyEffect {
+    EnemyEffect::Infect(Infect {
+        damage_type: Corrosive,
+        dps,
+        growth: 0.0,
+        growth_cap: 7,
+        status_chance: 0.0,
+        spores: 3,
+        range: 1000.0,
+        spread_radius: 100.0,
+        spread_max: 3,
+        reset_decay: 0.2,
+        decay: 0.1,
+        decay_every: 0.5,
+    })
+}
+
+fn room(count: u32, duration: f64) -> Scenario {
+    Scenario { enemies: vec![Spawn { unit: "Tank".into(), count, eximus: false }], duration, ..pair_room() }
+}
+
+fn source(r: &SimReport, k: &str) -> f64 {
+    r.damage_by_source.get(k).map(|s| s.median).unwrap_or(0.0)
+}
+
+/// Spores: the first host spreads however it dies; hosts that got their
+/// spores by spreading and die to the spores themselves do not
+/// (Spores@2821548). Three enemies: one spread, all dead by 2 s.
+#[test]
+fn spores_spread_from_the_first_host_only() {
+    let w = W::auto(1e-6);
+    let r = with_cast(&w, vec![spores(1e6)]);
+    let rep = run_r(&r, &room(3, 10.0), &[enemy("Tank", 1000.0, 0.0)], steady(true));
+    assert_eq!(rep.kills.median, 3.0);
+    assert_eq!(events(&rep, "Test Ability spreads"), 1.0);
+    assert!(rep.clear_time.unwrap().median <= 2.0 + 1e-9);
+    assert!(rep.rules.used.contains(&"ability.infection"));
+}
+
+/// Toxic Lash: while it is on, weapon hits on an infected enemy spread
+/// its spores; without it nothing spreads from living hosts.
+#[test]
+fn toxic_lash_hits_burst_spores() {
+    let w = W::auto(1.0);
+    let units = [enemy("Tank", 1e12, 0.0)];
+    let plain = run_r(&with_cast(&w, vec![spores(1.0)]), &room(3, 3.0), &units, steady(true));
+    assert_eq!(events(&plain, "Test Ability spreads"), 0.0);
+    let lash = with_cast(&w, vec![spores(1.0), EnemyEffect::Burst { seconds: 1000.0 }]);
+    let rep = run_r(&lash, &room(3, 3.0), &units, steady(true));
+    assert!(events(&rep, "Test Ability spreads") >= 1.0);
+    assert!(rep.rules.used.contains(&"ability.burst_spreads"));
+}
+
+/// Miasma: x4 on infected enemies; three pulses of 100 deal 1200.
+#[test]
+fn miasma_quadruples_on_spored_enemies() {
+    let w = W::auto(1e-9);
+    let pulse = EnemyEffect::Pulse {
+        hit: TypedDamage { damage_type: Viral, damage: 100.0 },
+        every: 1.0,
+        targets: 10,
+        radius: 1000.0,
+        seconds: 3.5,
+        count: Some(3),
+        status_chance: 0.0,
+        infected_multiplier: 4.0,
+        ramp: 0.0,
+    };
+    let r = with_cast(&w, vec![spores(1e-9), pulse]);
+    let rep = run_r(&r, &dummy(10.0), &[enemy("Dummy", 1e12, 0.0)], steady(true));
+    let d = source(&rep, "Test Ability");
+    assert!(close(d, 1200.0, 1e-6), "{:?}", rep.damage_by_source);
+    assert!(rep.rules.used.contains(&"ability.infected_multiplier"));
+}
+
+/// Prism: each hit adds 25% to every later one, its own included: four
+/// hits of 100 deal 125 + 150 + 175 + 200.
+#[test]
+fn prism_hits_ramp() {
+    let w = W::auto(1e-9);
+    let pulse = EnemyEffect::Pulse {
+        hit: TypedDamage { damage_type: Radiation, damage: 100.0 },
+        every: 0.5,
+        targets: 1,
+        radius: 1000.0,
+        seconds: 2.25,
+        count: Some(4),
+        status_chance: 0.0,
+        infected_multiplier: 0.0,
+        ramp: 0.25,
+    };
+    // The fight ends before the cast does (no recast).
+    let rep = run_r(&with_cast(&w, vec![pulse]), &dummy(2.2), &[enemy("Dummy", 1e12, 0.0)], steady(true));
+    assert!(close(source(&rep, "Test Ability"), 650.0, 1e-6), "{:?}", rep.damage_by_source);
+    assert!(rep.rules.used.contains(&"ability.pulse_ramp"));
+}
+
+/// Hall of Mirrors: two holograms at 40% each add 80% to every hit.
+#[test]
+fn holograms_add_their_share() {
+    let w = W::auto(100.0);
+    let units = [enemy("Dummy", 1e12, 0.0)];
+    let plain = run_r(&w.resolved(&[]), &dummy(10.0), &units, steady(true));
+    let clones =
+        EnemyEffect::Clones { count: 2, share: 0.4, melee_count: Some(4), melee_share: Some(0.2), seconds: 1e6 };
+    let rep = run_r(&with_cast(&w, vec![clones]), &dummy(10.0), &units, steady(true));
+    assert!(close(rep.total_damage.median, 1.8 * plain.total_damage.median, 1e-6));
+    assert!(rep.rules.used.contains(&"ability.hologram_hits"));
+}
+
+fn grow(f: impl FnOnce(&mut Grow)) -> Grow {
+    let mut g = Grow {
+        buff: None,
+        armor: false,
+        base: 0.0,
+        per_health_lost: 0.0,
+        per_shield_lost: 0.0,
+        per_kill: 0.0,
+        kills: None,
+        per_absorbed: 0.0,
+        cap: 10.0,
+        weak_point_multiplier: 0.0,
+        weak_point_cap: 0.0,
+        collect: 0.0,
+        seconds: 1e6,
+    };
+    f(&mut g);
+    g
+}
+
+fn buff(kind: BuffKind) -> Option<Buff> {
+    Some(Buff { label: "Test Ability".into(), kind, value: 0.0 })
+}
+
+/// Vex Armor's Fury: base damage grows with the health the player loses.
+#[test]
+fn fury_grows_with_health_lost() {
+    let w = W::auto(100.0);
+    let sc = Scenario { duration: 30.0, ..Scenario::single("Tank", 1.0) };
+    let units = [attacker(&[(Impact, 120.0)])];
+    let plain = run_r(&with_casts(&w, vec![], vec![]), &sc, &units, steady(true));
+    let fury = with_outcome(&w, |o| {
+        o.grows = vec![grow(|g| {
+            g.buff = buff(BuffKind::BaseDamage);
+            g.per_health_lost = 0.02;
+            g.cap = 2.75;
+        })]
+    });
+    let rep = run_r(&fury, &sc, &units, steady(true));
+    // Same time alive (Fury adds no armor); the hits on health raise damage.
+    let (a, b) = (plain.total_damage.median, rep.total_damage.median);
+    assert!(b > 1.2 * a, "{a} vs {b}");
+    assert!(rep.rules.used.contains(&"ability.grow"));
+}
+
+/// Covenant: invulnerable for 6 s while the damage it stops gathers
+/// (5 hits of 120 = 600 → 5% + 0.1% per point, capped at 50%); then flat
+/// crit chance lifts damage by up to half.
+#[test]
+fn covenant_gathers_while_invulnerable() {
+    let w = W::auto(100.0);
+    let sc = Scenario { duration: 12.0, ..Scenario::single("Tank", 1.0) };
+    let units = [attacker(&[(Impact, 120.0)])];
+    let cov = |base: f64, per: f64| {
+        with_outcome(&w, |o| {
+            o.defense = vec![Defense { invulnerable: 6.0, seconds: Some(6.0), ..Default::default() }];
+            o.grows = vec![grow(|g| {
+                g.buff = buff(BuffKind::CritChanceFlat);
+                g.base = base;
+                g.per_absorbed = per;
+                g.cap = 0.5;
+                g.collect = 6.0;
+                g.seconds = 12.0;
+            })]
+        })
+    };
+    let rep = run_r(&cov(0.05, 0.001), &sc, &units, steady(true));
+    let s = rep.survival.as_ref().unwrap();
+    assert!(s.hits_blocked.median >= 4.0, "{}", s.hits_blocked.median);
+    assert!(rep.rules.used.contains(&"ability.grow_absorbed"));
+    // The same fight with nothing gathered: 50% crit chance at x2 lifts
+    // the shots after 6 s by half (14 of the 61 shots here).
+    let plain = run_r(&cov(0.0, 0.0), &sc, &units, steady(true));
+    let (a, b) = (plain.total_damage.median, rep.total_damage.median);
+    assert!(b > 1.05 * a && b < 1.2 * a, "{a} vs {b}");
+}
+
+/// Whipclaw: each attack is a cast, and its combo multiplies damage by up
+/// to 12 when the casts come within 5 s of each other.
+#[test]
+fn whipclaw_combo_multiplies() {
+    let w = W { magazine: 1e6, ..W::auto(100.0) };
+    let units = [enemy("Dummy", 1e12, 0.0)];
+    let rich = Realism { energy_per_s: 1e6, ..steady(true) };
+    let plain = run_r(&with_casts(&w, vec![], vec![]), &dummy(10.0), &units, rich.clone());
+    let whip = with_outcome(&w, |o| {
+        o.cost = 25.0;
+        o.exalted_weapon = Some("Test Weapon".into());
+        o.weapon_attack = Some(5.0);
+    });
+    let rep = run_r(&whip, &dummy(10.0), &units, rich);
+    let k = rep.total_damage.median / plain.total_damage.median;
+    // Combo 1, 2, ..., 12, then 12 for the rest of 100 attacks.
+    assert!((11.0..12.0).contains(&k), "{k}");
+    assert!(rep.rules.used.contains(&"ability.whipclaw_combo"));
+}
+
+/// Mesmer Skin: each charge stops one hit outright. Free, it is cast
+/// again as the last charge goes and nothing gets through; one cast of
+/// three charges holds off three hits.
+#[test]
+fn block_charges_stop_hits() {
+    let w = W::auto(100.0);
+    let sc = Scenario { duration: 30.0, ..Scenario::single("Tank", 1.0) };
+    let units = [attacker(&[(Impact, 120.0)])];
+    let skin = |cost: f64| {
+        with_outcome(&w, |o| {
+            o.cost = cost;
+            o.defense = vec![Defense { blocks: 3, block_invulnerable: 0.5, ..Default::default() }];
+        })
+    };
+    let r = run_r(&skin(0.0), &sc, &units, steady(true));
+    let s = r.survival.as_ref().unwrap();
+    assert_eq!((s.survival_chance, s.health_lost.median), (1.0, 0.0));
+    assert!(s.hits_blocked.median >= 20.0, "{}", s.hits_blocked.median);
+    assert!(r.rules.used.contains(&"ability.block_charges"));
+    let plain = under_fire(vec![], vec![], &[(Impact, 120.0)]).survival.unwrap();
+    let once = run_r(&skin(100.0), &sc, &units, steady(true));
+    let s = once.survival.as_ref().unwrap();
+    assert_eq!(s.hits_blocked.median, 3.0);
+    let (tp, ts) = (plain.time_to_death.unwrap().median, s.time_to_death.unwrap().median);
+    assert!(close(ts, tp + 3.0, 1e-9), "{tp} vs {ts}");
+}
+
+/// Fire Blast: a full armor strip leaves an armored enemy as soft as an
+/// unarmored one.
+#[test]
+fn armor_strip_removes_armor() {
+    let w = W::auto(100.0);
+    let bare = run_r(&w.resolved(&[]), &dummy(10.0), &[enemy("Dummy", 1e12, 0.0)], steady(true));
+    let blast = with_cast(&w, vec![mark(|m| m.armor_strip = 1.0)]);
+    let rep = run_r(&blast, &dummy(10.0), &[enemy("Dummy", 1e12, 500.0)], steady(true));
+    assert!(close(rep.total_damage.median, bare.total_damage.median, 1e-6));
+    assert!(rep.rules.used.contains(&"ability.armor_strip"));
 }

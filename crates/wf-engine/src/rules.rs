@@ -45,6 +45,30 @@ pub struct Rule {
 const CALC: &str = "https://wiki.warframe.com/w/Damage/Calculation?oldid=2831612";
 const BUFFS_DEFENSE: &str = "https://wiki.warframe.com/w/Buff_%26_Debuff/Buffs/Defense?oldid=2812916";
 const PRISMATIC_GEM_ALLIES: &str = "https://wiki.warframe.com/w/Prismatic_Gem?oldid=2821928";
+const SPORES: &str = "https://wiki.warframe.com/w/Spores?oldid=2821548";
+const TOXIC_LASH: &str = "https://wiki.warframe.com/w/Toxic_Lash?oldid=2833607";
+const MIASMA: &str = "https://wiki.warframe.com/w/Miasma?oldid=2821586";
+const HALL_OF_MIRRORS: &str = "https://wiki.warframe.com/w/Hall_of_Mirrors?oldid=2836516";
+const VEX_ARMOR: &str = "https://wiki.warframe.com/w/Vex_Armor?oldid=2821419";
+const COVENANT: &str = "https://wiki.warframe.com/w/Covenant?oldid=2821447";
+const WHIPCLAW: &str = "https://wiki.warframe.com/w/Whipclaw?oldid=2821473";
+const CONDEMN: &str = "https://wiki.warframe.com/w/Condemn?oldid=2821444";
+const DISCHARGE: &str = "https://wiki.warframe.com/w/Discharge?oldid=2821598";
+const ECLIPSE: &str = "https://wiki.warframe.com/w/Eclipse?oldid=2821503";
+const EFFIGY: &str = "https://wiki.warframe.com/w/Effigy?oldid=2821420";
+const ELECTRIC_SHIELD: &str = "https://wiki.warframe.com/w/Electric_Shield?oldid=2823726";
+const ELEMENTAL_WARD: &str = "https://wiki.warframe.com/w/Elemental_Ward?oldid=2821418";
+const ENSNARE: &str = "https://wiki.warframe.com/w/Ensnare?oldid=2821474";
+const FIRE_BLAST: &str = "https://wiki.warframe.com/w/Fire_Blast?oldid=2821422";
+const IMMOLATION: &str = "https://wiki.warframe.com/w/Immolation?oldid=2823544";
+const INFERNO: &str = "https://wiki.warframe.com/w/Inferno?oldid=2821423";
+const MESMER_SKIN: &str = "https://wiki.warframe.com/w/Mesmer_Skin?oldid=2821544";
+const PENANCE: &str = "https://wiki.warframe.com/w/Penance?oldid=2821445";
+const PRISM: &str = "https://wiki.warframe.com/w/Prism?oldid=2821504";
+const SHOCK: &str = "https://wiki.warframe.com/w/Shock?oldid=2821594";
+const SPECTRAL_SCREAM: &str = "https://wiki.warframe.com/w/Spectral_Scream?oldid=2824228";
+const SPEED: &str = "https://wiki.warframe.com/w/Speed?oldid=2821595";
+const STRANGLEDOME: &str = "https://wiki.warframe.com/w/Strangledome?oldid=2821476";
 const COMPANION: &str = "https://wiki.warframe.com/w/Companion?oldid=2826089";
 const SHARPENED_CLAWS: &str = "https://wiki.warframe.com/w/Sharpened_Claws?oldid=2795302";
 const HUNTER_SYNERGY: &str = "https://wiki.warframe.com/w/Hunter_Synergy?oldid=2738023";
@@ -565,6 +589,76 @@ pub static RULES: &[Rule] = &[
         "Some buffs, Roar among them, say they affect allies; companions may count."),
     rule!("companion.hunter_synergy", WikiStated, HUNTER_SYNERGY,
         "Hunter Synergy adds its share (30% at max rank) of the primary weapon's total modded critical chance to the companion's claws, after their other mods; the Incarnon form does not raise it."),
+    rule!("ability.infection", WikiStated, SPORES,
+        "Each spore deals the current damage per second to its host; it grows every second by the growth value per infected enemy (up to 7) and decays once no enemy is infected; a host that dies gives one spore to every enemy within the spread radius (at most 3 each), unless spores that spread to it killed it."),
+    rule!("ability.spore_bursts", Assumed, NONE,
+        "Spores tick once a second; only kills and Toxic Lash hits make them spread (shots that hit a spore itself are not modelled); a companion's kill does not spread them; Spores is recast only when no enemy is infected.",
+        "Count spreads in the Simulacrum with and without shooting the spores."),
+    rule!("ability.burst_spreads", WikiStated, TOXIC_LASH,
+        "While Toxic Lash is on, every weapon hit on an infected enemy bursts its spores and spreads them."),
+    rule!("ability.infected_multiplier", WikiStated, MIASMA,
+        "Miasma deals 400% damage to enemies with Spores, and spored enemies that die while sickened spread Spores."),
+    rule!("ability.hologram_hits", WikiStated, HALL_OF_MIRRORS,
+        "Each hologram repeats the active weapon's hits at its share of the damage (ranged: 2 holograms at 40%, melee: 4 at 20% at rank 3, times Ability Strength); crit and status chance fall by the same share while it is under 100%."),
+    rule!("ability.hologram_stacks", Assumed, NONE,
+        "Holograms copy the weapon as it stands, Galvanized stacks and arcane buffs included, and their hits trigger nothing for the player.",
+        "The wiki says holograms do not get Galvanized or arcane stacks; measure a hologram's hit with stacks up."),
+    rule!("ability.grow", WikiStated, VEX_ARMOR,
+        "Growing buffs: Fury adds base damage per point of health lost and per ranged weapon kill, Scorn armor per point of shields lost and per melee kill, up to their caps."),
+    rule!("ability.covenant", WikiStated, COVENANT,
+        "Covenant: invulnerable for its duration, then flat crit chance of 5% plus 1.5% per 100 damage stopped (times Ability Strength), capped at 50%; x4 on weak points, capped at 200%."),
+    rule!("ability.grow_absorbed", Assumed, NONE,
+        "Covenant counts each blocked enemy hit at its damage before armor and reductions.",
+        "Compare Covenant's shown total with the hits taken in the Simulacrum."),
+    rule!("ability.whipclaw_combo", WikiStated, WHIPCLAW,
+        "Whipclaw's damage is its base damage times Ability Strength, times its combo: +1x for each cast within 5 s of the last, up to 12x."),
+    rule!("ability.whipclaw_reach", Assumed, NONE,
+        "Whipclaw reaches its target wherever it is (the player closes in); every enemy within the explosion radius of the target is hit.",
+        "The fight does not move the player."),
+    rule!("ability.toxic_lash", WikiStated, TOXIC_LASH,
+        "Toxic Lash adds an Extra Hit of Toxin (30% x Strength for guns, 60% for melee) to every weapon hit for its duration."),
+    rule!("ability.miasma", WikiStated, MIASMA,
+        "Miasma deals Viral damage each second to every enemy within range for its duration, with a guaranteed Viral proc."),
+    rule!("ability.elemental_ward", WikiStated, ELEMENTAL_WARD,
+        "Elemental Ward follows Chroma's element: Heat adds health (a share of base, with mods) and burns enemies within 5 m; Toxin adds reload speed (scaled by Duration); Cold adds armor (a share of base, with mods)."),
+    rule!("ability.effigy", WikiStated, EFFIGY,
+        "Effigy's sentry hits every enemy within 20 m five times a second with Chroma's element while it is out."),
+    rule!("ability.spectral_scream", WikiStated, SPECTRAL_SCREAM,
+        "Spectral Scream streams Chroma's element at enemies in its cone each second while channelled."),
+    rule!("ability.eclipse", WikiStated, ECLIPSE,
+        "Eclipse: Solar multiplies weapon damage (+200% x Strength, multiplicative with other bonuses); Lunar gives damage reduction (75% x Strength, cap 90%, 75% through the Helminth)."),
+    rule!("ability.prism", WikiStated, PRISM,
+        "Prism's lasers hit up to 20 enemies within range every 0.5 s for 12 s with Radiation; each hit adds +25% to every later hit; enemies nearby are blinded."),
+    rule!("ability.pulse_ramp", WikiStated, PRISM,
+        "A ramping pulse's n-th hit deals (1 + ramp x n) of its damage: Prism's first hit already deals 125%."),
+    rule!("ability.ensnare", WikiStated, ENSNARE,
+        "Ensnare holds its target and pulls in enemies around it, which pull in more; pulled enemies are held for 75% of the duration."),
+    rule!("ability.strangledome", WikiStated, STRANGLEDOME,
+        "Strangledome holds up to 26 enemies: +100% damage taken and its damage per second split between Impact, Puncture and Slash."),
+    rule!("ability.fire_blast", WikiStated, FIRE_BLAST,
+        "Fire Blast deals Heat with a guaranteed proc to every enemy within 25 m and strips 50% x Strength of their armor for good, up to 100%."),
+    rule!("ability.armor_strip", WikiStated, FIRE_BLAST,
+        "An armor strip removes that share of the enemy's armor for good; strips do not add up, the largest counts."),
+    rule!("ability.immolation", WikiStated, IMMOLATION,
+        "Immolation's damage reduction at full heat is min(90%, 85% x Strength)."),
+    rule!("ability.inferno", WikiStated, INFERNO,
+        "Inferno: meteors deal Impact and Heat with a sure Heat proc, then a ring of fire burns each enemy every second for its ring duration; it costs 10 energy per enemy, at most 100."),
+    rule!("ability.electric_shield", WikiStated, ELECTRIC_SHIELD,
+        "Shots through Electric Shield gain +50% Electricity damage and x2 critical damage."),
+    rule!("ability.shock", WikiStated, SHOCK,
+        "Shock deals Electricity with a guaranteed proc to its target and up to 5 chained enemies."),
+    rule!("ability.discharge", WikiStated, DISCHARGE,
+        "Discharge stuns every enemy within 20 m; stunned enemies shock each other with Electricity every 0.5 s."),
+    rule!("ability.speed", WikiStated, SPEED,
+        "Speed adds reload speed (25% x Strength) for its duration."),
+    rule!("ability.penance", WikiStated, PENANCE,
+        "Penance adds fire rate (35% x Strength) and reload speed (70% x Strength) for 4 s plus 1.54 s x Duration per 100 shields sacrificed, at most 120 s."),
+    rule!("ability.condemn", WikiStated, CONDEMN,
+        "Condemn chains enemies in its wave in place for its duration."),
+    rule!("ability.mesmer_skin", WikiStated, MESMER_SKIN,
+        "Mesmer Skin has 6 x Strength charges (rounded up); each stops an enemy attack outright and gives 1 s of invulnerability."),
+    rule!("ability.block_charges", WikiStated, MESMER_SKIN,
+        "A blocking charge stops a whole enemy hit and is spent; the cast ends when the last one is."),
     rule!("ability.gem_companion_beam", WikiStated, PRISMATIC_GEM_ALLIES,
         "Companion weapon attacks make the Prismatic Gem fire too, one beam per ally with its own 0.4 s retarget delay; companions don't get the gem's status bonuses."),
     rule!("precept.sharpened_claws", WikiStated, SHARPENED_CLAWS,

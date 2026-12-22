@@ -87,6 +87,11 @@ impl Ability {
                 return Some(v);
             }
         }
+        // An exact label wins over one that merely contains it ("Heat:" vs
+        // "Heat: Health bonus").
+        if let Some(v) = self.values.iter().find(|v| v.label.to_ascii_lowercase() == p) {
+            return Some(v);
+        }
         self.values.iter().find(|v| v.label.to_ascii_lowercase().contains(&p)).or_else(|| {
             let field = match p.as_str() {
                 "strength" => Scaling::Strength,

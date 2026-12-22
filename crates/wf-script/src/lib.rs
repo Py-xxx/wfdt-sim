@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use wf_core::{Ability, DamageType, Scaling};
-use wf_engine::frame::{CastOutcome, Defense, EnemyEffect, FrameStats, SlotAbility, TimedBuff};
+use wf_engine::frame::{CastOutcome, Defense, EnemyEffect, FrameStats, Grow, SlotAbility, TimedBuff};
 use wf_engine::{rules, Buff};
 
 /// The script API, as given to script authors (and Claude).
@@ -29,16 +29,20 @@ Reading numbers (max rank; percentages come back as fractions, 50% -> 0.5):
   a.has(label)    whether such a value exists
   a.strength, a.duration, a.range, a.efficiency   the frame's stats (1.0 = 100%)
   a.health, a.shield, a.armor                      the frame's modded health, shields, armor
+  a.base_health, a.base_shield, a.base_armor       the same before mods (rank 30)
   a.helminth      true when cast through the Helminth
 
 Saying what the cast does:
   a.buff(kind, value, seconds)   a weapon buff; seconds <= 0 lasts while a channel is on
-       kind: base_damage | faction | multiplier | multishot | fire_rate | crit_chance |
-             crit_chance_flat | crit_damage | status_chance | status_damage | status_duration |
+       kind: base_damage | faction | multiplier | multishot | fire_rate | reload_speed |
+             crit_chance | crit_chance_flat | crit_damage | crit_damage_multiplier |
+             status_chance | status_damage | status_duration |
              element:<Type> | extra_hit:<Type> | vulnerability | vulnerability:<Type>
   a.channel(weapon)              channelled: drains energy while on; weapon = the Exalted
                                  weapon it gives, or "" for none
   a.cast_time(seconds)           cast animation before Casting Speed (default 1 s)
+  a.energy_cost(x)               base energy cost, where the article gives none or 0
+                                 (Efficiency still applies)
   a.refreshable()                recasting while active refreshes it (default: no recast
                                  until it ends)
   a.energy_multiplier(x, seconds) energy from every source × x while active
@@ -60,6 +64,40 @@ What the cast does to enemies (maps; distances in metres from the player; types 
                                  damage every `every` s to the nearest `targets` enemies in range
   a.beam(#{hits: [#{type, damage}], every, seconds, procs})    while on, each weapon hit sends
                                  these hits at the enemy hit (at most once per `every` s)
+  a.pulse(#{..., infected_multiplier, ramp})  infected_multiplier: damage times this on infected
+                                 enemies (Miasma x4); ramp: each hit adds this to the damage of
+                                 every later hit, itself included (Prism +0.25)
+  a.mark(#{..., spread_on_death, armor_strip})  spread_on_death: a marked infected enemy spreads
+                                 its infection however it dies; armor_strip 0.5: half its armor
+                                 gone for good (Fire Blast)
+  a.infect(#{type, dps, growth, growth_cap, status_chance, spores, range, spread_radius,
+             spread_max, reset_decay, decay, decay_every})
+                                 Spores: `spores` on the nearest enemy within range; each deals
+                                 the current dps (+ a proc chance) per second; dps grows by growth
+                                 per infected enemy (up to growth_cap) each second; a host killed
+                                 by the player's weapon or abilities (or the first host, however)
+                                 gives one spore to every enemy within spread_radius (at most
+                                 spread_max each); with none infected, dps loses reset_decay, then
+                                 decay every decay_every s, down to dps; recast when none is left
+  a.burst(#{seconds})            while on, weapon hits on an infected enemy spread it (Toxic Lash)
+  a.clones(#{count, share, melee_count, melee_share, seconds})
+                                 holograms: each copies the player's weapon hits at `share` of the
+                                 damage (melee weapons: melee_count, melee_share); crit and status
+                                 chance x share while share < 1
+  a.weapon_cast(weapon, radius)  each attack of this Exalted weapon is one cast: it costs the
+                                 ability's energy and takes its cast time, and hits every enemy
+                                 within radius of its target (Whipclaw); the build's "weapon" must
+                                 be it
+What grows with the fight:
+  a.grow(#{buff, base, per_health_lost, per_shield_lost, per_kill, kills, per_absorbed, cap,
+           weak_point_multiplier, weak_point_cap, collect, seconds})
+                                 buff: a buff kind (as in a.buff) or "armor" (a share of base
+                                 armor); value = base + per point of health / shields lost + per
+                                 kill (kills: ranged | melee | any player weapon kill) + per point
+                                 of damage the cast's invulnerability stopped, at most cap; it
+                                 gathers for `collect` s, then acts for `seconds` (Covenant), or
+                                 acts at once while gathering (collect 0: Vex Armor); head hits
+                                 get value x weak_point_multiplier, at most weak_point_cap
 What the cast does for the player (fractions: 0.8 = 80% less damage):
   a.defense(#{seconds, damage_reduction, cap, charges, per_charge, charge_every, radius,
               per_kill, decay, floor, ranged_only, overguard, overshield, invulnerable,
@@ -71,7 +109,9 @@ What the cast does for the player (fractions: 0.8 = 80% less damage):
                                  decay (per s) removes reduction down to floor (Preserving Shell);
                                  ranged_only: not against melee (Shatter Shield); overguard,
                                  overshield, invulnerable (s) come once at the cast;
-                                 evasion 0.5: half of enemy shots miss while on (Razorwing)
+                                 evasion 0.5: half of enemy shots miss while on (Razorwing);
+                                 blocks: enemy hits stopped outright, one charge each, each
+                                 giving block_invulnerable s of invulnerability (Mesmer Skin)
   a.rule(id)                     the mechanics rule this behaviour rests on (see list_mechanics)
   a.note(text)                   something the script leaves out
 
@@ -82,7 +122,7 @@ Example (Roar):
   }
 "#;
 
-const BUILTIN: [(&str, &str); 17] = [
+const BUILTIN: [(&str, &str); 41] = [
     ("preserving_shell", include_str!("../scripts/preserving_shell.rhai")),
     ("shatter_shield", include_str!("../scripts/shatter_shield.rhai")),
     ("iron_skin", include_str!("../scripts/iron_skin.rhai")),
@@ -100,7 +140,36 @@ const BUILTIN: [(&str, &str); 17] = [
     ("peacemaker", include_str!("../scripts/peacemaker.rhai")),
     ("razorwing", include_str!("../scripts/razorwing.rhai")),
     ("tribute", include_str!("../scripts/tribute.rhai")),
+    ("spores", include_str!("../scripts/spores.rhai")),
+    ("toxic_lash", include_str!("../scripts/toxic_lash.rhai")),
+    ("miasma", include_str!("../scripts/miasma.rhai")),
+    ("vex_armor", include_str!("../scripts/vex_armor.rhai")),
+    ("elemental_ward", include_str!("../scripts/elemental_ward.rhai")),
+    ("effigy", include_str!("../scripts/effigy.rhai")),
+    ("spectral_scream", include_str!("../scripts/spectral_scream.rhai")),
+    ("eclipse", include_str!("../scripts/eclipse.rhai")),
+    ("hall_of_mirrors", include_str!("../scripts/hall_of_mirrors.rhai")),
+    ("prism", include_str!("../scripts/prism.rhai")),
+    ("whipclaw", include_str!("../scripts/whipclaw.rhai")),
+    ("ensnare", include_str!("../scripts/ensnare.rhai")),
+    ("strangledome", include_str!("../scripts/strangledome.rhai")),
+    ("fire_blast", include_str!("../scripts/fire_blast.rhai")),
+    ("immolation", include_str!("../scripts/immolation.rhai")),
+    ("inferno", include_str!("../scripts/inferno.rhai")),
+    ("electric_shield", include_str!("../scripts/electric_shield.rhai")),
+    ("shock", include_str!("../scripts/shock.rhai")),
+    ("discharge", include_str!("../scripts/discharge.rhai")),
+    ("speed", include_str!("../scripts/speed.rhai")),
+    ("covenant", include_str!("../scripts/covenant.rhai")),
+    ("penance", include_str!("../scripts/penance.rhai")),
+    ("condemn", include_str!("../scripts/condemn.rhai")),
+    ("mesmer_skin", include_str!("../scripts/mesmer_skin.rhai")),
 ];
+
+/// The built-in scripts: (key, source).
+pub fn builtins() -> impl Iterator<Item = (&'static str, &'static str)> {
+    BUILTIN.iter().copied()
+}
 
 /// Script key for an ability name: "Xata's Whisper" -> "xatas_whisper".
 pub fn key(name: &str) -> String {
@@ -133,6 +202,10 @@ struct Out {
     placed: bool,
     enemy: Vec<EnemyEffect>,
     defense: Vec<Defense>,
+    grows: Vec<Grow>,
+    weapon_attack: Option<f64>,
+    /// Base energy cost the script sets where the article's is missing or 0.
+    cost: Option<f64>,
     rules: Vec<&'static str>,
     notes: Vec<String>,
 }
@@ -294,8 +367,79 @@ impl Cast {
                     return err(format!("{kind}: every must be at least 0.05 s"));
                 }
             }
+            EnemyEffect::Infect(x) => {
+                bad("dps", x.dps)?;
+                bad("range", x.range)?;
+                bad("spread_radius", x.spread_radius)?;
+                bad("decay_every", x.decay_every)?;
+                if x.spores == 0 {
+                    return err(format!("{kind}: spores must be at least 1"));
+                }
+                for (what, v) in [("reset_decay", x.reset_decay), ("decay", x.decay)] {
+                    if !(0.0..1.0).contains(&v) {
+                        return err(format!("{kind}: {what} is a fraction below 1, got {v}"));
+                    }
+                }
+            }
+            EnemyEffect::Burst { seconds } => bad("seconds", *seconds)?,
+            EnemyEffect::Clones { count, share, melee_count, melee_share, seconds } => {
+                bad("seconds", *seconds)?;
+                bad("share", *share)?;
+                bad("melee_share", melee_share.unwrap_or(*share))?;
+                for c in [*count, melee_count.unwrap_or(*count)] {
+                    if c == 0 || c > 16 {
+                        return err(format!("{kind}: counts must be 1 to 16, got {c}"));
+                    }
+                }
+            }
         }
         self.0.borrow_mut().out.enemy.push(e);
+        Ok(())
+    }
+
+    fn grow(&mut self, m: rhai::Map) -> R<()> {
+        let mut j = to_json(&Dynamic::from_map(m), "grow")?;
+        // "buff": a buff kind as in a.buff; "armor" grows the Warframe's armor.
+        let kind = j.get("buff").and_then(|b| b.as_str()).map(str::to_string);
+        match kind.as_deref() {
+            Some("armor") => {
+                j["armor"] = serde_json::Value::Bool(true);
+                j.as_object_mut().map(|o| o.remove("buff"));
+            }
+            Some(k) => {
+                let before = self.0.borrow().out.effects.len();
+                self.buff(k, 0.0, 1.0)?;
+                let (b, _) = self.0.borrow_mut().out.effects.remove(before);
+                j["buff"] = serde_json::to_value(b).map_err(|e| e.to_string())?;
+            }
+            None => return err("grow: give buff (a buff kind, or \"armor\")".into()),
+        }
+        let g: Grow = serde_json::from_value(j).map_err(|x| format!("grow: {x}"))?;
+        if let Some(k) = &g.kills {
+            if !matches!(k.as_str(), "ranged" | "melee" | "any") {
+                return err(format!("grow: kills is ranged, melee or any, got {k:?}"));
+            }
+        }
+        for (what, x) in [("cap", g.cap), ("seconds", g.seconds)] {
+            if !(x.is_finite() && x > 0.0) {
+                return err(format!("grow: {what} must be above 0, got {x}"));
+            }
+        }
+        for (what, x) in [
+            ("base", g.base),
+            ("per_health_lost", g.per_health_lost),
+            ("per_shield_lost", g.per_shield_lost),
+            ("per_kill", g.per_kill),
+            ("per_absorbed", g.per_absorbed),
+            ("collect", g.collect),
+            ("weak_point_multiplier", g.weak_point_multiplier),
+            ("weak_point_cap", g.weak_point_cap),
+        ] {
+            if !(x.is_finite() && x >= 0.0) {
+                return err(format!("grow: {what} must be 0 or more, got {x}"));
+            }
+        }
+        self.0.borrow_mut().out.grows.push(g);
         Ok(())
     }
 
@@ -328,6 +472,7 @@ impl Cast {
             ("heal_per_s", d.heal_per_s),
             ("health_bonus", d.health_bonus),
             ("armor_bonus", d.armor_bonus),
+            ("block_invulnerable", d.block_invulnerable),
         ] {
             if !(x.is_finite() && x >= 0.0) {
                 return err(format!("defense: {what} must be 0 or more, got {x}"));
@@ -371,12 +516,34 @@ fn engine() -> Engine {
     e.register_get("armor", |a: &mut Cast| a.0.borrow().stats.armor);
     e.register_get("health", |a: &mut Cast| a.0.borrow().stats.health);
     e.register_get("shield", |a: &mut Cast| a.0.borrow().stats.shield);
+    e.register_get("base_health", |a: &mut Cast| a.0.borrow().stats.base_health);
+    e.register_get("base_shield", |a: &mut Cast| a.0.borrow().stats.base_shield);
+    e.register_get("base_armor", |a: &mut Cast| a.0.borrow().stats.base_armor);
+    e.register_fn("energy_cost", |a: &mut Cast, x: Dynamic| -> R<()> {
+        let x = num(&x, "energy cost")?;
+        if !(0.0..=1000.0).contains(&x) {
+            return err(format!("energy cost {x} is out of range"));
+        }
+        a.0.borrow_mut().out.cost = Some(x);
+        Ok(())
+    });
     e.register_fn("defense", |a: &mut Cast, m: rhai::Map| a.defense(m));
     e.register_get("variant", |a: &mut Cast| a.0.borrow().variant.clone().unwrap_or_default());
     e.register_fn("placed", |a: &mut Cast| {
         a.0.borrow_mut().out.placed = true;
     });
-    for kind in ["mark", "strike", "pulse", "beam"] {
+    e.register_fn("grow", |a: &mut Cast, m: rhai::Map| a.grow(m));
+    e.register_fn("weapon_cast", |a: &mut Cast, weapon: &str, radius: Dynamic| -> R<()> {
+        let radius = num(&radius, "weapon_cast radius")?;
+        if weapon.is_empty() || !(radius.is_finite() && radius >= 0.0) {
+            return err("weapon_cast: name the Exalted weapon and a radius of 0 or more".into());
+        }
+        let mut st = a.0.borrow_mut();
+        st.out.channel = Some(weapon.to_string());
+        st.out.weapon_attack = Some(radius);
+        Ok(())
+    });
+    for kind in ["mark", "strike", "pulse", "beam", "infect", "burst", "clones"] {
         e.register_fn(kind, move |a: &mut Cast, m: rhai::Map| a.enemy(kind, m));
     }
     e.register_fn("buff", |a: &mut Cast, kind: &str, v: Dynamic, s: Dynamic| -> R<()> {
@@ -445,6 +612,7 @@ fn run(e: &Engine, ast: &AST, slot: &SlotAbility, stats: &FrameStats) -> Result<
     rules_used.push("frame.cast_time");
     let mut notes = o.notes.clone();
     let drain = match &o.channel {
+        Some(_) if o.weapon_attack.is_some() => None,
         Some(_) => match a.drain {
             Some(d) => Some(stats.drain(d)),
             None => return Err(format!("{} is scripted as channelled but its article lists no energy drain", a.name)),
@@ -454,7 +622,7 @@ fn run(e: &Engine, ast: &AST, slot: &SlotAbility, stats: &FrameStats) -> Result<
     if drain.is_some() {
         rules_used.push("frame.channel");
     }
-    let cost = match a.cost {
+    let cost = match o.cost.or(a.cost) {
         Some(c) => stats.cost(c),
         None => {
             notes.push("its article lists no energy cost; casting is free here".into());
@@ -498,6 +666,8 @@ fn run(e: &Engine, ast: &AST, slot: &SlotAbility, stats: &FrameStats) -> Result<
         placed: o.placed,
         enemy: o.enemy.clone(),
         defense: o.defense.clone(),
+        grows: o.grows.clone(),
+        weapon_attack: o.weapon_attack,
         rules: rules_used,
         notes,
     })
@@ -586,6 +756,9 @@ pub fn validate(source: &str, ability: &Ability) -> Validation {
         health: 0.0,
         shield: 0.0,
         armor: 0.0,
+        base_health: 0.0,
+        base_shield: 0.0,
+        base_armor: 0.0,
         sources: vec![],
     };
     let mut setups = vec![
@@ -662,6 +835,9 @@ mod tests {
             health: 0.0,
             shield: 0.0,
             armor: 0.0,
+            base_health: 0.0,
+            base_shield: 0.0,
+            base_armor: 0.0,
             sources: vec![],
         }
     }

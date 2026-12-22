@@ -55,6 +55,19 @@ strikes (Fractured Blast), pulses (Shock Mote, Null Star) and Prismatic Gem's be
 form with `variant` (`{"ability": "Reservoirs", "variant": "Shock"}`); cast instant
 abilities with `"mode": "once"`.
 
+Scripted Warframes: Nova, Mesa, Titania, Citrine, Wisp, Rhino (Roar, Iron Skin), Saryn,
+Chroma, Mirage, Khora, Ember, Volt, Harrow and Revenant (41 abilities in all). Some
+abilities follow the fight as it goes:
+- Spores spreads from dying hosts and decays with none left; Toxic Lash hits burst it,
+  and Miasma deals ×4 on spored enemies.
+- Hall of Mirrors holograms repeat each weapon hit at their share.
+- Vex Armor's Fury and Scorn grow with damage taken and kills; Covenant gathers the
+  damage it stops into flat crit chance (×4 on weak points).
+- Each Whipclaw attack is a cast with a ×1–×12 combo.
+- Prism ramps +25% per hit; Fire Blast strips armor; Mesmer Skin charges stop hits.
+
+`thicc scripts --check` validates every built-in script against the stored ability data.
+
 The simulator spends energy on casts, keeps buffs up (`keep_up`), and drops a channel
 (Peacemaker, Razorwing) when energy runs out; energy income is a realism setting
 (`energy_per_s`). Abilities are short Rhai scripts (`crates/wf-script/scripts/`); scripts

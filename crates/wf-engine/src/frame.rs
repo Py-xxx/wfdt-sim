@@ -103,6 +103,10 @@ pub struct FrameStats {
     pub health: f64,
     pub shield: f64,
     pub armor: f64,
+    /// Health, shields (rank 30) and armor before mods.
+    pub base_health: f64,
+    pub base_shield: f64,
+    pub base_armor: f64,
     /// Where each bonus came from: (source, stat, value).
     pub sources: Vec<(String, String, f64)>,
 }
@@ -197,6 +201,12 @@ pub struct CastOutcome {
     pub enemy: Vec<EnemyEffect>,
     /// What the cast does for the player's survival.
     pub defense: Vec<Defense>,
+    /// Buffs that grow with what happens in the fight (Vex Armor, Covenant).
+    pub grows: Vec<Grow>,
+    /// Each attack of `exalted_weapon` is one cast of this ability: it costs
+    /// `cost` energy and takes `cast_time` (Whipclaw). The value is the
+    /// radius it hits around its target (0: the target only).
+    pub weapon_attack: Option<f64>,
     pub rules: Vec<&'static str>,
     pub notes: Vec<String>,
 }
@@ -237,6 +247,13 @@ pub enum EnemyEffect {
         /// Chance of a proc of the hit's type.
         #[serde(default)]
         status_chance: f64,
+        /// Damage times this on infected enemies (Miasma on Spores; 0 = 1).
+        #[serde(default)]
+        infected_multiplier: f64,
+        /// Each hit adds this to the damage of every later hit (Prism's
+        /// +25%; the bonus counts the hit itself).
+        #[serde(default)]
+        ramp: f64,
     },
     /// While on (`seconds`), each weapon hit sends hits at the enemy the
     /// weapon hit, at most once per `every` seconds (Prismatic Gem).
@@ -247,6 +264,104 @@ pub enum EnemyEffect {
         #[serde(default)]
         procs: bool,
     },
+    /// An infection on the nearest enemy in `range` that spreads when its
+    /// hosts die (Spores, `ability.infection`).
+    Infect(Infect),
+    /// While on, weapon hits on an infected enemy spread its infection as a
+    /// death would (Toxic Lash bursting Spores).
+    Burst { seconds: f64 },
+    /// Holograms that copy the player's weapon hits (Hall of Mirrors): each
+    /// of `count` deals `share` of the hit, with crit and status chance
+    /// cut by the same share while it is under 1. Melee weapons use
+    /// `melee_count` and `melee_share` when given.
+    Clones {
+        count: u32,
+        share: f64,
+        #[serde(default)]
+        melee_count: Option<u32>,
+        #[serde(default)]
+        melee_share: Option<f64>,
+        seconds: f64,
+    },
+}
+
+/// Spores: every spore deals the current damage per second to its host;
+/// the damage grows each second by `growth` per infected enemy (up to
+/// `growth_cap` enemies) and decays when no enemy is infected.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Infect {
+    #[serde(rename = "type")]
+    pub damage_type: DamageType,
+    /// Damage per second per spore at the start.
+    pub dps: f64,
+    #[serde(default)]
+    pub growth: f64,
+    #[serde(default)]
+    pub growth_cap: u32,
+    /// Chance per spore per tick of a proc of `type`.
+    #[serde(default)]
+    pub status_chance: f64,
+    /// Spores on the first host.
+    pub spores: u32,
+    /// How far from the player the first host can be.
+    pub range: f64,
+    /// A dying host gives one spore to every enemy within this radius.
+    pub spread_radius: f64,
+    /// Most spores an enemy carries from spreading.
+    pub spread_max: u32,
+    /// Share of the damage lost at once when no enemy is infected.
+    #[serde(default)]
+    pub reset_decay: f64,
+    /// Share of the damage lost every `decay_every` s after that, down to `dps`.
+    #[serde(default)]
+    pub decay: f64,
+    #[serde(default = "half")]
+    pub decay_every: f64,
+}
+
+fn half() -> f64 {
+    0.5
+}
+
+/// A buff that grows with what happens to the player (`ability.grow`):
+/// `base` plus so much per point of health or shields lost, per kill and
+/// per point of damage absorbed, up to `cap`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grow {
+    /// The weapon buff that grows (value ignored); absent with `armor`.
+    #[serde(default)]
+    pub buff: Option<crate::build::Buff>,
+    /// Grows the Warframe's armor by this share of its base armor (Scorn).
+    #[serde(default)]
+    pub armor: bool,
+    #[serde(default)]
+    pub base: f64,
+    #[serde(default)]
+    pub per_health_lost: f64,
+    #[serde(default)]
+    pub per_shield_lost: f64,
+    #[serde(default)]
+    pub per_kill: f64,
+    /// Which of the player's weapon kills count: "ranged", "melee" or "any".
+    #[serde(default)]
+    pub kills: Option<String>,
+    /// Per point of damage stopped by the cast's invulnerability (Covenant).
+    #[serde(default)]
+    pub per_absorbed: f64,
+    pub cap: f64,
+    /// Head and weak point hits get this many times the value, up to
+    /// `weak_point_cap` (Covenant).
+    #[serde(default)]
+    pub weak_point_multiplier: f64,
+    #[serde(default)]
+    pub weak_point_cap: f64,
+    /// Seconds it gathers before it acts (Covenant's invulnerability).
+    #[serde(default)]
+    pub collect: f64,
+    /// Seconds it acts after gathering.
+    pub seconds: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -266,6 +381,13 @@ pub struct Mark {
     /// Explodes when it dies while marked.
     #[serde(default)]
     pub explosion: Option<Explosion>,
+    /// Spreads its infection if it dies while marked, whatever kills it
+    /// (Miasma and Spores).
+    #[serde(default)]
+    pub spread_on_death: bool,
+    /// Strips this share of its armor for good (Fire Blast; 1.0 = all).
+    #[serde(default)]
+    pub armor_strip: f64,
     /// Releases sparks when damaged while marked (Breach Surge).
     #[serde(default)]
     pub sparks: Option<Sparks>,
@@ -340,6 +462,12 @@ pub struct Defense {
     /// attacks only (`defense.evasion`).
     #[serde(default)]
     pub evasion: f64,
+    /// Enemy hits it stops outright, one charge each (Mesmer Skin); each
+    /// stopped hit gives `block_invulnerable` s of invulnerability.
+    #[serde(default)]
+    pub blocks: u32,
+    #[serde(default)]
+    pub block_invulnerable: f64,
 }
 
 impl Defense {
@@ -395,7 +523,12 @@ impl EnemyEffect {
         match self {
             EnemyEffect::Mark(m) => m.seconds,
             EnemyEffect::Strike { .. } => 0.0,
-            EnemyEffect::Pulse { seconds, .. } | EnemyEffect::Beam { seconds, .. } => *seconds,
+            EnemyEffect::Pulse { seconds, .. }
+            | EnemyEffect::Beam { seconds, .. }
+            | EnemyEffect::Burst { seconds }
+            | EnemyEffect::Clones { seconds, .. } => *seconds,
+            // On until no enemy is infected (the fight ends it then).
+            EnemyEffect::Infect(_) => f64::INFINITY,
         }
     }
 }
@@ -416,7 +549,8 @@ impl CastOutcome {
         }
         let buffs = self.effects.iter().map(|e| e.duration);
         let defense = self.defense.iter().map(|d| d.seconds.unwrap_or(f64::INFINITY));
-        buffs.chain(self.enemy.iter().map(EnemyEffect::lasts)).chain(defense).fold(0.0, f64::max)
+        let grows = self.grows.iter().map(|g| g.collect + g.seconds);
+        buffs.chain(self.enemy.iter().map(EnemyEffect::lasts)).chain(defense).chain(grows).fold(0.0, f64::max)
     }
 }
 
@@ -601,6 +735,9 @@ pub fn resolve_frame(
         health: health0 * (1.0 + health_b),
         shield: shield0 * (1.0 + shield_b),
         armor: warframe.armor.value * (1.0 + armor_b),
+        base_health: health0,
+        base_shield: shield0,
+        base_armor: warframe.armor.value,
         sources,
     };
     rules.add("frame.cost_drain");
@@ -612,7 +749,8 @@ pub fn resolve_frame(
         if c.mode == CastMode::Channel && o.drain.is_none() {
             return Err(format!("{} is not a channelled ability; cast it with mode keep_up or once", o.ability));
         }
-        if c.mode == CastMode::KeepUp && o.lasts() <= 0.0 {
+        // A weapon cast (Whipclaw) is cast by each attack, whatever the mode.
+        if c.mode == CastMode::KeepUp && o.lasts() <= 0.0 && o.weapon_attack.is_none() {
             return Err(format!("{} leaves no lasting effect to keep up; cast it with mode once", o.ability));
         }
         for r in &o.rules {
@@ -659,6 +797,9 @@ mod tests {
             health: 0.0,
             shield: 0.0,
             armor: 0.0,
+            base_health: 0.0,
+            base_shield: 0.0,
+            base_armor: 0.0,
             sources: vec![],
         }
     }

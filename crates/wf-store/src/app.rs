@@ -521,6 +521,17 @@ impl Store {
         Ok(v)
     }
 
+    /// Every stored ability, by name.
+    pub fn abilities(&self) -> Result<Vec<wf_core::Ability>> {
+        let mut st = self.conn.prepare("SELECT data FROM abilities ORDER BY name")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        let mut v = Vec::new();
+        for s in rows {
+            v.push(serde_json::from_str(&s?)?);
+        }
+        Ok(v)
+    }
+
     pub fn ability_count(&self) -> Result<i64> {
         Ok(self.conn.query_row("SELECT count(*) FROM abilities", [], |r| r.get(0))?)
     }

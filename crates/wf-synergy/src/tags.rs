@@ -283,7 +283,55 @@ pub fn of_cast(o: &CastOutcome) -> Tagged {
                     }
                 }
             }
+            // Spores: spread on kills, burst by weapon hits under Toxic Lash.
+            EnemyEffect::Infect(x) => {
+                t.produce("infection");
+                t.produce("kill");
+                t.use_("kill");
+                if x.status_chance > 0.0 {
+                    t.produce(format!("proc:{}", dt_name(&x.damage_type)));
+                }
+            }
+            EnemyEffect::Burst { .. } => {
+                t.use_("infection");
+                t.use_("hit");
+            }
+            // Holograms copy weapon hits: more hits, kills and procs.
+            EnemyEffect::Clones { .. } => {
+                t.use_("hit");
+                t.produce("hit");
+                t.produce("kill");
+            }
         }
+        if let EnemyEffect::Pulse { infected_multiplier, .. } = e {
+            if *infected_multiplier > 0.0 {
+                t.use_("infection");
+            }
+        }
+        if let EnemyEffect::Mark(m) = e {
+            if m.spread_on_death {
+                t.use_("infection");
+            }
+        }
+    }
+    for g in &o.grows {
+        match &g.buff {
+            Some(b) => t.produce(buff_tag(&b.kind)),
+            None => t.produce("survival"),
+        }
+        if g.per_kill > 0.0 {
+            t.use_(match g.kills.as_deref() {
+                Some("melee") => "kill:melee",
+                Some("ranged") => "kill",
+                _ => "kill",
+            });
+        }
+        if g.per_health_lost > 0.0 || g.per_shield_lost > 0.0 || g.per_absorbed > 0.0 {
+            t.use_("damage_taken");
+        }
+    }
+    if o.weapon_attack.is_some() {
+        t.use_("energy");
     }
     if t.produces.iter().any(|p| p.as_str().starts_with("proc:")) {
         t.produce("status_variety");

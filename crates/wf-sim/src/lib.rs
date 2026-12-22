@@ -251,7 +251,17 @@ pub fn simulate_resolved(
                         n == w || n.starts_with(&format!("{w} "))
                     })
             });
+            let weapon_cast = rf.outcomes.iter().position(|o| {
+                o.weapon_attack.is_some()
+                    && o.exalted_weapon.as_deref().is_some_and(|w| weapon_is_named(&weapon.name, w))
+            });
             let lname = weapon.name.to_ascii_lowercase();
+            if lname.starts_with("whipclaw") && weapon_cast.is_none() {
+                notes.push(format!(
+                    "{} attacks are casts: add Whipclaw to the frame's casts to pay energy for them",
+                    weapon.name
+                ));
+            }
             if (lname.starts_with("regulators") || lname.starts_with("dex pixia")) && weapon_channel.is_none() {
                 {
                     notes.push(format!(
@@ -263,7 +273,12 @@ pub fn simulate_resolved(
             if !rf.outcomes.is_empty() {
                 rules.add("realism.energy_income");
             }
-            Some(fight::SimFrame { resolved: rf.clone(), income: opts.realism.energy_per_s, weapon_channel })
+            Some(fight::SimFrame {
+                resolved: rf.clone(),
+                income: opts.realism.energy_per_s,
+                weapon_channel,
+                weapon_cast,
+            })
         }
         None => None,
     };
@@ -366,4 +381,11 @@ pub fn simulate_resolved(
     let ids: std::collections::BTreeSet<&'static str> = report.rules.used.iter().copied().chain(rules.ids()).collect();
     report.rules = wf_engine::rules::report_for(ids, &setup.build.assume);
     Ok(report)
+}
+
+/// Whether a weapon is the one an ability names ("Whipclaw" also covers
+/// "Whipclaw Prime").
+fn weapon_is_named(weapon: &str, named: &str) -> bool {
+    let (w, n) = (named.to_ascii_lowercase(), weapon.to_ascii_lowercase());
+    n == w || n.starts_with(&format!("{w} "))
 }

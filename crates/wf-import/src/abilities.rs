@@ -384,7 +384,9 @@ mod tests {
         assert_eq!(a.value("base damage bonus").unwrap().max(), 1.5);
         assert_eq!(a.value("ramp").unwrap().max(), 1.5);
         assert_eq!(a.value("minimum").unwrap().unit, "°");
-        assert_eq!(a.value("base damage").unwrap().ranks, vec![100.0, 115.0, 133.0, 150.0]);
+        assert_eq!(a.value("base damage bonus").unwrap().ranks, vec![100.0, 115.0, 133.0, 150.0]);
+        // An exact label wins over one that only contains it.
+        assert_eq!(a.value("base damage").unwrap().ranks, vec![50.0]);
     }
 }
 

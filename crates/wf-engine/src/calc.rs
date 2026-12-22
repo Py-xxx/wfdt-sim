@@ -71,6 +71,12 @@ struct Totals {
     headshot: f64,
     weak_point: f64,
     weak_point_crit: f64,
+    /// Flat crit chance on head and weak point hits (Covenant).
+    weak_point_crit_flat: f64,
+    /// Multiplies final crit and status chances (holograms); starts at 1.
+    chance_multiplier: f64,
+    /// Multiplies the crit multiplier (Electric Shield); starts at 1.
+    crit_damage_multiplier: f64,
     weapon_multipliers: Vec<(String, f64)>,
     vulnerabilities: Vec<Vulnerability>,
     extra_hits: Vec<(String, DamageType, f64)>,
@@ -136,7 +142,7 @@ impl Ctx<'_> {
 const CO_LISTED: [&str; 4] = ["Condition Overload", "Galvanized Aptitude", "Galvanized Shot", "Galvanized Savvy"];
 
 fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
-    let mut t = Totals::default();
+    let mut t = Totals { chance_multiplier: 1.0, crit_damage_multiplier: 1.0, ..Totals::default() };
     for m in mods {
         // A mod with several element stats places its last-listed one first.
         let elements = m.stats.iter().filter(|s| matches!(s.stat, Stat::Element(_))).count();
@@ -247,6 +253,13 @@ fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
                 ctx.rules.add("timing.fire_rate");
                 t.fire_rate += v
             }
+            BuffKind::ReloadSpeed => {
+                ctx.rules.add("timing.reload");
+                t.reload_speed += v
+            }
+            BuffKind::WeakPointCritChanceFlat => t.weak_point_crit_flat += v,
+            BuffKind::ChanceMultiplier => t.chance_multiplier *= v,
+            BuffKind::CritDamageMultiplier => t.crit_damage_multiplier *= 1.0 + v,
         }
         t.applied.push(Applied { source: label, stat: format!("{:?}", b.kind), value: v, condition: None });
     }
@@ -796,7 +809,9 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
     ctx.rules.add("crit.base_quantization");
     let cc_base = attack.crit_chance.as_ref().map(|v| v.value).unwrap_or(0.0);
     let weak_point_crit = if matches!(part, Part::Head | Part::WeakPoint) { t.weak_point_crit } else { 0.0 };
-    let mut crit_chance = cc_base * (1.0 + t.crit_chance + weak_point_crit) + t.crit_chance_flat;
+    let weak_point_flat = if matches!(part, Part::Head | Part::WeakPoint) { t.weak_point_crit_flat } else { 0.0 };
+    let mut crit_chance = (cc_base * (1.0 + t.crit_chance + weak_point_crit) + t.crit_chance_flat + weak_point_flat)
+        * t.chance_multiplier;
     let mut crit_flat = t.crit_damage_flat;
     if !aoe {
         if target.statuses.puncture > 0 {
@@ -809,7 +824,7 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
         }
     }
     let cm_base = quant::crit_multiplier(attack.crit_multiplier.as_ref().map(|v| v.value).unwrap_or(1.0));
-    let mut crit_multiplier = cm_base * (1.0 + t.crit_damage) + crit_flat;
+    let mut crit_multiplier = (cm_base * (1.0 + t.crit_damage) + crit_flat) * t.crit_damage_multiplier;
     if part == Part::Growth {
         // Crystallize: crit chance is set to 300%, ignoring every other
         // modifier; hitscan hits also get twice the critical damage.
@@ -829,7 +844,7 @@ pub fn calculate(weapon: &Weapon, attack: &Attack, mods: &[ResolvedMod], build: 
     // Status chance.
     ctx.rules.add("status.chance");
     let sc_base = attack.status_chance.as_ref().map(|v| v.value).unwrap_or(0.0);
-    let status_chance = sc_base * (1.0 + t.status_chance) + t.status_chance_flat;
+    let status_chance = (sc_base * (1.0 + t.status_chance) + t.status_chance_flat) * t.chance_multiplier;
     if target.statuses.tau > 0 {
         ctx.rules.add("status.tau");
     }

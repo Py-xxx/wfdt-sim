@@ -188,6 +188,9 @@ enum Cmd {
         ability: Option<String>,
         #[arg(long)]
         api: bool,
+        /// Validate every built-in script against its ability's stored data.
+        #[arg(long)]
+        check: bool,
     },
     /// Save a Rhai script for an ability as a draft and validate it.
     ScriptDraft {
@@ -785,9 +788,39 @@ fn main() -> Result<()> {
                 println!("  {} -> {} ({}): {}", sec, f.rule, f.term, f.line);
             }
         }
-        Cmd::Scripts { ability, api } => {
+        Cmd::Scripts { ability, api, check } => {
             if api {
                 println!("{}", wf_script::API);
+                return Ok(());
+            }
+            if check {
+                let all = store.abilities()?;
+                let mut bad = 0;
+                for (key, src) in wf_script::builtins() {
+                    if ability.as_deref().is_some_and(|a| wf_script::key(a) != key) {
+                        continue;
+                    }
+                    let Some(a) = all.iter().find(|a| wf_script::key(&a.name) == key) else {
+                        println!("{key:<20} no ability in the store");
+                        continue;
+                    };
+                    let v = wf_script::validate(src, a);
+                    if !v.ok {
+                        bad += 1;
+                    }
+                    println!("{key:<20} {}", if v.ok { "ok" } else { "FAILED" });
+                    for e in &v.errors {
+                        println!("    error: {e}");
+                    }
+                    if ability.is_some() {
+                        for (label, o) in &v.samples {
+                            println!("    {label}: {}", serde_json::to_string(o)?);
+                        }
+                    }
+                }
+                if bad > 0 {
+                    anyhow::bail!("{bad} built-in scripts failed");
+                }
                 return Ok(());
             }
             for sc in store.scripts(ability.as_deref())? {

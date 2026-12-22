@@ -175,6 +175,8 @@ pub struct SimFrame {
     /// The channelled cast that gives the weapon in use (Peacemaker for
     /// the Regulators): without it on, the player cannot fire.
     pub weapon_channel: Option<usize>,
+    /// The cast whose every attack is the weapon in use (Whipclaw).
+    pub weapon_cast: Option<usize>,
 }
 
 /// Seconds between energy checks while a channel drains.
@@ -304,6 +306,11 @@ enum EvKind {
         effect: usize,
         generation: u32,
     },
+    /// An infection deals its damage and grows (once a second).
+    Infect {
+        cast: usize,
+        generation: u32,
+    },
     End,
 }
 
@@ -391,6 +398,13 @@ struct Unit {
     rounds: u32,
     /// Where it is in its fire / hold cycle (`enemy.fire_share`).
     phase: f64,
+    /// Spores on it (0: not infected), from which cast, and whether it is
+    /// the infection's first host.
+    spores: u32,
+    spore_cast: usize,
+    spore_host: bool,
+    /// Who dealt its last damage.
+    last_src: Src,
 }
 
 #[derive(Debug, Clone)]
@@ -483,12 +497,17 @@ struct FrameState {
     /// Per cast: pulses of an older cast stop when it is recast.
     pulse_gen: Vec<u32>,
     pulses_left: Vec<Option<u32>>,
+    /// Per cast: hits its pulses have landed since the cast (Prism's ramp).
+    pulse_hits: Vec<u32>,
     /// Per cast: when its beam can fire again, for the player [0] and the
     /// companion [1] (one beam per ally, `ability.gem_companion_beam`).
     beam_ready: Vec<[f64; 2]>,
     /// Per cast, per defensive effect.
     def: Vec<Vec<DefState>>,
     def_gen: Vec<u32>,
+    /// Per cast: its infection (Spores), and its growing buffs.
+    infect: Vec<InfectState>,
+    grow: Vec<Vec<GrowState>>,
 }
 
 /// A defensive effect's state since its last cast.
@@ -499,6 +518,8 @@ struct DefState {
     dr: f64,
     dr_t: f64,
     charges: u32,
+    /// Hits it can still stop outright (Mesmer Skin).
+    blocks: u32,
 }
 
 /// The player's pools and timers during one run.
@@ -536,6 +557,8 @@ struct Key {
     marks: u64,
     strip: u64,
     precepts: u64,
+    /// Buffs the fight adds as it goes (growing buffs, holograms, Whipclaw).
+    extra: u64,
 }
 
 pub struct Run<'a> {
@@ -558,7 +581,7 @@ pub struct Run<'a> {
     fs: FrameState,
     /// The build with the frame's active buffs and a unit's marks, by
     /// (active casts, vulnerability marks).
-    builds: HashMap<(u64, u64, u64), Rc<Build>>,
+    builds: HashMap<(u64, u64, u64, u64), Rc<Build>>,
     me: Me,
     /// The companion's rounds left (None until its first attack).
     pet_mag: Option<f64>,
@@ -567,6 +590,13 @@ pub struct Run<'a> {
     precept_ready: Vec<f64>,
     precept_until: Vec<f64>,
     precept_covered: Vec<f64>,
+    /// Who the damage being dealt now comes from.
+    src: Src,
+    /// While a hologram's hit is worked out: its damage share.
+    clone_share: Option<f64>,
+    /// Whipclaw's combo (casts in a row) and when it was last cast.
+    whip_combo: u32,
+    whip_last: f64,
 }
 
 /// What a companion hit's damage depends on.
@@ -586,7 +616,9 @@ struct PetKey {
 /// Damage source name of Breach Surge-style sparks (sparks make no sparks).
 const SPARK: &str = "spark";
 
+mod powers;
 mod survive;
+use powers::{GrowState, InfectState, Src};
 
 fn falloff_factor(f: &Option<Falloff>, d: f64) -> f64 {
     match f {
@@ -657,6 +689,10 @@ impl<'a> Run<'a> {
             precept_ready: vec![0.0; s.companion.as_ref().map_or(0, |c| c.precepts.len())],
             precept_until: vec![0.0; s.companion.as_ref().map_or(0, |c| c.precepts.len())],
             precept_covered: vec![0.0; s.companion.as_ref().map_or(0, |c| c.precepts.len())],
+            src: Src::Weapon,
+            clone_share: None,
+            whip_combo: 0,
+            whip_last: f64::NEG_INFINITY,
         };
         if let Some(f) = &s.frame {
             let n = f.resolved.outcomes.len();
@@ -669,9 +705,12 @@ impl<'a> Run<'a> {
                 mult: 1.0,
                 pulse_gen: vec![0; n],
                 pulses_left: vec![None; n],
+                pulse_hits: vec![0; n],
                 beam_ready: vec![[0.0; 2]; n],
                 def: f.resolved.outcomes.iter().map(|o| vec![DefState::default(); o.defense.len()]).collect(),
                 def_gen: vec![0; n],
+                infect: vec![InfectState::default(); n],
+                grow: f.resolved.outcomes.iter().map(|o| vec![GrowState::default(); o.grows.len()]).collect(),
                 ..Default::default()
             };
         }
@@ -945,6 +984,7 @@ impl<'a> Run<'a> {
             marks: self.vuln_mask(u),
             strip: target.armor_strip.to_bits(),
             precepts: self.precept_mask(),
+            extra: self.extra_buffs().0,
         };
         if let Some(p) = self.cache.get(&key) {
             return p.clone();
@@ -977,7 +1017,8 @@ impl<'a> Run<'a> {
     /// The build as it stands for hits on `u`: the frame's active buffs and
     /// the vulnerability of the marks on `u`.
     fn build_for(&mut self, u: usize) -> Rc<Build> {
-        let key = (self.active_mask(), self.vuln_mask(u), self.precept_mask());
+        let (extra_key, extra) = self.extra_buffs();
+        let key = (self.active_mask(), self.vuln_mask(u), self.precept_mask(), extra_key);
         if let Some(b) = self.builds.get(&key) {
             return b.clone();
         }
@@ -1013,6 +1054,7 @@ impl<'a> Run<'a> {
                 }
             }
         }
+        b.buffs.extend(extra);
         let b = Rc::new(b);
         self.builds.insert(key, b.clone());
         b
@@ -1042,6 +1084,7 @@ impl<'a> Run<'a> {
         if !un.alive {
             return 0.0;
         }
+        un.last_src = self.src;
         let dealt;
         if un.dummy {
             dealt = l.health;
@@ -1093,6 +1136,8 @@ impl<'a> Run<'a> {
         if self.me.on {
             self.defense_kill();
         }
+        self.grow_on_kill(u);
+        self.infection_death(u);
         if part == Some(Part::Head) {
             self.fire_trigger(Trigger::HeadKill);
         }
@@ -1381,6 +1426,10 @@ impl<'a> Run<'a> {
             let source = if main { "direct".to_string() } else { p.attack_name.clone() };
             let outcome = self.hit(l.unit, &p, l.falloff, l.part, &source, main);
             self.after_hit(&outcome);
+            if main {
+                self.burst_on_hit(l.unit);
+                self.clone_hits(&l);
+            }
             self.beam(l.unit, 0);
             self.fire_trigger(Trigger::Hit);
             if l.part == Part::Head {
@@ -1504,7 +1553,9 @@ impl<'a> Run<'a> {
         let pellets = self.out.pellets;
         let before = self.out.total_damage;
         let source = format!("companion: {}", c.weapon.name);
+        self.src = Src::Companion;
         let o = self.hit(u, &p, 1.0, Part::Body, &source, false);
+        self.src = Src::Weapon;
         if let Some((i, _, strip, cooldown)) = special {
             self.rules.add(c.precepts[i].rule);
             self.precept_ready[i] = self.t + cooldown;
@@ -1659,8 +1710,21 @@ impl<'a> Run<'a> {
             return;
         }
 
+        // A weapon whose attacks are casts (Whipclaw) pays energy per attack.
+        let weapon_cast = self.weapon_cast();
+        if let Some((w, _)) = weapon_cast {
+            if !self.pay_weapon_cast(w) {
+                self.out.energy_wait += ENERGY_TICK;
+                self.push(t + ENERGY_TICK, EvKind::Player);
+                return;
+            }
+        }
+
         // Fire.
-        let (fire_delay, next) = self.intervals(&tm, fr);
+        let (fire_delay, mut next) = self.intervals(&tm, fr);
+        if let (Some((w, _)), Some(f)) = (weapon_cast, &self.s.frame) {
+            next = next.max(f.resolved.outcomes[w].cast_time);
+        }
         if incarnon_form {
             self.player.charges -= 1.0;
         } else if tm.magazine.is_some() {
@@ -1826,6 +1890,15 @@ impl<'a> Run<'a> {
                 targets.push((v, Part::Body, along));
             }
         }
+        // Whipclaw's explosion reaches everyone near its target.
+        if let Some((_, r)) = self.weapon_cast().filter(|(_, r)| *r > 0.0) {
+            for v in self.alive_units() {
+                let q = self.pos(v);
+                if v != tgt && dist(q, tp) <= r + HIT_RADIUS {
+                    targets.push((v, Part::Body, dist(q, (0.0, 0.0))));
+                }
+            }
+        }
         let name = self.s.templates[self.units[tgt].template].scaled.name.clone();
         self.trace(|| format!("fire at {name} ({d:.1} m)"));
         for (u, part, dd) in targets {
@@ -1886,6 +1959,10 @@ impl<'a> Run<'a> {
                     marks: Vec::new(),
                     rounds: tpl.gun.as_ref().and_then(|g| g.magazine).unwrap_or(0),
                     phase: 0.0,
+                    spores: 0,
+                    spore_cast: 0,
+                    spore_host: false,
+                    last_src: Src::Weapon,
                 });
                 if self.me.on && !dummy {
                     if let Some(g) = &tpl.gun {
@@ -2057,6 +2134,7 @@ impl<'a> Run<'a> {
                 EvKind::Companion => self.companion_step(),
                 EvKind::Precept(i) => self.precept_buff(i),
                 EvKind::Charge { cast, effect, generation } => self.charge(cast, effect, generation),
+                EvKind::Infect { cast, generation } => self.infect_tick(cast, generation),
                 EvKind::End => self.ended = true,
             }
         }
@@ -2193,6 +2271,10 @@ impl<'a> Run<'a> {
         }
         for i in 0..f.resolved.outcomes.len() {
             let o = &f.resolved.outcomes[i];
+            // A weapon cast goes off with each attack; an infection needs a host.
+            if o.weapon_attack.is_some() || !self.cast_has_target(i) {
+                continue;
+            }
             let mode = f.resolved.casts[i].mode;
             let on = self.fs.until[i] > t;
             let due = match mode {
@@ -2275,6 +2357,9 @@ impl<'a> Run<'a> {
         if let Some((x, d)) = o.energy_multiplier {
             self.fs.mult = x;
             self.fs.mult_until = t + d;
+        }
+        if !o.grows.is_empty() {
+            self.grow_start(i);
         }
         for (ei, e) in o.enemy.iter().enumerate() {
             self.enemy_effect(i, ei, e);
@@ -2380,7 +2465,12 @@ impl<'a> Run<'a> {
             return;
         }
         let l = self.defend(u, dt, damage);
+        let before = self.src;
+        if before == Src::Weapon {
+            self.src = Src::Ability;
+        }
         self.apply(u, &l, source);
+        self.src = before;
         if proc {
             self.ability_proc(u, dt, damage);
         }
@@ -2426,10 +2516,14 @@ impl<'a> Run<'a> {
             EnemyEffect::Pulse { every, count, .. } => {
                 self.fs.pulse_gen[i] += 1;
                 self.fs.pulses_left[i] = *count;
+                self.fs.pulse_hits[i] = 0;
                 let generation = self.fs.pulse_gen[i];
                 self.push(t + every, EvKind::Pulse { cast: i, effect: ei, generation });
             }
             EnemyEffect::Beam { .. } => self.fs.beam_ready[i] = [t; 2],
+            EnemyEffect::Infect(x) => self.infect_cast(i, x),
+            // Checked on each weapon hit while the cast is on.
+            EnemyEffect::Burst { .. } | EnemyEffect::Clones { .. } => {}
         }
     }
 
@@ -2443,6 +2537,10 @@ impl<'a> Run<'a> {
         match marks.iter_mut().find(|(c, _)| *c == i) {
             Some(e) => e.1 = e.1.max(until),
             None => marks.push((i, until)),
+        }
+        if m.armor_strip > 0.0 && self.units[u].sundered < m.armor_strip {
+            self.rules.add("ability.armor_strip");
+            self.units[u].sundered = m.armor_strip.min(1.0);
         }
         if m.immobilize && self.units[u].overguard <= 0.0 {
             let p = self.pos(u);
@@ -2460,7 +2558,8 @@ impl<'a> Run<'a> {
         if self.fs.pulse_gen[i] != generation || self.fs.until[i] <= self.t {
             return;
         }
-        let EnemyEffect::Pulse { hit, every, targets, radius, status_chance, .. } = &f.resolved.outcomes[i].enemy[ei]
+        let EnemyEffect::Pulse { hit, every, targets, radius, status_chance, infected_multiplier, ramp, .. } =
+            &f.resolved.outcomes[i].enemy[ei]
         else {
             return;
         };
@@ -2475,7 +2574,20 @@ impl<'a> Run<'a> {
         let hit_any = !near.is_empty();
         for (v, _) in near.into_iter().take(*targets as usize) {
             let proc = self.rng.chance(*status_chance);
-            self.ability_hit(v, &hit.damage_type, hit.damage, proc, &name);
+            let k = if *infected_multiplier > 0.0 && self.units[v].spores > 0 {
+                self.rules.add("ability.infected_multiplier");
+                *infected_multiplier
+            } else {
+                1.0
+            };
+            let k = if *ramp > 0.0 {
+                self.rules.add("ability.pulse_ramp");
+                self.fs.pulse_hits[i] += 1;
+                k * (1.0 + ramp * f64::from(self.fs.pulse_hits[i]))
+            } else {
+                k
+            };
+            self.ability_hit(v, &hit.damage_type, hit.damage * k, proc, &name);
             self.check_death(v, None);
         }
         if hit_any {
