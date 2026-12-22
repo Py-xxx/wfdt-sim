@@ -94,6 +94,15 @@ the optimizer fits them), with one hit, the Warframe's stats, casts and EHP, a J
 editor, and side-by-side comparison; **Results** replays a stored fight from its seed
 with distributions, DPS over time, uptimes, energy and ammo, and survival. ⌘K searches
 builds, mods, weapons, Warframes, enemies and rules, with a preview of each.
+**Mechanics** lists every rule with its status, wiki source (with revision), why it
+is assumed, the readings a test can tell apart, its tests and the runs that used it.
+**Tests** shows Simulacrum recipes and predictions and records what you saw; the
+engine judges the result and updates the rule. **Data** shows the data version, each
+source file and wiki page, patch notes read, out-of-date results and where the Public
+Export and the wiki disagree. **Settings** sets how you play (realism), the survival
+target and named scenarios. The MCP tools use these settings when a request leaves
+them out and list what they took under `from_settings`; a scenario can be given by
+its saved name.
 
 Pictures come from the wiki: its data modules name each item's file (`Icon` / `Image`),
 the app downloads it once into `data/art/` and serves it from disk after that.

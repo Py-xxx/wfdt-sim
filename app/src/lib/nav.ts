@@ -1,10 +1,10 @@
 // A tiny in-memory router: which screen, and what is selected on it.
 import { createContext, useContext } from "react";
 
-export type Screen = "jobs" | "builds" | "results";
+export type Screen = "jobs" | "builds" | "results" | "mechanics" | "tests" | "data" | "settings";
 export interface Route {
   screen: Screen;
-  /** Job id, build name or run id. */
+  /** Job id, build name, run id, rule id or test id. */
   id?: string | number;
 }
 

@@ -274,9 +274,11 @@ function Ranked({ sum }: { sum: Json }) {
           {sum.assumed?.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-1.5">
               {sum.assumed.map((a: string) => (
-                <Tag key={a} tone="assumed" className="normal-case">
-                  {a}
-                </Tag>
+                <button key={a} className="cursor-pointer" onClick={() => go({ screen: "mechanics", id: a })}>
+                  <Tag tone="assumed" className="normal-case">
+                    {a}
+                  </Tag>
+                </button>
               ))}
             </div>
           )}

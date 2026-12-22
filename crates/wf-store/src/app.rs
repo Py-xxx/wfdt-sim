@@ -357,6 +357,37 @@ impl Store {
         Ok(())
     }
 
+    // ---- settings -----------------------------------------------------------
+
+    /// One setting's JSON value.
+    pub fn setting(&self, key: &str) -> Result<Option<Value>> {
+        let v: Option<String> =
+            self.conn.query_row("SELECT value FROM settings WHERE key = ?1", params![key], |r| r.get(0)).optional()?;
+        Ok(v.map(|v| serde_json::from_str(&v)).transpose()?)
+    }
+
+    /// All settings: key -> (value, updated_at).
+    pub fn settings(&self) -> Result<Vec<(String, Value, String)>> {
+        let mut st = self.conn.prepare("SELECT key, value, updated_at FROM settings ORDER BY key")?;
+        let rows = st.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, json(Some(r.get(1)?))?.unwrap_or(Value::Null), r.get::<_, String>(2)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Sets a setting, or removes it with `None` (back to the built-in default).
+    pub fn set_setting(&self, key: &str, value: Option<&Value>) -> Result<()> {
+        match value {
+            Some(v) => self.conn.execute(
+                "INSERT INTO settings(key, value, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                params![key, v.to_string(), now()],
+            )?,
+            None => self.conn.execute("DELETE FROM settings WHERE key = ?1", params![key])?,
+        };
+        Ok(())
+    }
+
     pub fn create_test(&self, kind: &str, subject: &str, plan: &Value, data_version: Option<i64>) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO tests(kind, subject, plan, status, data_version, created_at) VALUES (?1, ?2, ?3, 'planned', ?4, ?5)",
@@ -604,6 +635,19 @@ mod tests {
         assert_eq!((hit.len(), hit[0].1.clone()), (1, vec!["dot.first_tick".to_string()]));
         assert!(s.add_patch_note(Some(1), "Update 41", "https://x", &json!([])).unwrap());
         assert!(!s.add_patch_note(Some(1), "Update 41", "https://x", &json!([])).unwrap());
+    }
+
+    #[test]
+    fn settings_round_trip() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.setting("realism").unwrap(), None);
+        s.set_setting("realism", Some(&json!("perfect"))).unwrap();
+        s.set_setting("realism", Some(&json!({"preset": "casual"}))).unwrap();
+        assert_eq!(s.setting("realism").unwrap(), Some(json!({"preset": "casual"})));
+        s.set_setting("survival_target", Some(&json!(0.9))).unwrap();
+        assert_eq!(s.settings().unwrap().len(), 2);
+        s.set_setting("realism", None).unwrap();
+        assert_eq!(s.setting("realism").unwrap(), None);
     }
 
     #[test]

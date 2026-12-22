@@ -1,7 +1,8 @@
 // Cmd/Ctrl+K: jump to a screen, a saved build, a rule or a game item. The
 // right pane previews whatever is highlighted.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { BookOpen, Boxes, Crosshair, ListChecks, Search } from "lucide-react";
+import { BookOpen, Boxes, Crosshair, Database, FlaskConical, ListChecks, Search, SlidersHorizontal } from "lucide-react";
+import type { Screen } from "@/lib/nav";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
 import { Command as CommandPrimitive } from "cmdk";
@@ -11,7 +12,7 @@ import { RuleBadge, Tag } from "@/components/bits";
 import { Pips, Polarity, Thumb, rarity } from "@/components/mods";
 
 type Entry =
-  | { key: string; type: "screen"; label: string; screen: "jobs" | "builds" | "results" }
+  | { key: string; type: "screen"; label: string; screen: Screen }
   | { key: string; type: "build"; name: string; weapon: string }
   | { key: string; type: "rule"; id: string; status: string; statement: string }
   | { key: string; type: "item"; kind: string; name: string; info: string; id: string };
@@ -26,7 +27,15 @@ const GROUPS: [string, (e: Entry) => boolean][] = [
   ["Enemies", (e) => e.type === "item" && e.kind === "enemy"],
   ["Rules", (e) => e.type === "rule"],
 ];
-const ICON = { jobs: ListChecks, builds: Boxes, results: Crosshair };
+const ICON: Record<Screen, typeof ListChecks> = {
+  jobs: ListChecks,
+  builds: Boxes,
+  results: Crosshair,
+  mechanics: BookOpen,
+  tests: FlaskConical,
+  data: Database,
+  settings: SlidersHorizontal,
+};
 
 export function Palette({ open, setOpen }: { open: boolean; setOpen: (v: boolean) => void }) {
   const { go } = useNav();
@@ -67,7 +76,15 @@ export function Palette({ open, setOpen }: { open: boolean; setOpen: (v: boolean
 
   const entries: Entry[] = useMemo(() => {
     const out: Entry[] = [];
-    for (const [label, screen] of [["Jobs", "jobs"], ["Builds", "builds"], ["Results", "results"]] as const) {
+    for (const [label, screen] of [
+      ["Jobs", "jobs"],
+      ["Builds", "builds"],
+      ["Results", "results"],
+      ["Mechanics", "mechanics"],
+      ["Tests", "tests"],
+      ["Data", "data"],
+      ["Settings", "settings"],
+    ] as const) {
       if (q && label.toLowerCase().includes(q.toLowerCase())) out.push({ key: `screen:${screen}`, type: "screen", label, screen });
     }
     for (const b of res.builds ?? []) out.push({ key: `build:${b.name}`, type: "build", ...b });
@@ -84,7 +101,8 @@ export function Palette({ open, setOpen }: { open: boolean; setOpen: (v: boolean
   const choose = (e: Entry) => {
     if (e.type === "screen") go({ screen: e.screen });
     else if (e.type === "build") go({ screen: "builds", id: e.name });
-    else return; // items and rules stay in the preview
+    else if (e.type === "rule") go({ screen: "mechanics", id: e.id });
+    else return; // items stay in the preview
     close();
   };
   const counts = (k: Entry["type"]) => entries.filter((e) => e.type === k).length;

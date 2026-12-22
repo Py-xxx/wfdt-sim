@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tools::{Out, SimArgs};
+use tools::{Defaults, Out, SimArgs};
 use wf_store::{JobStatus, Store};
 
 struct State {
@@ -273,9 +273,11 @@ struct EvaluateArgs {
     /// {"kind": "room"|"single_target"|"dummy", "level": 200, "steel_path": true,
     /// "enemies": [{"unit": "Heavy Gunner", "count": 15}], "duration": 120, "distance": 15, "spread": 5,
     /// "enemies_attack": true}. Enemies attack by default when the build has a "frame".
+    /// Or the name of a scenario the user saved in the app's Settings.
     scenario: Value,
     /// Player preset ("casual", "good", "perfect") or {"preset": "good", "accuracy": 0.9, ...};
-    /// incoming_hit_rate and enemy_fire_share set how much enemy fire lands.
+    /// incoming_hit_rate and enemy_fire_share set how much enemy fire lands. Omitted: the user's
+    /// setting from the app, else "good" (results list what came from settings in from_settings).
     #[serde(default)]
     realism: Option<Value>,
     #[serde(default = "d_runs")]
@@ -398,8 +400,11 @@ impl Server {
     #[tool(description = "Simulate a build in a scenario many times (median and 10-90% range): clear time or \
         time to kill, DPS, kills, uptime of triggered mods and arcanes. With a Warframe in the build, enemies \
         shoot back: survival chance, time to death, damage taken, shield gates. The run is saved for replay.")]
-    async fn evaluate_build(&self, Parameters(a): Parameters<EvaluateArgs>) -> Result<CallToolResult, ErrorData> {
+    async fn evaluate_build(&self, Parameters(mut a): Parameters<EvaluateArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(move |st, s| {
+            let mut d = Defaults::default();
+            d.realism(s, &mut a.realism);
+            d.scenario(s, &mut a.scenario)?;
             let args = SimArgs {
                 build: a.build,
                 scenario: a.scenario,
@@ -408,15 +413,18 @@ impl Server {
                 seed: a.seed,
                 trace: 0.0,
             };
-            tools::evaluate_build(&st.writer, s, &args, a.detail)
+            d.mark(tools::evaluate_build(&st.writer, s, &args, a.detail))
         })
         .await
     }
 
     #[tool(description = "One simulated fight logged event by event (shots, hits, procs, kills) for the first \
         seconds, to check what the simulator does.")]
-    async fn simulate_trace(&self, Parameters(a): Parameters<TraceArgs>) -> Result<CallToolResult, ErrorData> {
+    async fn simulate_trace(&self, Parameters(mut a): Parameters<TraceArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(move |_, s| {
+            let mut d = Defaults::default();
+            d.realism(s, &mut a.realism);
+            d.scenario(s, &mut a.scenario)?;
             let args = SimArgs {
                 build: a.build,
                 scenario: a.scenario,
@@ -425,21 +433,30 @@ impl Server {
                 seed: a.seed,
                 trace: a.seconds.unwrap_or(5.0).clamp(0.1, 60.0),
             };
-            tools::simulate_trace(s, &args)
+            d.mark(tools::simulate_trace(s, &args))
         })
         .await
     }
 
     #[tool(description = "Simulate several builds in the same scenario with the same seed and rank them \
         (with survival chance and time to death when the builds have a Warframe).")]
-    async fn compare_builds(&self, Parameters(a): Parameters<CompareArgs>) -> Result<CallToolResult, ErrorData> {
-        self.read(move |_, s| tools::compare_builds(s, &a.builds, &a.scenario, &a.realism, a.runs, a.seed)).await
+    async fn compare_builds(&self, Parameters(mut a): Parameters<CompareArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| {
+            let mut d = Defaults::default();
+            d.realism(s, &mut a.realism);
+            d.scenario(s, &mut a.scenario)?;
+            d.mark(tools::compare_builds(s, &a.builds, &a.scenario, &a.realism, a.runs, a.seed))
+        })
+        .await
     }
 
     #[tool(description = "What each mod and arcane of a build is worth in a scenario: the share of performance \
         kept without it (same seed), plus uptimes and average stacks.")]
-    async fn explain_build(&self, Parameters(a): Parameters<EvaluateArgs>) -> Result<CallToolResult, ErrorData> {
+    async fn explain_build(&self, Parameters(mut a): Parameters<EvaluateArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(move |_, s| {
+            let mut d = Defaults::default();
+            d.realism(s, &mut a.realism);
+            d.scenario(s, &mut a.scenario)?;
             let args = SimArgs {
                 build: a.build,
                 scenario: a.scenario,
@@ -448,14 +465,15 @@ impl Server {
                 seed: a.seed,
                 trace: 0.0,
             };
-            tools::explain_build(s, &args)
+            d.mark(tools::explain_build(s, &args))
         })
         .await
     }
 
     #[tool(description = "Start a build search as a job (usually 10-60 s): legal mod sets screened with the hit \
         calculator, the best simulated and ranked, the top analyzed. With a Warframe in the build, builds that \
-        keep the player alive in min_survival of runs (default 0.95; null turns it off) rank first. Returns a \
+        keep the player alive in min_survival of runs (default: the user's survival target set in the app, else \
+        0.95; null turns it off) rank first. Left-out realism and scenario names follow the user's settings. Returns a \
         job id for job_status/job_result.")]
     async fn optimize(&self, Parameters(a): Parameters<OptimizeArgs>) -> Result<CallToolResult, ErrorData> {
         let state = self.state.clone();
@@ -558,8 +576,16 @@ impl Server {
     #[tool(description = "How much a result depends on unconfirmed rules: reruns the build (same seed) with each \
         rule it used switched to its alternative readings and reports the change. With a scenario it measures the \
         simulated objective; without, one hit's damage per shot.")]
-    async fn sensitivity(&self, Parameters(a): Parameters<SensitivityArgs>) -> Result<CallToolResult, ErrorData> {
-        self.read(move |_, s| calib::sensitivity(s, &a.build, &a.scenario, &a.target, &a.realism, a.runs, a.seed)).await
+    async fn sensitivity(&self, Parameters(mut a): Parameters<SensitivityArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| {
+            let mut d = Defaults::default();
+            d.realism(s, &mut a.realism);
+            if let Some(sc) = &mut a.scenario {
+                d.scenario(s, sc)?;
+            }
+            d.mark(calib::sensitivity(s, &a.build, &a.scenario, &a.target, &a.realism, a.runs, a.seed))
+        })
+        .await
     }
 
     #[tool(description = "Plan a Simulacrum test. For a rule: a setup (built in, or the build and target given), \
@@ -696,9 +722,11 @@ impl ServerHandler for Server {
 
 // ---------------------------------------------------------------- jobs
 
-fn start_optimize(state: Arc<State>, request: Value) -> Out {
-    let req: wf_opt::OptimizeRequest = serde_json::from_value(request.clone()).map_err(|e| format!("request: {e}"))?;
+fn start_optimize(state: Arc<State>, mut request: Value) -> Out {
     let store = tools::open(&state.db)?;
+    let mut d = Defaults::default();
+    d.request(&store, &mut request)?;
+    let req: wf_opt::OptimizeRequest = serde_json::from_value(request.clone()).map_err(|e| format!("request: {e}"))?;
     // Fail fast on a bad build or scenario.
     wf_engine::resolve(&catalog::StoreCatalog::new(&store), &req.build)?;
     let dv = store.latest_data_version().ok().flatten().map(|d| d.id);
@@ -757,7 +785,7 @@ fn start_optimize(state: Arc<State>, request: Value) -> Out {
             m.remove(&id);
         }
     });
-    Ok(json!({"job": id, "status": "running", "poll": "job_status, then job_result"}))
+    d.mark(Ok(json!({"job": id, "status": "running", "poll": "job_status, then job_result"})))
 }
 
 fn replay(state: Arc<State>, run_id: i64) -> Out {

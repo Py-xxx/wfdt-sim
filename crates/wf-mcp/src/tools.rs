@@ -134,6 +134,73 @@ pub fn realism_arg(v: &Option<Value>) -> Result<Realism, String> {
     }
 }
 
+/// The user's settings (set in the desktop app), used when a request leaves
+/// a value out. Whatever a request gives itself wins. Results name what came
+/// from settings under `from_settings`.
+#[derive(Debug, Default)]
+pub struct Defaults(pub Vec<String>);
+
+impl Defaults {
+    /// Realism from settings when the request gives none.
+    pub fn realism(&mut self, store: &Store, r: &mut Option<Value>) {
+        if r.as_ref().is_none_or(Value::is_null) {
+            if let Ok(Some(v)) = store.setting("realism") {
+                *r = Some(v);
+                self.0.push("realism".into());
+            }
+        }
+    }
+
+    /// A scenario given by name: one saved in settings as `scenario:<name>`.
+    pub fn scenario(&mut self, store: &Store, sc: &mut Value) -> Result<(), String> {
+        if let Value::String(name) = sc {
+            let name = name.trim().to_string();
+            let v = store
+                .setting(&format!("scenario:{}", name.to_ascii_lowercase()))
+                .map_err(err)?
+                .ok_or_else(|| format!("no saved scenario {name:?} (the app's Settings screen saves them)"))?;
+            *sc = v;
+            self.0.push(format!("scenario {name}"));
+        }
+        Ok(())
+    }
+
+    /// An optimize request: realism, survival target and scenario names.
+    pub fn request(&mut self, store: &Store, req: &mut Value) -> Result<(), String> {
+        let Value::Object(m) = req else { return Ok(()) };
+        let mut r = m.get("realism").cloned();
+        self.realism(store, &mut r);
+        if let Some(r) = r {
+            m.insert("realism".into(), r);
+        }
+        if !m.contains_key("min_survival") {
+            if let Ok(Some(t)) = store.setting("survival_target") {
+                m.insert("min_survival".into(), t);
+                self.0.push("min_survival".into());
+            }
+        }
+        if let Some(sc) = m.get_mut("scenario") {
+            self.scenario(store, sc)?;
+        }
+        if let Some(Value::Array(also)) = m.get_mut("also") {
+            for sc in also {
+                self.scenario(store, sc)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds `from_settings` to a result when settings filled anything in.
+    pub fn mark(self, out: Out) -> Out {
+        out.map(|mut v| {
+            if !self.0.is_empty() {
+                v["from_settings"] = json!(self.0);
+            }
+            v
+        })
+    }
+}
+
 pub fn scenario_arg(v: &Value) -> Result<Scenario, String> {
     serde_json::from_value(v.clone()).map_err(|e| format!("scenario: {e}"))
 }
@@ -737,4 +804,41 @@ pub fn compact_opt(r: &Value) -> Value {
     }
     drop_keys(&mut v, &["scenario"]);
     tidy(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_fill_only_what_a_request_leaves_out() {
+        let s = Store::open_in_memory().unwrap();
+        let mut d = Defaults::default();
+        let mut r = None;
+        d.realism(&s, &mut r);
+        assert_eq!((r, d.0.len()), (None, 0), "no settings: built-in defaults");
+
+        s.set_setting("realism", Some(&json!("perfect"))).unwrap();
+        s.set_setting("survival_target", Some(&json!(0.8))).unwrap();
+        let room = json!({"kind": "room", "level": 200});
+        s.set_setting("scenario:l200 room", Some(&room)).unwrap();
+
+        let mut given = Some(json!("casual"));
+        Defaults::default().realism(&s, &mut given);
+        assert_eq!(given, Some(json!("casual")), "the request wins");
+
+        let mut req = json!({"build": {}, "scenario": "L200 Room", "min_survival": null});
+        let mut d = Defaults::default();
+        d.request(&s, &mut req).unwrap();
+        assert_eq!(req["realism"], json!("perfect"));
+        assert_eq!(req["scenario"], room);
+        assert_eq!(req["min_survival"], Value::Null, "an explicit null keeps the filter off");
+        let v = d.mark(Ok(json!({}))).unwrap();
+        assert_eq!(v["from_settings"], json!(["realism", "scenario L200 Room"]));
+
+        let mut req = json!({"scenario": {"kind": "dummy"}});
+        Defaults::default().request(&s, &mut req).unwrap();
+        assert_eq!(req["min_survival"], json!(0.8));
+        assert!(Defaults::default().scenario(&s, &mut json!("nope")).is_err());
+    }
 }

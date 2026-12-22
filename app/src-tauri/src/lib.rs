@@ -8,6 +8,7 @@ use wf_mcp::{frames, tools};
 use wf_store::Store;
 
 mod art;
+mod ledger;
 
 type Out = Result<Value, String>;
 
@@ -216,7 +217,14 @@ async fn compare(
     realism: Option<Value>,
     runs: Option<u32>,
 ) -> Out {
-    read(app, move |s, _| tools::compare_builds(s, &builds, &scenario, &realism, runs.unwrap_or(100), 1)).await
+    read(app, move |s, _| {
+        let (mut scenario, mut realism) = (scenario, realism);
+        let mut d = tools::Defaults::default();
+        d.realism(s, &mut realism);
+        d.scenario(s, &mut scenario)?;
+        d.mark(tools::compare_builds(s, &builds, &scenario, &realism, runs.unwrap_or(100), 1))
+    })
+    .await
 }
 
 /// The command palette: saved builds, rules and game items by name.
@@ -285,9 +293,121 @@ async fn preview(app: tauri::State<'_, App>, name: String) -> Out {
     read(app, move |s, _| art::preview(s, &name)).await
 }
 
+/// Runs `f` on a blocking thread with the database open for writing.
+async fn write<F>(app: tauri::State<'_, App>, f: F) -> Out
+where
+    F: FnOnce(&std::sync::Mutex<Store>, &Store, &Path) -> Out + Send + 'static,
+{
+    let db = app.db.clone();
+    tauri::async_runtime::spawn_blocking(move || ledger::write(&db, |w, s| f(w, s, &db)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn mechanics(app: tauri::State<'_, App>) -> Out {
+    read(app, |s, _| ledger::mechanics(s)).await
+}
+
+#[tauri::command]
+async fn mechanic(app: tauri::State<'_, App>, id: String) -> Out {
+    read(app, move |s, _| ledger::mechanic(s, &id)).await
+}
+
+/// Clears what tests and patch notes set on a rule.
+#[tauri::command]
+async fn reset_rule(app: tauri::State<'_, App>, id: String) -> Out {
+    write(app, move |w, s, _| wf_mcp::calib::reset_rule(w, s, &id)).await
+}
+
+#[tauri::command]
+async fn tests(app: tauri::State<'_, App>) -> Out {
+    read(app, |s, _| ledger::tests(s)).await
+}
+
+#[tauri::command]
+async fn test(app: tauri::State<'_, App>, id: i64) -> Out {
+    read(app, move |s, _| ledger::test(s, id)).await
+}
+
+/// Plans a Simulacrum test for a rule (built-in setup) or a build. Runs no fights.
+#[tauri::command]
+async fn plan_test(
+    app: tauri::State<'_, App>,
+    rule: Option<String>,
+    build: Option<Value>,
+    target: Option<Value>,
+) -> Out {
+    write(app, move |w, s, _| wf_mcp::calib::plan_test(w, s, rule, build, target, None)).await
+}
+
+/// Plans a test of the damage a Warframe build takes from an enemy.
+#[tauri::command]
+async fn plan_incoming_test(app: tauri::State<'_, App>, build: Value, enemy: String, level: Option<f64>) -> Out {
+    write(app, move |w, s, _| wf_mcp::calib::plan_incoming_test(w, s, &build, &enemy, level.unwrap_or(100.0), 3)).await
+}
+
+/// Records what was seen for a planned test; the engine judges it.
+#[tauri::command]
+async fn record_test(app: tauri::State<'_, App>, test: i64, observations: Value) -> Out {
+    write(app, move |w, s, _| wf_mcp::calib::record_test(w, s, test, observations)).await
+}
+
+#[tauri::command]
+async fn data(app: tauri::State<'_, App>) -> Out {
+    read(app, ledger::data).await
+}
+
+#[tauri::command]
+async fn conflicts(
+    app: tauri::State<'_, App>,
+    kind: Option<String>,
+    field: Option<String>,
+    limit: Option<usize>,
+) -> Out {
+    read(app, move |s, _| ledger::conflicts(s, kind, field, limit.unwrap_or(200).min(1000))).await
+}
+
+#[tauri::command]
+async fn settings(app: tauri::State<'_, App>) -> Out {
+    read(app, ledger::settings).await
+}
+
+/// Sets one setting (`realism`, `survival_target`, `scenario:<name>`); null resets it.
+#[tauri::command]
+async fn set_setting(app: tauri::State<'_, App>, key: String, value: Value) -> Out {
+    write(app, move |w, _, _| ledger::set_setting(&*w.lock().map_err(tools::err)?, &key, value)).await
+}
+
+#[tauri::command]
+async fn clear_art(app: tauri::State<'_, App>) -> Out {
+    let db = app.db.clone();
+    if let Ok(mut f) = app.failed.0.lock() {
+        f.clear();
+    }
+    tauri::async_runtime::spawn_blocking(move || ledger::clear_art(&db)).await.map_err(|e| e.to_string())?
+}
+
+/// Opens a wiki page (a rule's source) in the default browser.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://wiki.warframe.com/") {
+        return Err("only wiki.warframe.com links open from here".into());
+    }
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(&url).status();
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("explorer").arg(&url).status();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let r = std::process::Command::new("xdg-open").arg(&url).status();
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
 pub fn run() {
     let db = find_db();
-    // Rule statuses from recorded Simulacrum tests.
+    // Bring the schema up to date (settings), then load rule statuses from
+    // recorded Simulacrum tests.
+    let _ = Store::open(&db);
     if let Ok(s) = Store::open_read_only(&db) {
         let _ = wf_calib_overrides(&s);
     }
@@ -315,7 +435,21 @@ pub fn run() {
             search,
             art,
             mod_board,
-            preview
+            preview,
+            mechanics,
+            mechanic,
+            reset_rule,
+            tests,
+            test,
+            plan_test,
+            plan_incoming_test,
+            record_test,
+            data,
+            conflicts,
+            settings,
+            set_setting,
+            clear_art,
+            open_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");

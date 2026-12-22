@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Boxes, Crosshair, ListChecks, Search } from "lucide-react";
+import { BookOpen, Boxes, Crosshair, Database, FlaskConical, ListChecks, Search, SlidersHorizontal } from "lucide-react";
 import { Palette } from "@/components/palette";
 import { NavContext, type Route, type Screen } from "@/lib/nav";
 import { api, usePoll } from "@/lib/api";
@@ -7,11 +7,19 @@ import { cn } from "@/lib/utils";
 import { Jobs } from "@/screens/Jobs";
 import { Builds } from "@/screens/Builds";
 import { Results } from "@/screens/Results";
+import { Mechanics } from "@/screens/Mechanics";
+import { Tests } from "@/screens/Tests";
+import { Data } from "@/screens/Data";
+import { Settings } from "@/screens/Settings";
 
-const SCREENS: { screen: Screen; label: string; icon: typeof ListChecks }[] = [
+const SCREENS: { screen: Screen; label: string; icon: typeof ListChecks; gap?: boolean }[] = [
   { screen: "jobs", label: "Jobs", icon: ListChecks },
   { screen: "builds", label: "Builds", icon: Boxes },
   { screen: "results", label: "Results", icon: Crosshair },
+  { screen: "mechanics", label: "Mechanics", icon: BookOpen, gap: true },
+  { screen: "tests", label: "Tests", icon: FlaskConical },
+  { screen: "data", label: "Data", icon: Database },
+  { screen: "settings", label: "Settings", icon: SlidersHorizontal, gap: true },
 ];
 
 export default function App() {
@@ -23,6 +31,10 @@ export default function App() {
     jobs: s?.app?.running || undefined,
     builds: s?.app?.builds,
     results: s?.app?.runs,
+    mechanics: s?.rules_needing_recheck?.length || undefined,
+    tests: s?.tests?.planned || undefined,
+    data: undefined,
+    settings: undefined,
   };
 
   return (
@@ -47,6 +59,7 @@ export default function App() {
               return (
                 <button
                   key={x.screen}
+                  style={x.gap ? { marginTop: 14 } : undefined}
                   onClick={() => go({ screen: x.screen })}
                   className={cn(
                     "cap flex h-10 cursor-pointer items-center gap-2.5 border-l-2 px-2.5 text-[15px] font-semibold",
@@ -86,6 +99,10 @@ export default function App() {
           {route.screen === "jobs" && <Jobs />}
           {route.screen === "builds" && <Builds />}
           {route.screen === "results" && <Results />}
+          {route.screen === "mechanics" && <Mechanics />}
+          {route.screen === "tests" && <Tests />}
+          {route.screen === "data" && <Data />}
+          {route.screen === "settings" && <Settings />}
         </main>
       </div>
       <Palette open={palette} setOpen={setPalette} />

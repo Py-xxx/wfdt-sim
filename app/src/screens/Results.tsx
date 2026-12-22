@@ -463,16 +463,21 @@ function Assumptions({ r }: { r: Json }) {
   const assumed: Json[] = r.rules?.assumed ?? [];
   const notes: string[] = r.notes ?? [];
   const used = useMemo(() => (r.rules?.used ?? []).length, [r]);
+  const { go } = useNav();
   if (assumed.length === 0 && notes.length === 0) return null;
   return (
     <Section title={`Rules and notes · ${used} rules used, ${assumed.length} ass-umed`}>
       <div className="space-y-1.5">
         {assumed.map((a) => (
-          <div key={a.id} className="flex items-start gap-2">
+          <button
+            key={a.id}
+            onClick={() => go({ screen: "mechanics", id: a.id })}
+            className="flex w-full cursor-pointer items-start gap-2 text-left hover:text-heading"
+          >
             <RuleBadge status={a.status ?? "Assumed"} />
             <span className="font-mono text-[12px]">{a.id}</span>
             <span className="text-[12px] text-muted-foreground">{a.statement}</span>
-          </div>
+          </button>
         ))}
       </div>
       {notes.length > 0 && (

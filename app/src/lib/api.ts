@@ -64,6 +64,23 @@ export const api = {
   art: (name: string) => invoke<{ path: string; file: string; source: string } | null>("art", { name }),
   modBoard: (build: Json) => invoke<Json>("mod_board", { build }),
   preview: (name: string) => invoke<Json>("preview", { name }),
+  mechanics: () => invoke<Json>("mechanics"),
+  mechanic: (id: string) => invoke<Json>("mechanic", { id }),
+  resetRule: (id: string) => invoke<Json>("reset_rule", { id }),
+  tests: () => invoke<Json>("tests"),
+  test: (id: number) => invoke<Json>("test", { id }),
+  planTest: (rule: string | null, build: Json | null, target: Json | null = null) =>
+    invoke<Json>("plan_test", { rule, build, target }),
+  planIncomingTest: (build: Json, enemy: string, level: number) =>
+    invoke<Json>("plan_incoming_test", { build, enemy, level }),
+  recordTest: (test: number, observations: Json[]) => invoke<Json>("record_test", { test, observations }),
+  data: () => invoke<Json>("data"),
+  conflicts: (kind: string | null, field: string | null, limit = 200) =>
+    invoke<Json>("conflicts", { kind, field, limit }),
+  settings: () => invoke<Json>("settings"),
+  setSetting: (key: string, value: Json) => invoke<Json>("set_setting", { key, value }),
+  clearArt: () => invoke<Json>("clear_art"),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
 };
 
 // Pictures: one request per name for the whole session.
