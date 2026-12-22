@@ -3,10 +3,7 @@
 //! Usage: `wfsim-mcp [--db data/wfsim.db]` (or `WFSIM_DB`). Run `wfsim sync`
 //! first so the database has game data.
 
-mod calib;
-mod catalog;
-mod frames;
-mod tools;
+use wf_mcp::{calib, catalog, frames, tools};
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;

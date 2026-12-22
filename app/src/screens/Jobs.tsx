@@ -1,0 +1,275 @@
+// Jobs Claude started (optimizer searches): live progress, partial results
+// while running, the ranked builds when done.
+import { useEffect, useState } from "react";
+import { api, usePoll, type Json, type JobRow } from "@/lib/api";
+import { useNav } from "@/lib/nav";
+import { Bar, Empty, ErrorBox, JobBadge, PageHeader, Section, Stat } from "@/components/bits";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Progress } from "@/components/ui/progress";
+import { Button } from "@/components/ui/button";
+import { modName, num, objectiveLabel, objectiveValue, pct, secs, when } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+
+export function Jobs() {
+  const { route, go } = useNav();
+  const list = usePoll(() => api.jobs(200), 1500);
+  const jobs = list.data ?? [];
+  const selected = typeof route.id === "number" ? route.id : jobs[0]?.id;
+  const running = jobs.filter((j) => j.status === "running" || j.status === "queued").length;
+
+  return (
+    <div className="flex h-full flex-col">
+      <PageHeader title="Jobs">
+        <span className="text-muted-foreground">
+          {running > 0 ? `${running} running` : "Claude starts searches through MCP (optimize)"}
+        </span>
+      </PageHeader>
+      <div className="grid min-h-0 flex-1 grid-cols-[420px_1fr]">
+        <ScrollArea className="border-r">
+          <ErrorBox error={list.error} />
+          {jobs.length === 0 && !list.loading ? (
+            <Empty>No jobs yet. Ask Claude to optimize a build.</Empty>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-12">#</TableHead>
+                  <TableHead>Subject</TableHead>
+                  <TableHead className="w-24">Status</TableHead>
+                  <TableHead className="w-28">Progress</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {jobs.map((j) => (
+                  <JobLine key={j.id} j={j} active={j.id === selected} onClick={() => go({ screen: "jobs", id: j.id })} />
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </ScrollArea>
+        <div className="min-h-0">{selected != null ? <JobDetail id={selected} /> : <Empty>Select a job</Empty>}</div>
+      </div>
+    </div>
+  );
+}
+
+function JobLine({ j, active, onClick }: { j: JobRow; active: boolean; onClick: () => void }) {
+  return (
+    <TableRow onClick={onClick} className={cn("cursor-pointer", active && "bg-accent")}>
+      <TableCell className="num text-muted-foreground">{j.id}</TableCell>
+      <TableCell>
+        <div className="truncate font-medium">{j.subject ?? j.kind}</div>
+        <div className="text-[11px] text-muted-foreground">
+          {j.kind} · {when(j.created_at)}
+        </div>
+      </TableCell>
+      <TableCell>
+        <JobBadge status={j.status} />
+      </TableCell>
+      <TableCell>
+        <Bar value={j.progress} />
+        <div className="mt-1 truncate text-[11px] text-muted-foreground">{j.stage ?? ""}</div>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+function JobDetail({ id }: { id: number }) {
+  // Poll fast while it runs; once finished, the result doesn't change.
+  const [live, setLive] = useState(true);
+  const job = usePoll(() => api.job(id), live ? 1000 : 0, id);
+  const j = job.data;
+  useEffect(() => setLive(true), [id]);
+  useEffect(() => {
+    if (j && ["done", "failed", "cancelled", "interrupted"].includes(j.status)) setLive(false);
+  }, [j]);
+  if (job.error) return <ErrorBox error={job.error} />;
+  if (!j) return null;
+  const req = j.input ?? {};
+  const sum = j.summary;
+  return (
+    <ScrollArea className="h-full">
+      <div className="space-y-3 p-4">
+        <div className="flex items-center gap-3">
+          <h2 className="text-[15px] font-semibold">
+            Job {j.id}: {req.weapon ?? req.build?.weapon ?? j.kind}
+          </h2>
+          <JobBadge status={j.status} />
+          <span className="ml-auto text-muted-foreground">
+            started {when(j.started_at)} {j.finished_at && `· finished ${when(j.finished_at)}`}
+          </span>
+        </div>
+        {!["done", "failed", "cancelled", "interrupted"].includes(j.status) && (
+          <div className="space-y-1">
+            <Progress value={j.progress * 100} />
+            <div className="text-[12px] text-muted-foreground">
+              {j.stage ?? "queued"} · {pct(j.progress)}
+            </div>
+          </div>
+        )}
+        {j.status === "failed" ? (
+          <ErrorBox error={j.error} />
+        ) : (
+          j.error && j.error !== j.status && <p className="text-muted-foreground">{j.error}</p>
+        )}
+        <Section title="Request">
+          <Request req={req} />
+        </Section>
+        {sum ? <Ranked sum={sum} /> : j.partial ? <Partial partial={j.partial} /> : null}
+      </div>
+    </ScrollArea>
+  );
+}
+
+function Request({ req }: { req: Json }) {
+  const sc = req.scenario ?? {};
+  const enemies = (sc.enemies ?? []).map((e: Json) => `${e.count ?? 1}× ${e.unit}`).join(", ");
+  return (
+    <div className="grid grid-cols-4 gap-2">
+      <Stat label="Weapon" value={<span className="font-sans text-[14px]">{req.weapon ?? req.build?.weapon ?? "—"}</span>} />
+      <Stat
+        label="Scenario"
+        value={<span className="font-sans text-[14px]">{sc.kind ?? "—"}</span>}
+        sub={`level ${sc.level ?? "?"}${sc.steel_path ? " SP" : ""} · ${enemies}`}
+      />
+      <Stat label="Objective" value={<span className="font-sans text-[14px]">{objectiveLabel(req.objective) || "default"}</span>} />
+      <Stat
+        label="Survival filter"
+        value={req.min_survival === null ? "off" : pct(req.min_survival ?? 0.95)}
+        sub={req.build?.frame ? req.build.frame.warframe : "no Warframe: not used"}
+      />
+    </div>
+  );
+}
+
+/** While searching: the best mod sets so far. */
+function Partial({ partial }: { partial: Json }) {
+  if (!Array.isArray(partial)) {
+    return (
+      <Section title="So far">
+        <div className="num grid grid-cols-4 gap-2">
+          {Object.entries(partial).map(([k, v]) => (
+            <Stat key={k} label={k} value={typeof v === "number" ? num(v) : String(v)} />
+          ))}
+        </div>
+      </Section>
+    );
+  }
+  return (
+    <Section title={`Best so far (${partial.length})`}>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead className="w-10">#</TableHead>
+            <TableHead>Mods</TableHead>
+            <TableHead className="w-28 text-right">Screen value</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {partial.slice(0, 25).map((p: Json, i: number) => (
+            <TableRow key={i}>
+              <TableCell className="num text-muted-foreground">{i + 1}</TableCell>
+              <TableCell className="whitespace-normal">{(p.mods ?? []).map(modName).join(" · ")}</TableCell>
+              <TableCell className="num text-right">{num(p.value)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Section>
+  );
+}
+
+/** Done: the ranked builds with their simulated numbers. */
+function Ranked({ sum }: { sum: Json }) {
+  const { go } = useNav();
+  const builds: Json[] = sum.builds ?? [];
+  const obj = sum.objective;
+  const save = async (b: Json) => {
+    const name = window.prompt("Save this build as", `${sum.weapon} #${b.rank}`);
+    if (!name) return;
+    try {
+      await api.saveBuild(name, b.build, `optimizer rank ${b.rank}`);
+      toast.success(`Saved "${name}"`);
+      go({ screen: "builds", id: name });
+    } catch (e) {
+      toast.error(String(e));
+    }
+  };
+  return (
+    <>
+      <Section title={`Ranked builds · ${objectiveLabel(obj)}`} right={<SearchStats s={sum.search} />}>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-10">#</TableHead>
+              <TableHead>Mods</TableHead>
+              <TableHead className="w-32 text-right">{objectiveLabel(obj)}</TableHead>
+              <TableHead className="w-24 text-right">Sust. DPS</TableHead>
+              <TableHead className="w-20 text-right">Survival</TableHead>
+              <TableHead className="w-16" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {builds.map((b) => (
+              <TableRow key={b.rank}>
+                <TableCell className="num text-muted-foreground">{b.rank}</TableCell>
+                <TableCell className="whitespace-normal">
+                  <div>{(b.build?.mods ?? []).map(modName).join(" · ")}</div>
+                  {(b.elements?.length > 0 || b.build?.arcanes?.length > 0) && (
+                    <div className="text-[11px] text-muted-foreground">
+                      {b.elements?.join(" + ")}
+                      {b.build?.arcanes?.length > 0 && ` · ${b.build.arcanes.map(modName).join(", ")}`}
+                    </div>
+                  )}
+                </TableCell>
+                <TableCell className="num text-right">
+                  {objectiveValue(obj, b.value)}
+                  {b.range && (
+                    <div className="text-[11px] text-muted-foreground">
+                      {objectiveValue(obj, b.range[0])}–{objectiveValue(obj, b.range[1])}
+                    </div>
+                  )}
+                </TableCell>
+                <TableCell className="num text-right">{num(b.summary?.sustained_dps)}</TableCell>
+                <TableCell className="num text-right">
+                  {b.summary?.survival_chance == null ? "—" : pct(b.summary.survival_chance)}
+                  {b.summary?.time_to_death != null && (
+                    <div className="text-[11px] text-muted-foreground">dies {secs(b.summary.time_to_death)}</div>
+                  )}
+                </TableCell>
+                <TableCell>
+                  <Button size="sm" variant="ghost" onClick={() => save(b)}>
+                    Save
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Section>
+      {(sum.notes?.length > 0 || sum.assumed?.length > 0) && (
+        <Section title="Notes">
+          <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
+            {(sum.notes ?? []).map((n: string, i: number) => (
+              <li key={i}>{n}</li>
+            ))}
+          </ul>
+          {sum.assumed?.length > 0 && (
+            <div className="mt-2 font-mono text-[11px] text-amber-400/80">assumed: {sum.assumed.join(", ")}</div>
+          )}
+        </Section>
+      )}
+    </>
+  );
+}
+
+function SearchStats({ s }: { s?: Json }) {
+  if (!s) return null;
+  return (
+    <span className="num text-[11px] text-muted-foreground">
+      {s.screened} screened · {s.simulated} simulated × {s.runs_each} · {num(s.seconds)} s
+    </span>
+  );
+}

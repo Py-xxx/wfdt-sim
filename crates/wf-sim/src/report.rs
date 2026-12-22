@@ -87,6 +87,10 @@ pub struct SimReport {
     pub survival: Option<SurvivalReport>,
     /// Median damage per second of fight time.
     pub timeline: Vec<f64>,
+    /// Per-run distributions (clear time, time to kill, time to death,
+    /// DPS), for charts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub histograms: BTreeMap<String, Histogram>,
     /// The first seconds of run 0, event by event.
     pub trace: Vec<TraceLine>,
     /// Simulated direct damage per pellet (mean over all runs) next to the
@@ -166,6 +170,36 @@ pub struct PelletCheck {
     pub pellets: u64,
 }
 
+/// Counts of values in equal bins from `lo` to `hi`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Histogram {
+    pub lo: f64,
+    pub hi: f64,
+    pub counts: Vec<u32>,
+}
+
+impl Histogram {
+    pub const BINS: usize = 24;
+
+    pub fn of(values: &[f64]) -> Option<Histogram> {
+        let v: Vec<f64> = values.iter().copied().filter(|x| x.is_finite()).collect();
+        if v.is_empty() {
+            return None;
+        }
+        let lo = v.iter().copied().fold(f64::INFINITY, f64::min);
+        let mut hi = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if hi - lo < 1e-9 {
+            hi = lo + lo.abs().max(1.0) * 0.01;
+        }
+        let mut counts = vec![0u32; Self::BINS];
+        for x in v {
+            let i = (((x - lo) / (hi - lo)) * Self::BINS as f64) as usize;
+            counts[i.min(Self::BINS - 1)] += 1;
+        }
+        Some(Histogram { lo, hi, counts })
+    }
+}
+
 pub fn aggregate(
     runs: &[RunResult],
     head: (String, String, Scenario, Realism, u64, Vec<Scaled>),
@@ -189,6 +223,18 @@ pub fn aggregate(
     let len = runs.iter().map(|r| r.timeline.len()).max().unwrap_or(0);
     let timeline =
         (0..len).map(|i| Spread::of(runs.iter().map(|r| r.timeline.get(i).copied().unwrap_or(0.0))).median).collect();
+    let mut histograms = BTreeMap::new();
+    let mut hist = |k: String, v: &[f64]| {
+        if let Some(h) = Histogram::of(v) {
+            histograms.insert(k, h);
+        }
+    };
+    hist("clear_time".into(), &cleared);
+    for (k, v) in &ttk {
+        hist(format!("time_to_kill {k}"), v);
+    }
+    hist("sustained_dps".into(), &runs.iter().map(|r| r.sustained_dps).collect::<Vec<_>>());
+    hist("time_to_death".into(), &runs.iter().filter_map(|r| r.survival.as_ref()?.died_at).collect::<Vec<_>>());
     let dry: Vec<f64> = runs.iter().filter_map(|r| r.out_of_ammo_at).collect();
     let n = runs.len().max(1) as f64;
     let pellets: u64 = runs.iter().map(|r| r.direct_pellets).sum();
@@ -273,6 +319,7 @@ pub fn aggregate(
             .collect(),
         survival: None,
         timeline,
+        histograms,
         trace: runs.first().map(|r| r.trace.clone()).unwrap_or_default(),
         check: PelletCheck { simulated_mean: if pellets > 0 { direct / pellets as f64 } else { 0.0 }, pellets },
         notes,

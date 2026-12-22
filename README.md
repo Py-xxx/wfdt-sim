@@ -80,6 +80,24 @@ setting (`incoming_hit_rate`, `enemy_fire_share`) until measured.
 ./target/release/wfsim incoming-test build.json --enemy Lancer --level 100       # Simulacrum plan for incoming damage
 ```
 
+## Desktop app
+
+A Tauri 2 app (React, shadcn/ui) in `app/` shows what Claude runs: it reads the same
+SQLite file as the MCP server. **Jobs** follows optimizer searches live and lists the
+ranked builds; **Builds** shows saved builds with mods in slot order, one hit, the
+Warframe's stats, casts and EHP, edits or saves them, and compares several side by side;
+**Results** replays a stored fight from its seed with distributions, DPS over time,
+uptimes, energy and ammo, and survival. ⌘K searches builds, rules and game items.
+
+```bash
+cd app && npm install
+npx tauri dev                          # dev window with hot reload
+npx tauri build --bundles app          # wfsim.app in target/release/bundle/macos
+```
+
+The app finds the database through `WFSIM_DB`, then `data/wfsim.db` above the working
+folder, then the repository's copy.
+
 ## Calibration
 
 Rules are wiki-stated, assumed, measured or contradicted. Assumed rules with another
@@ -104,4 +122,4 @@ contradicted. `wfsim sync` reads new patch notes after importing a new game vers
 - `wf-sim`: event-by-event combat simulator. `wf-opt`: build optimizer.
 - `wf-calib`: sensitivity, Simulacrum test plans, verdicts, stale results, patch watcher.
 - `wf-script`: ability scripts (sandboxed Rhai), built-in scripts, validation.
-- `wf-cli` (`wfsim`) and `wf-mcp` (`wfsim-mcp`).
+- `wf-cli` (`wfsim`) and `wf-mcp` (`wfsim-mcp`; also a library the app calls). `app/src-tauri` (`wfsim-app`): the desktop app.

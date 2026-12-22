@@ -24,3 +24,8 @@ handoff.md
 .DS_Store
 .vscode/
 .idea/
+
+# Desktop app (front end)
+node_modules/
+/app/dist/
+/app/src-tauri/gen/

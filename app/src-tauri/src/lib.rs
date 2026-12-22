@@ -1,0 +1,276 @@
+//! The desktop app's engine side: Tauri commands over the same SQLite file
+//! and the same tool code as the MCP server (`wf_mcp`), so the app shows
+//! what Claude runs. The app may save builds; it does not start jobs.
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use wf_mcp::{frames, tools};
+use wf_store::Store;
+
+type Out = Result<Value, String>;
+
+struct App {
+    db: PathBuf,
+}
+
+/// `WFSIM_DB`, else `data/wfsim.db` in the working folder or a parent,
+/// else the repository's copy.
+fn find_db() -> PathBuf {
+    if let Ok(p) = std::env::var("WFSIM_DB") {
+        return PathBuf::from(p);
+    }
+    if let Ok(mut dir) = std::env::current_dir() {
+        loop {
+            let p = dir.join("data/wfsim.db");
+            if p.exists() {
+                return p;
+            }
+            if !dir.pop() {
+                break;
+            }
+        }
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/wfsim.db")
+}
+
+/// Runs `f` on a blocking thread with a read-only store.
+async fn read<F>(app: tauri::State<'_, App>, f: F) -> Out
+where
+    F: FnOnce(&Store, &Path) -> Out + Send + 'static,
+{
+    let db = app.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = tools::open(&db)?;
+        f(&store, &db)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn status(app: tauri::State<'_, App>) -> Out {
+    read(app, |s, db| {
+        let mut v = tools::data_status(s)?;
+        let jobs = s.jobs(500).map_err(tools::err)?;
+        let running = jobs.iter().filter(|j| !j.status.finished()).count();
+        v["db"] = json!(db.display().to_string());
+        v["app"] = json!({
+            "jobs": jobs.len(), "running": running,
+            "builds": s.saved_builds().map_err(tools::err)?.len(),
+            "runs": s.runs(None, 100_000).map_err(tools::err)?.len(),
+        });
+        Ok(v)
+    })
+    .await
+}
+
+/// Jobs, newest first, without their (large) inputs and results.
+#[tauri::command]
+async fn jobs(app: tauri::State<'_, App>, limit: Option<usize>) -> Out {
+    read(app, move |s, _| {
+        let list: Vec<Value> = s
+            .jobs(limit.unwrap_or(100))
+            .map_err(tools::err)?
+            .into_iter()
+            .map(|j| {
+                json!({
+                    "id": j.id, "kind": j.kind, "status": j.status.as_str(), "stage": j.stage,
+                    "progress": j.progress, "error": j.error, "created_at": j.created_at,
+                    "started_at": j.started_at, "finished_at": j.finished_at,
+                    "subject": j.input.get("weapon").or_else(|| j.input.pointer("/build/weapon")).cloned(),
+                    "has_result": j.result.is_some(),
+                })
+            })
+            .collect();
+        Ok(json!(list))
+    })
+    .await
+}
+
+/// One job: its input, live partial results and, when done, the ranked builds.
+#[tauri::command]
+async fn job(app: tauri::State<'_, App>, id: i64) -> Out {
+    read(app, move |s, _| {
+        let j = s.job(id).map_err(tools::err)?.ok_or_else(|| format!("no job {id}"))?;
+        let mut v = serde_json::to_value(&j).map_err(tools::err)?;
+        v["status"] = json!(j.status.as_str());
+        if let Some(r) = &j.result {
+            v["summary"] = tools::compact_opt(r);
+        }
+        Ok(v)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn builds(app: tauri::State<'_, App>) -> Out {
+    read(app, |s, _| serde_json::to_value(s.saved_builds().map_err(tools::err)?).map_err(tools::err)).await
+}
+
+/// What a build does: one hit, and for a Warframe its stats, casts and EHP.
+#[tauri::command]
+async fn build_detail(app: tauri::State<'_, App>, build: Value) -> Out {
+    read(app, move |s, _| {
+        let b = tools::build_arg(s, &build)?;
+        let bv = serde_json::to_value(&b).map_err(tools::err)?;
+        let mut v = json!({"build": bv});
+        v["hit"] = tools::compute_hit(s, &bv, &None, false).unwrap_or_else(|e| json!({"error": e}));
+        if b.frame.is_some() {
+            v["frame"] = frames::frame_stats(s, &bv).unwrap_or_else(|e| json!({"error": e}));
+            v["survival"] = frames::survival(s, &bv, None, 100.0).unwrap_or_else(|e| json!({"error": e}));
+        }
+        Ok(v)
+    })
+    .await
+}
+
+/// Saves (or overwrites) a build after checking that it resolves.
+#[tauri::command]
+async fn save_build(app: tauri::State<'_, App>, name: String, build: Value, notes: Option<String>) -> Out {
+    let db = app.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return Err("give the build a name".into());
+        }
+        let store = Store::open(&db).map_err(tools::err)?;
+        let b = tools::build_arg(&store, &build)?;
+        wf_engine::resolve(&wf_mcp::catalog::StoreCatalog::new(&store), &b)?;
+        let v = serde_json::to_value(&b).map_err(tools::err)?;
+        let saved = store.save_build(&name, &b.weapon, &v, notes.as_deref()).map_err(tools::err)?;
+        Ok(json!({"saved": saved.name}))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn runs(app: tauri::State<'_, App>, kind: Option<String>, limit: Option<usize>) -> Out {
+    read(app, move |s, _| {
+        let list: Vec<Value> = s
+            .runs(kind.as_deref(), limit.unwrap_or(200))
+            .map_err(tools::err)?
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "id": r.id, "kind": r.kind, "seed": r.seed, "created_at": r.created_at, "job_id": r.job_id,
+                    "summary": r.summary,
+                    "weapon": r.input.pointer("/build/weapon").or_else(|| r.input.get("weapon")).cloned(),
+                    "warframe": r.input.pointer("/build/frame/warframe").cloned(),
+                    "scenario": r.input.get("scenario").cloned(),
+                })
+            })
+            .collect();
+        Ok(json!(list))
+    })
+    .await
+}
+
+/// A stored run in full. Fights are replayed with their seed (same numbers
+/// unless data or rules changed since); optimizer runs show their job.
+#[tauri::command]
+async fn run_report(app: tauri::State<'_, App>, id: i64) -> Out {
+    read(app, move |s, _| {
+        let run = s.run(id).map_err(tools::err)?.ok_or_else(|| format!("no run {id}"))?;
+        let mut v = json!({"id": run.id, "kind": run.kind, "created_at": run.created_at, "summary": run.summary,
+            "input": run.input, "seed": run.seed});
+        match run.kind.as_str() {
+            "evaluate" => {
+                let i = &run.input;
+                let args = tools::SimArgs {
+                    build: i["build"].clone(),
+                    scenario: i["scenario"].clone(),
+                    realism: (!i["realism"].is_null()).then(|| i["realism"].clone()),
+                    runs: i["runs"].as_u64().unwrap_or(200) as u32,
+                    seed: run.seed.unwrap_or(1),
+                    trace: 0.0,
+                };
+                let (_, sc, r) = tools::run_sim(s, &args)?;
+                v["report"] = serde_json::to_value(&r).map_err(tools::err)?;
+                v["headline"] = tools::compact_report(&r, &sc)["headline"].clone();
+                let now_dv = s.latest_data_version().ok().flatten().map(|d| d.id);
+                v["data_changed"] = json!(run.data_version != now_dv);
+            }
+            _ => {
+                if let Some(jid) = run.job_id {
+                    if let Some(j) = s.job(jid).map_err(tools::err)? {
+                        v["job"] = j.result.as_ref().map(tools::compact_opt).unwrap_or(Value::Null);
+                    }
+                }
+            }
+        }
+        Ok(v)
+    })
+    .await
+}
+
+/// Simulates saved builds side by side with one seed.
+#[tauri::command]
+async fn compare(
+    app: tauri::State<'_, App>,
+    builds: Vec<Value>,
+    scenario: Value,
+    realism: Option<Value>,
+    runs: Option<u32>,
+) -> Out {
+    read(app, move |s, _| tools::compare_builds(s, &builds, &scenario, &realism, runs.unwrap_or(100), 1)).await
+}
+
+/// The command palette: saved builds, rules and game items by name.
+#[tauri::command]
+async fn search(app: tauri::State<'_, App>, query: String) -> Out {
+    read(app, move |s, _| {
+        let q = query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return Ok(json!({"builds": [], "rules": [], "items": []}));
+        }
+        let builds: Vec<Value> = s
+            .saved_builds()
+            .map_err(tools::err)?
+            .into_iter()
+            .filter(|b| b.name.to_ascii_lowercase().contains(&q) || b.weapon.to_ascii_lowercase().contains(&q))
+            .take(8)
+            .map(|b| json!({"name": b.name, "weapon": b.weapon}))
+            .collect();
+        let rules: Vec<Value> = wf_engine::rules::RULES
+            .iter()
+            .filter(|r| r.id.contains(&q) || r.statement.to_ascii_lowercase().contains(&q))
+            .take(8)
+            .map(|r| json!({"id": r.id, "status": wf_engine::rules::status(r.id), "statement": r.statement}))
+            .collect();
+        let items = tools::search_items(s, &q, None, 12)
+            .ok()
+            .and_then(|v| v.get("results").or_else(|| v.get("items")).cloned())
+            .unwrap_or(json!([]));
+        Ok(json!({"builds": builds, "rules": rules, "items": items}))
+    })
+    .await
+}
+
+pub fn run() {
+    let db = find_db();
+    // Rule statuses from recorded Simulacrum tests.
+    if let Ok(s) = Store::open_read_only(&db) {
+        let _ = wf_calib_overrides(&s);
+    }
+    tauri::Builder::default()
+        .manage(App { db })
+        .invoke_handler(tauri::generate_handler![
+            status,
+            jobs,
+            job,
+            builds,
+            build_detail,
+            save_build,
+            runs,
+            run_report,
+            compare,
+            search
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running the app");
+}
+
+fn wf_calib_overrides(s: &Store) -> Result<usize, String> {
+    wf_calib::load_overrides(s).map_err(tools::err)
+}

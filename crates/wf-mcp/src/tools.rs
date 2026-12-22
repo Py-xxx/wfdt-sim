@@ -551,7 +551,7 @@ fn objective_view(r: &SimReport, sc: &Scenario) -> Value {
 
 pub fn compact_report(r: &SimReport, sc: &Scenario) -> Value {
     let mut v = serde_json::to_value(r).unwrap_or_default();
-    drop_keys(&mut v, &["trace", "timeline", "scenario", "realism", "rules", "check"]);
+    drop_keys(&mut v, &["trace", "timeline", "histograms", "scenario", "realism", "rules", "check"]);
     if let Some(Value::Object(e)) = v.get_mut("enemies").and_then(|x| x.as_array_mut()).and_then(|a| a.first_mut()) {
         e.retain(|k, _| matches!(k.as_str(), "name" | "level" | "health" | "shield" | "armor" | "overguard"));
     }

@@ -1,0 +1,472 @@
+// Stored runs. A fight is replayed with its seed for the full report:
+// distributions, DPS over time, uptimes, energy and ammo, survival.
+import { useMemo } from "react";
+import { Area, AreaChart, Bar as RBar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { api, usePoll, type Json, type RunRow, type Spread } from "@/lib/api";
+import { useNav } from "@/lib/nav";
+import { Bar, Empty, ErrorBox, PageHeader, RuleBadge, Section, SpreadText, Stat } from "@/components/bits";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { num, objectiveLabel, objectiveValue, pct, secs, when } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+export function Results() {
+  const { route, go } = useNav();
+  const list = usePoll(() => api.runs(undefined, 300), 4000);
+  const runs = list.data ?? [];
+  const selected = typeof route.id === "number" ? route.id : runs[0]?.id;
+  return (
+    <div className="flex h-full flex-col">
+      <PageHeader title="Results">
+        <span className="text-muted-foreground">fights are replayed from their seed</span>
+      </PageHeader>
+      <div className="grid min-h-0 flex-1 grid-cols-[360px_1fr]">
+        <ScrollArea className="border-r">
+          <ErrorBox error={list.error} />
+          {runs.length === 0 && !list.loading && <Empty>No runs yet. Claude stores one per evaluate_build.</Empty>}
+          <ul>
+            {runs.map((r) => (
+              <RunLine key={r.id} r={r} active={r.id === selected} onClick={() => go({ screen: "results", id: r.id })} />
+            ))}
+          </ul>
+        </ScrollArea>
+        <div className="min-h-0">{selected != null ? <RunDetail key={selected} id={selected} /> : <Empty>Select a run</Empty>}</div>
+      </div>
+    </div>
+  );
+}
+
+function RunLine({ r, active, onClick }: { r: RunRow; active: boolean; onClick: () => void }) {
+  const s = r.summary ?? {};
+  const sc = r.scenario ?? {};
+  return (
+    <li onClick={onClick} className={cn("cursor-pointer border-b px-3 py-2 hover:bg-accent/60", active && "bg-accent")}>
+      <div className="flex items-baseline gap-2">
+        <span className="num text-[11px] text-muted-foreground">#{r.id}</span>
+        <span className="truncate font-medium">{r.weapon ?? r.kind}</span>
+        {r.warframe && <span className="truncate text-muted-foreground">· {r.warframe}</span>}
+        <span className="ml-auto text-[11px] text-muted-foreground">{when(r.created_at)}</span>
+      </div>
+      <div className="mt-0.5 flex items-baseline gap-2 text-[12px]">
+        <span className="text-muted-foreground">
+          {r.kind === "evaluate" ? `${sc.kind ?? ""} L${sc.level ?? "?"}${sc.steel_path ? " SP" : ""}` : r.kind}
+        </span>
+        {s.objective && (
+          <span className="num ml-auto">
+            {objectiveLabel(s.objective)} {objectiveValue(s.objective, s.median)}
+          </span>
+        )}
+        {s.survival_chance != null && (
+          <span className={cn("num", s.survival_chance < 0.95 ? "text-amber-400" : "text-emerald-400")}>
+            {pct(s.survival_chance)}
+          </span>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function RunDetail({ id }: { id: number }) {
+  const { go } = useNav();
+  const run = usePoll(() => api.runReport(id), 0, id);
+  if (run.loading)
+    return (
+      <div className="space-y-3 p-4">
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-24" />
+        <Skeleton className="h-56" />
+      </div>
+    );
+  if (run.error) return <div className="p-4"><ErrorBox error={run.error} /></div>;
+  const v = run.data;
+  if (!v.report) {
+    return (
+      <div className="space-y-3 p-4">
+        <h2 className="text-[15px] font-semibold">
+          Run {v.id} · {v.kind}
+        </h2>
+        <p className="text-muted-foreground">This run came from a job; its ranked builds are on the Jobs screen.</p>
+        {v.input?.weapon && <p>{v.input.weapon}</p>}
+        {v.job !== undefined && (
+          <Button variant="outline" size="sm" onClick={() => go({ screen: "jobs" })}>
+            Open Jobs
+          </Button>
+        )}
+      </div>
+    );
+  }
+  return <Report v={v} />;
+}
+
+function Report({ v }: { v: Json }) {
+  const r = v.report;
+  const h = v.headline ?? {};
+  const sc = r.scenario ?? {};
+  const s = r.survival;
+  const enemies = (sc.enemies ?? []).map((e: Json) => `${e.count}× ${e.unit}${e.eximus ? " Eximus" : ""}`).join(", ");
+  return (
+    <ScrollArea className="h-full">
+      <div className="space-y-3 p-4">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 className="text-[15px] font-semibold">
+            {r.weapon} <span className="font-normal text-muted-foreground">· {r.attack}</span>
+          </h2>
+          <span className="text-muted-foreground">
+            {sc.kind} · level {sc.level}
+            {sc.steel_path ? " Steel Path" : ""} · {enemies} · {r.runs} runs, seed {r.seed}
+          </span>
+          {v.data_changed && (
+            <span className="text-[12px] text-amber-400">game data changed since this run; numbers may differ</span>
+          )}
+        </div>
+        <div className="grid grid-cols-3 gap-2 xl:grid-cols-6">
+          <Stat
+            label={objectiveLabel(h.objective)}
+            value={objectiveValue(h.objective, h.median)}
+            sub={`${objectiveValue(h.objective, h.p10)} – ${objectiveValue(h.objective, h.p90)}`}
+            tone="text-primary"
+          />
+          <Stat label="Burst DPS" value={num(r.burst_dps.median)} sub={`${num(r.burst_dps.p10)} – ${num(r.burst_dps.p90)}`} />
+          <Stat
+            label="Sustained DPS"
+            value={num(r.sustained_dps.median)}
+            sub={`${num(r.sustained_dps.p10)} – ${num(r.sustained_dps.p90)}`}
+          />
+          <Stat label="Kills" value={num(r.kills.median)} sub={`${num(r.kills_per_minute.median)} / min`} />
+          {sc.kind !== "dummy" && (
+            <Stat
+              label="Cleared"
+              value={pct(r.cleared_share)}
+              sub={r.clear_time ? `in ${secs(r.clear_time.median)}` : `not in ${sc.duration} s`}
+            />
+          )}
+          {s && (
+            <Stat
+              label="Survival"
+              value={pct(s.survival_chance)}
+              sub={s.time_to_death ? `dies at ${secs(s.time_to_death.median)}` : "lived every run"}
+              tone={s.survival_chance < 0.95 ? "text-amber-400" : "text-emerald-400"}
+            />
+          )}
+        </div>
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <Timeline values={r.timeline ?? []} />
+          <Distributions histograms={r.histograms ?? {}} />
+        </div>
+        {s && <Survival s={s} />}
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <DamageSources sources={r.damage_by_source ?? {}} total={r.total_damage?.median ?? 0} />
+          <Uptimes uptime={r.buff_uptime ?? {}} stacks={r.buff_stacks ?? {}} />
+        </div>
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <Resources r={r} />
+          <Enemies r={r} />
+        </div>
+        <Assumptions r={r} />
+      </div>
+    </ScrollArea>
+  );
+}
+
+const dpsConfig = { dps: { label: "DPS (median)", color: "var(--chart-1)" } } satisfies ChartConfig;
+
+function Timeline({ values }: { values: number[] }) {
+  const data = values.map((dps, t) => ({ t, dps }));
+  return (
+    <Section title="Damage per second over the fight">
+      {data.length === 0 ? (
+        <Empty>No timeline</Empty>
+      ) : (
+        <ChartContainer config={dpsConfig} className="h-56 w-full">
+          <AreaChart data={data} margin={{ left: 4, right: 8, top: 4 }}>
+            <CartesianGrid vertical={false} />
+            <XAxis dataKey="t" tickLine={false} axisLine={false} tickFormatter={(t) => `${t}s`} minTickGap={24} />
+            <YAxis tickLine={false} axisLine={false} width={48} tickFormatter={(v) => num(v)} />
+            <ChartTooltip content={<ChartTooltipContent labelFormatter={(_, p) => `${p?.[0]?.payload?.t ?? ""} s`} />} />
+            <Area dataKey="dps" type="stepAfter" fill="var(--color-dps)" fillOpacity={0.25} stroke="var(--color-dps)" />
+          </AreaChart>
+        </ChartContainer>
+      )}
+    </Section>
+  );
+}
+
+const histConfig = { count: { label: "Runs", color: "var(--chart-2)" } } satisfies ChartConfig;
+
+function Distributions({ histograms }: { histograms: Record<string, Json> }) {
+  const keys = Object.keys(histograms);
+  const order = (k: string) => (k === "clear_time" ? 0 : k.startsWith("time_to_kill") ? 1 : k === "time_to_death" ? 2 : 3);
+  keys.sort((a, b) => order(a) - order(b));
+  return (
+    <Section title="Distributions across runs">
+      {keys.length === 0 ? (
+        <Empty>No distributions in this report</Empty>
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
+          {keys.slice(0, 4).map((k) => (
+            <Histo key={k} name={k} h={histograms[k]} />
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function Histo({ name, h }: { name: string; h: { lo: number; hi: number; counts: number[] } }) {
+  const step = (h.hi - h.lo) / h.counts.length;
+  const timeLike = !name.includes("dps");
+  const fmt = (x: number) => (timeLike ? secs(x) : num(x));
+  const data = h.counts.map((count, i) => ({ x: h.lo + step * (i + 0.5), count }));
+  const label = name.replace(/_/g, " ").replace("sustained dps", "sustained DPS");
+  return (
+    <div>
+      <div className="mb-1 truncate text-[11px] text-muted-foreground">{label}</div>
+      <ChartContainer config={histConfig} className="h-28 w-full">
+        <BarChart data={data} margin={{ left: 0, right: 0, top: 2, bottom: 0 }}>
+          <XAxis dataKey="x" tickLine={false} axisLine={false} tickFormatter={fmt} minTickGap={28} fontSize={10} />
+          <ChartTooltip content={<ChartTooltipContent labelFormatter={(_, p) => fmt(p?.[0]?.payload?.x ?? 0)} />} />
+          <RBar dataKey="count" fill="var(--color-count)" radius={1} />
+        </BarChart>
+      </ChartContainer>
+    </div>
+  );
+}
+
+function Survival({ s }: { s: Json }) {
+  const d = s.defense ?? {};
+  const attackers = Object.entries(s.attackers ?? {}) as [string, Json][];
+  return (
+    <Section title="Survival · enemies shoot back">
+      <div className="grid grid-cols-3 gap-2 xl:grid-cols-6">
+        <Stat label="EHP" value={num(s.ehp)} sub={`${num(d.health)} hp · ${num(d.shield)} sh · ${num(d.armor)} armor`} />
+        <Stat label="Damage taken" value={num(s.damage_taken.median)} sub={range(s.damage_taken)} />
+        <Stat label="Incoming DPS" value={num(s.incoming_dps.median)} sub={range(s.incoming_dps)} />
+        <Stat label="Lowest health" value={num(s.lowest_health.median)} sub={range(s.lowest_health)} />
+        <Stat
+          label="Hits taken"
+          value={num(s.hits_taken.median)}
+          sub={`${num(s.hits_blocked.median)} blocked · of ${num(s.enemy_attacks.median)} attacks`}
+        />
+        <Stat
+          label="Shield gates"
+          value={num(s.shield_gates.median)}
+          sub={s.disarmed?.median > 0 ? `${num(s.disarmed.median)} attacks disarmed` : undefined}
+        />
+      </div>
+      {attackers.length > 0 && (
+        <Table className="mt-3">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Attacker</TableHead>
+              <TableHead>Attack</TableHead>
+              <TableHead className="text-right">Per hit</TableHead>
+              <TableHead className="text-right">Every</TableHead>
+              <TableHead className="text-right">Magazine</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {attackers.map(([k, g]) => (
+              <TableRow key={k}>
+                <TableCell>{k}</TableCell>
+                <TableCell className="text-muted-foreground">
+                  {g.attack}
+                  {g.weapon && ` (${g.weapon})`}
+                  {g.melee && " · melee"}
+                </TableCell>
+                <TableCell className="num text-right">
+                  {num(g.other + g.toxin)}
+                  {g.pellets > 1 && ` ×${g.pellets}`}
+                </TableCell>
+                <TableCell className="num text-right">{secs(g.interval)}</TableCell>
+                <TableCell className="num text-right">
+                  {g.magazine ?? "—"} {g.magazine && <span className="text-muted-foreground">· {secs(g.reload)}</span>}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      <p className="mt-2 text-[11px] text-muted-foreground">
+        Enemy fire rates are borrowed from the player weapons and the share of fire that lands is a realism setting:
+        both are assumed until a Simulacrum incoming-damage test measures them.
+      </p>
+    </Section>
+  );
+}
+
+const range = (s: Spread) => `${num(s.p10)} – ${num(s.p90)}`;
+
+function DamageSources({ sources, total }: { sources: Record<string, Spread>; total: number }) {
+  const rows = Object.entries(sources).sort((a, b) => b[1].median - a[1].median);
+  return (
+    <Section title="Damage by source">
+      <Table>
+        <TableBody>
+          {rows.map(([k, sp]) => (
+            <TableRow key={k}>
+              <TableCell className="w-40">{k}</TableCell>
+              <TableCell>
+                <Bar value={total > 0 ? sp.median / total : 0} />
+              </TableCell>
+              <TableCell className="num w-36 text-right">
+                {num(sp.median)} <span className="text-muted-foreground">{total > 0 && pct(sp.median / total)}</span>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Section>
+  );
+}
+
+function Uptimes({ uptime, stacks }: { uptime: Record<string, Spread>; stacks: Record<string, Spread> }) {
+  const rows = Object.entries(uptime);
+  return (
+    <Section title="Uptime of triggered mods, arcanes and casts">
+      {rows.length === 0 ? (
+        <Empty>Nothing triggered</Empty>
+      ) : (
+        <Table>
+          <TableBody>
+            {rows.map(([k, sp]) => (
+              <TableRow key={k}>
+                <TableCell className="w-48">{k}</TableCell>
+                <TableCell>
+                  <Bar value={sp.median} />
+                </TableCell>
+                <TableCell className="num w-36 text-right">
+                  {pct(sp.median)}
+                  {stacks[k] && stacks[k].median !== sp.median && (
+                    <span className="text-muted-foreground"> · {num(stacks[k].median)} stacks</span>
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </Section>
+  );
+}
+
+function Resources({ r }: { r: Json }) {
+  const a = r.ammo ?? {};
+  const f = r.frame;
+  return (
+    <Section title="Energy and ammo">
+      <Table>
+        <TableBody>
+          <Line label="Accuracy" s={r.accuracy} fmt={pct} />
+          <Line label="Shots" s={a.shots} />
+          <Line label="Rounds used" s={a.rounds_used} />
+          <Line label="Rounds picked up" s={a.rounds_picked_up} />
+          <Line label="Reloads" s={a.reloads} />
+          {a.out_of_ammo_share > 0 && (
+            <TableRow>
+              <TableCell>Out of ammo</TableCell>
+              <TableCell className="num text-right text-amber-400">
+                {pct(a.out_of_ammo_share)} of runs{a.out_of_ammo_at && ` at ${secs(a.out_of_ammo_at.median)}`}
+              </TableCell>
+            </TableRow>
+          )}
+          {f && (
+            <>
+              <Line label="Energy spent" s={f.energy_spent} />
+              <Line label="Waiting on energy" s={f.energy_wait} fmt={secs} />
+              <Line label="Channel drops" s={f.channel_drops} />
+              {Object.entries(f.casts ?? {}).map(([k, s]) => (
+                <Line key={k} label={`Casts: ${k}`} s={s as Spread} />
+              ))}
+              {Object.entries(f.enemy_events ?? {}).map(([k, s]) => (
+                <Line key={k} label={k} s={s as Spread} />
+              ))}
+            </>
+          )}
+        </TableBody>
+      </Table>
+    </Section>
+  );
+}
+
+function Line({ label, s, fmt = num }: { label: string; s?: Spread; fmt?: (v: number) => string }) {
+  if (!s) return null;
+  return (
+    <TableRow>
+      <TableCell>{label}</TableCell>
+      <TableCell className="text-right">
+        <SpreadText s={s} fmt={fmt} />
+      </TableCell>
+    </TableRow>
+  );
+}
+
+function Enemies({ r }: { r: Json }) {
+  const ttk = r.time_to_kill ?? {};
+  return (
+    <Section title="Enemies">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Unit</TableHead>
+            <TableHead className="text-right">Health</TableHead>
+            <TableHead className="text-right">Shield</TableHead>
+            <TableHead className="text-right">Armor</TableHead>
+            <TableHead className="text-right">Time to kill</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {(r.enemies ?? []).map((e: Json) => (
+            <TableRow key={e.name + e.eximus}>
+              <TableCell>
+                {e.name}
+                <span className="ml-1 text-[11px] text-muted-foreground">
+                  {e.faction} L{e.level}
+                  {e.eximus && " Eximus"}
+                </span>
+              </TableCell>
+              <TableCell className="num text-right">{num(e.health)}</TableCell>
+              <TableCell className="num text-right">{num(e.shield)}</TableCell>
+              <TableCell className="num text-right">
+                {num(e.armor)}
+                {e.overguard > 0 && <div className="text-[11px] text-muted-foreground">{num(e.overguard)} OG</div>}
+              </TableCell>
+              <TableCell className="text-right">
+                <SpreadText s={ttk[e.name]} fmt={secs} />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Section>
+  );
+}
+
+function Assumptions({ r }: { r: Json }) {
+  const assumed: Json[] = r.rules?.assumed ?? [];
+  const notes: string[] = r.notes ?? [];
+  const used = useMemo(() => (r.rules?.used ?? []).length, [r]);
+  if (assumed.length === 0 && notes.length === 0) return null;
+  return (
+    <Section title={`Rules and notes · ${used} rules used, ${assumed.length} assumed`}>
+      <div className="space-y-1.5">
+        {assumed.map((a) => (
+          <div key={a.id} className="flex items-start gap-2">
+            <RuleBadge status={a.status ?? "Assumed"} />
+            <span className="font-mono text-[12px]">{a.id}</span>
+            <span className="text-[12px] text-muted-foreground">{a.statement}</span>
+          </div>
+        ))}
+      </div>
+      {notes.length > 0 && (
+        <ul className="mt-3 list-disc space-y-0.5 pl-4 text-[12px] text-muted-foreground">
+          {notes.map((n, i) => (
+            <li key={i}>{n}</li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
