@@ -62,15 +62,52 @@ pub fn shield_curves(faction: &str) -> Curves {
     }
 }
 
-fn faction_key(f: &str) -> &'static str {
+/// The page's faction group for a wiki faction name, and whether the page
+/// names it (others fall back to the Grineer curves).
+fn faction_group(f: &str) -> (&'static str, bool) {
     let f = f.to_ascii_lowercase();
-    for k in ["corpus", "infested", "anarchs", "corrupted", "murmur", "sentient", "unaffiliated", "techrot", "scaldra"]
-    {
+    for (k, group) in [
+        ("corpus", "corpus"),
+        ("infested", "infested"),
+        ("anarchs", "anarchs"),
+        ("corrupted", "corrupted"),
+        ("orokin", "corrupted"),
+        ("murmur", "murmur"),
+        ("sentient", "sentient"),
+        ("unaffiliated", "unaffiliated"),
+        ("techrot", "techrot"),
+        ("scaldra", "scaldra"),
+        ("grineer", "grineer"),
+    ] {
         if f.contains(k) {
-            return k;
+            return (group, true);
         }
     }
-    "grineer"
+    ("grineer", false)
+}
+
+fn faction_key(f: &str) -> &'static str {
+    faction_group(f).0
+}
+
+/// Whether the Enemy Level Scaling page names this faction's curves.
+pub fn faction_listed(f: &str) -> bool {
+    faction_group(f).1
+}
+
+/// Corpus, Grineer and Techrot damage curve: 1 + 0.015q^1.75 blended into
+/// 1 + 0.0075q^1.55 by smoothstep over q = 1..25.
+pub const DAMAGE_MODIFIED: Curves = curves(0.015, 1.75, 0.0075, 1.55, 1.0, 25.0);
+
+/// An enemy's attack damage multiplier at q = level − base level: the level
+/// curve times the faction multiplier (×2 Corpus, Grineer, Techrot; ×3
+/// Infested). Steel Path adds no multiplier of its own.
+pub fn damage_multiplier(faction: &str, q: f64) -> f64 {
+    match faction_key(faction) {
+        "corpus" | "grineer" | "techrot" if faction_listed(faction) => 2.0 * f64::from(DAMAGE_MODIFIED.multiplier(q)),
+        "infested" => 3.0 * (1.0 + 0.015 * q.max(0.0).powf(1.55)),
+        _ => 1.0 + 0.015 * q.max(0.0).powf(1.55),
+    }
 }
 
 /// Eximus base increase factor by level (shared by health and shields).
@@ -206,5 +243,21 @@ mod tests {
         assert_eq!(faction_key("Kuva Grineer"), "grineer");
         assert_eq!(faction_key("Corpus Amalgam"), "corpus");
         assert_eq!(faction_key("The Murmur"), "murmur");
+        assert_eq!(faction_key("Orokin"), "corrupted");
+        assert!(!faction_listed("Narmer"));
+    }
+
+    #[test]
+    fn damage_scaling() {
+        // Default curve: 1 + 0.015 × 99^1.55 at level 100 from base 1.
+        let want = 1.0 + 0.015 * 99f64.powf(1.55);
+        assert!((damage_multiplier("Sentient", 99.0) - want).abs() < 1e-9);
+        assert!((damage_multiplier("Infested", 99.0) - 3.0 * want).abs() < 1e-9);
+        // Grineer: ×2 on the blended curve; above q = 25 the upper curve alone.
+        let up = 1.0 + 0.0075 * 99f64.powf(1.55);
+        assert!((damage_multiplier("Grineer", 99.0) - 2.0 * up).abs() / up < 1e-5);
+        let low = 1.0 + 0.015;
+        assert!((damage_multiplier("Kuva Grineer", 1.0) - 2.0 * low).abs() < 1e-5);
+        assert_eq!(damage_multiplier("Corpus", 0.0), 2.0);
     }
 }

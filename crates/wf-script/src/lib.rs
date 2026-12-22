@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use wf_core::{Ability, DamageType, Scaling};
-use wf_engine::frame::{CastOutcome, EnemyEffect, FrameStats, SlotAbility, TimedBuff};
+use wf_engine::frame::{CastOutcome, Defense, EnemyEffect, FrameStats, SlotAbility, TimedBuff};
 use wf_engine::{rules, Buff};
 
 /// The script API, as given to script authors (and Claude).
@@ -28,6 +28,7 @@ Reading numbers (max rank; percentages come back as fractions, 50% -> 0.5):
   a.raw(label)    the same value, unscaled
   a.has(label)    whether such a value exists
   a.strength, a.duration, a.range, a.efficiency   the frame's stats (1.0 = 100%)
+  a.health, a.shield, a.armor                      the frame's modded health, shields, armor
   a.helminth      true when cast through the Helminth
 
 Saying what the cast does:
@@ -45,18 +46,31 @@ Saying what the cast does:
   a.variant                      the form the build asked for (cast plan "variant"), or ""
 
 What the cast does to enemies (maps; distances in metres from the player; types like "Heat"):
-  a.mark(#{seconds, radius, wave_start, wave_speed, vulnerability, immobilize, growth,
+  a.mark(#{seconds, radius, wave_start, wave_speed, vulnerability, immobilize, disarm, slow, growth,
            explosion: #{type, damage, radius, falloff, status_chance},
            sparks: #{chance, multiplier, type, crit_multiplier, cap, radius, status_chance}})
                                  marks enemies in range (a wave: reached at
                                  (distance - wave_start) / wave_speed s); vulnerability 1.0 = x2 damage;
                                  explosion when a marked enemy dies; sparks when it is damaged;
-                                 growth: hits on it crit at 300% (Crystallize)
+                                 growth: hits on it crit at 300% (Crystallize);
+                                 disarm: it cannot attack the player while marked (blind, held);
+                                 slow 0.5: it attacks half as often while marked
   a.strike(#{hits: [#{type, damage}], radius, procs})          damage once to enemies in range
   a.pulse(#{hit: #{type, damage}, every, targets, radius, seconds, count, status_chance})
                                  damage every `every` s to the nearest `targets` enemies in range
   a.beam(#{hits: [#{type, damage}], every, seconds, procs})    while on, each weapon hit sends
                                  these hits at the enemy hit (at most once per `every` s)
+What the cast does for the player (fractions: 0.8 = 80% less damage):
+  a.defense(#{seconds, damage_reduction, cap, charges, per_charge, charge_every, radius,
+              per_kill, decay, floor, ranged_only, overguard, overshield, invulnerable,
+              heal_per_s, health_bonus, armor_bonus})
+                                 on from the cast for `seconds` (default: as long as the cast's
+                                 other effects); reduction = damage_reduction + per_charge x
+                                 charges left, at most cap; one charge leaves every charge_every s
+                                 while an enemy is within radius (Null Star); per_kill adds and
+                                 decay (per s) removes reduction down to floor (Preserving Shell);
+                                 ranged_only: not against melee (Shatter Shield); overguard,
+                                 overshield, invulnerable (s) come once at the cast
   a.rule(id)                     the mechanics rule this behaviour rests on (see list_mechanics)
   a.note(text)                   something the script leaves out
 
@@ -67,7 +81,10 @@ Example (Roar):
   }
 "#;
 
-const BUILTIN: [(&str, &str); 14] = [
+const BUILTIN: [(&str, &str); 17] = [
+    ("preserving_shell", include_str!("../scripts/preserving_shell.rhai")),
+    ("shatter_shield", include_str!("../scripts/shatter_shield.rhai")),
+    ("iron_skin", include_str!("../scripts/iron_skin.rhai")),
     ("molecular_prime", include_str!("../scripts/molecular_prime.rhai")),
     ("null_star", include_str!("../scripts/null_star.rhai")),
     ("breach_surge", include_str!("../scripts/breach_surge.rhai")),
@@ -114,6 +131,7 @@ struct Out {
     energy_multiplier: Option<(f64, f64)>,
     placed: bool,
     enemy: Vec<EnemyEffect>,
+    defense: Vec<Defense>,
     rules: Vec<&'static str>,
     notes: Vec<String>,
 }
@@ -279,6 +297,51 @@ impl Cast {
         self.0.borrow_mut().out.enemy.push(e);
         Ok(())
     }
+
+    fn defense(&mut self, m: rhai::Map) -> R<()> {
+        let j = to_json(&Dynamic::from_map(m), "defense")?;
+        let d: Defense = serde_json::from_value(j).map_err(|x| format!("defense: {x}"))?;
+        let fraction = |what: &str, x: f64| -> R<()> {
+            if (0.0..=1.0).contains(&x) {
+                Ok(())
+            } else {
+                err(format!("defense: {what} is a fraction between 0 and 1 (0.5 = 50%), got {x}"))
+            }
+        };
+        // Strength can take a reduction past 100%; `cap` (at most 1) stops it.
+        fraction("floor", d.floor)?;
+        if let Some(c) = d.cap {
+            fraction("cap", c)?;
+        }
+        for (what, x) in [
+            ("damage_reduction", d.damage_reduction),
+            ("per_charge", d.per_charge),
+            ("per_kill", d.per_kill),
+            ("decay", d.decay),
+            ("charge_every", d.charge_every),
+            ("radius", d.radius),
+            ("overguard", d.overguard),
+            ("overshield", d.overshield),
+            ("invulnerable", d.invulnerable),
+            ("heal_per_s", d.heal_per_s),
+            ("health_bonus", d.health_bonus),
+            ("armor_bonus", d.armor_bonus),
+        ] {
+            if !(x.is_finite() && x >= 0.0) {
+                return err(format!("defense: {what} must be 0 or more, got {x}"));
+            }
+        }
+        if let Some(sec) = d.seconds {
+            if !(sec.is_finite() && sec > 0.0) {
+                return err(format!("defense: seconds must be above 0, got {sec}"));
+            }
+        }
+        if d.charge_every > 0.0 && d.radius <= 0.0 {
+            return err("defense: charge_every needs the radius enemies must be within".into());
+        }
+        self.0.borrow_mut().out.defense.push(d);
+        Ok(())
+    }
 }
 
 fn engine() -> Engine {
@@ -303,6 +366,10 @@ fn engine() -> Engine {
     e.register_get("range", |a: &mut Cast| a.0.borrow().stats.range);
     e.register_get("efficiency", |a: &mut Cast| a.0.borrow().stats.efficiency);
     e.register_get("helminth", |a: &mut Cast| a.0.borrow().helminth);
+    e.register_get("armor", |a: &mut Cast| a.0.borrow().stats.armor);
+    e.register_get("health", |a: &mut Cast| a.0.borrow().stats.health);
+    e.register_get("shield", |a: &mut Cast| a.0.borrow().stats.shield);
+    e.register_fn("defense", |a: &mut Cast, m: rhai::Map| a.defense(m));
     e.register_get("variant", |a: &mut Cast| a.0.borrow().variant.clone().unwrap_or_default());
     e.register_fn("placed", |a: &mut Cast| {
         a.0.borrow_mut().out.placed = true;
@@ -410,6 +477,9 @@ fn run(e: &Engine, ast: &AST, slot: &SlotAbility, stats: &FrameStats) -> Result<
         rules_used.push("ability.marks_at_cast");
         rules_used.push("ability.status");
     }
+    if !o.defense.is_empty() {
+        rules_used.push("ability.defense");
+    }
     Ok(CastOutcome {
         ability: match slot.variant.as_deref() {
             Some(v) if !v.is_empty() => format!("{} ({v})", a.name),
@@ -425,6 +495,7 @@ fn run(e: &Engine, ast: &AST, slot: &SlotAbility, stats: &FrameStats) -> Result<
         energy_multiplier: o.energy_multiplier,
         placed: o.placed,
         enemy: o.enemy.clone(),
+        defense: o.defense.clone(),
         rules: rules_used,
         notes,
     })

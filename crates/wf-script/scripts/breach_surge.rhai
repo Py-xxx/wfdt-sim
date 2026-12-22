@@ -3,10 +3,12 @@
 fn on_cast(a) {
     a.rule("ability.breach_surge");
     a.rule("ability.spark_chain");
+    a.rule("ability.disarm");
     a.refreshable();
     a.mark(#{
         seconds: a.value("blind duration"),
         radius: a.value("range"),
+        disarm: true,
         sparks: #{
             chance: a.raw("spark chance on hit"),
             multiplier: a.value("damage multiplier"),

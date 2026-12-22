@@ -53,6 +53,7 @@ pub fn frame_stats(store: &Store, build: &Value) -> Out {
                 "energy_multiplier": o.energy_multiplier,
                 "placed": o.placed,
                 "enemies": o.enemy,
+                "defense": o.defense,
             })
         })
         .collect();
@@ -64,6 +65,15 @@ pub fn frame_stats(store: &Store, build: &Value) -> Out {
         "notes": rf.notes,
         "rules": ids,
     });
+    Ok(envelope(store, v, &assumed, &[]))
+}
+
+/// A quick survivability check (see `wf_calib::survival`).
+pub fn survival(store: &Store, build: &Value, enemy: Option<&str>, level: f64) -> Out {
+    let b = build_arg(store, build)?;
+    let (v, ids) = wf_calib::survival::check(&StoreCatalog::new(store), &b, enemy, level)?;
+    let assumed: BTreeSet<String> =
+        ids.iter().filter(|id| wf_engine::rules::status(id).uncertain()).map(|s| s.to_string()).collect();
     Ok(envelope(store, v, &assumed, &[]))
 }
 

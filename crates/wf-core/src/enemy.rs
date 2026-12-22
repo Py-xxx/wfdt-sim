@@ -25,6 +25,9 @@ pub struct Enemy {
     /// Body part multipliers, e.g. `Head` ×3.
     pub body_multipliers: Vec<BodyMultiplier>,
     pub attacks: Vec<EnemyAttack>,
+    /// Weapon names from the wiki's `General.Weapons` (blank entries dropped).
+    #[serde(default)]
+    pub weapons: Vec<String>,
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 

@@ -57,6 +57,10 @@ pub struct Scenario {
     /// Whether enemies walk towards the player.
     #[serde(default = "yes")]
     pub moving: bool,
+    /// Whether enemies attack the player. Default: when the build has a
+    /// Warframe (its health, shields and armor are needed).
+    #[serde(default)]
+    pub enemies_attack: Option<bool>,
 }
 
 fn default_distance() -> f64 {
@@ -86,6 +90,7 @@ impl Scenario {
             wave_interval: None,
             waves: None,
             moving: false,
+            enemies_attack: None,
         }
     }
 
@@ -131,6 +136,22 @@ pub struct Realism {
     /// (`realism.growth_hits`).
     #[serde(default = "default_growth")]
     pub growth_hit_rate: f64,
+    /// Share of enemy shots and swings that hit the player
+    /// (`realism.incoming_hits`).
+    #[serde(default = "default_incoming")]
+    pub incoming_hit_rate: f64,
+    /// Share of the time each enemy is shooting at the player: line of
+    /// sight, cover, AI pauses (`enemy.fire_share`).
+    #[serde(default = "default_fire_share")]
+    pub enemy_fire_share: f64,
+}
+
+fn default_incoming() -> f64 {
+    0.3
+}
+
+fn default_fire_share() -> f64 {
+    0.4
 }
 
 fn default_growth() -> f64 {
@@ -155,6 +176,8 @@ impl Realism {
                 aiming: false,
                 energy_per_s: 1.5,
                 growth_hit_rate: 0.5,
+                incoming_hit_rate: 0.5,
+                enemy_fire_share: 0.6,
             },
             Preset::Good => Realism {
                 accuracy: 0.8,
@@ -167,6 +190,8 @@ impl Realism {
                 aiming: true,
                 energy_per_s: 3.0,
                 growth_hit_rate: 0.8,
+                incoming_hit_rate: 0.3,
+                enemy_fire_share: 0.4,
             },
             Preset::Perfect => Realism {
                 accuracy: 1.0,
@@ -179,6 +204,8 @@ impl Realism {
                 aiming: true,
                 energy_per_s: 1000.0,
                 growth_hit_rate: 1.0,
+                incoming_hit_rate: 0.15,
+                enemy_fire_share: 0.25,
             },
         }
     }

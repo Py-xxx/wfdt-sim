@@ -195,6 +195,8 @@ pub struct CastOutcome {
     pub placed: bool,
     /// What the cast does to enemies.
     pub enemy: Vec<EnemyEffect>,
+    /// What the cast does for the player's survival.
+    pub defense: Vec<Defense>,
     pub rules: Vec<&'static str>,
     pub notes: Vec<String>,
 }
@@ -273,6 +275,75 @@ pub struct Mark {
     /// Cannot move while marked (not while it has Overguard).
     #[serde(default)]
     pub immobilize: bool,
+    /// Cannot attack the player while marked (blinded, held: `ability.disarm`).
+    #[serde(default)]
+    pub disarm: bool,
+    /// Acts this much slower while marked (0.5 = attacks half as often).
+    #[serde(default)]
+    pub slow: f64,
+}
+
+/// What a cast does for the player's survival (`ability.defense`).
+/// Damage reductions are fractions (0.8 = 80% less damage).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Defense {
+    /// How long it lasts; absent: as long as the cast's other effects
+    /// (all fight when placed or channelled).
+    #[serde(default)]
+    pub seconds: Option<f64>,
+    /// Damage reduction at the cast, to shields and health.
+    #[serde(default)]
+    pub damage_reduction: f64,
+    /// Charges (Null Star particles), each adding `per_charge` reduction.
+    #[serde(default)]
+    pub charges: u32,
+    #[serde(default)]
+    pub per_charge: f64,
+    /// One charge leaves every `charge_every` s while an enemy is within
+    /// `radius` (0: charges never leave).
+    #[serde(default)]
+    pub charge_every: f64,
+    #[serde(default)]
+    pub radius: f64,
+    /// Reduction gained per kill (Preserving Shell).
+    #[serde(default)]
+    pub per_kill: f64,
+    /// Reduction lost per second, down to `floor`.
+    #[serde(default)]
+    pub decay: f64,
+    #[serde(default)]
+    pub floor: f64,
+    /// Most reduction this effect gives.
+    #[serde(default)]
+    pub cap: Option<f64>,
+    /// Only against ranged attacks (Shatter Shield).
+    #[serde(default)]
+    pub ranged_only: bool,
+    /// Granted once at the cast.
+    #[serde(default)]
+    pub overguard: f64,
+    #[serde(default)]
+    pub overshield: f64,
+    /// Seconds of invulnerability from the cast.
+    #[serde(default)]
+    pub invulnerable: f64,
+    /// Health restored per second while on.
+    #[serde(default)]
+    pub heal_per_s: f64,
+    /// Flat bonuses while on.
+    #[serde(default)]
+    pub health_bonus: f64,
+    #[serde(default)]
+    pub armor_bonus: f64,
+}
+
+impl Defense {
+    /// The reduction it gives with `charges` left and a current base.
+    pub fn reduction(&self, base: f64, charges: u32) -> f64 {
+        let dr = base + self.per_charge * f64::from(charges);
+        dr.clamp(0.0, self.cap.unwrap_or(1.0).min(1.0))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -339,7 +410,8 @@ impl CastOutcome {
             return f64::INFINITY;
         }
         let buffs = self.effects.iter().map(|e| e.duration);
-        buffs.chain(self.enemy.iter().map(EnemyEffect::lasts)).fold(0.0, f64::max)
+        let defense = self.defense.iter().map(|d| d.seconds.unwrap_or(0.0));
+        buffs.chain(self.enemy.iter().map(EnemyEffect::lasts)).chain(defense).fold(0.0, f64::max)
     }
 }
 

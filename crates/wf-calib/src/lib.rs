@@ -11,6 +11,7 @@ pub mod catalog;
 pub mod patches;
 pub mod plan;
 pub mod sensitivity;
+pub mod survival;
 pub mod verdict;
 
 use anyhow::{anyhow, bail, Context, Result};

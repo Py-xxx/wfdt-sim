@@ -17,7 +17,11 @@ fn on_cast(a) {
             status_chance: a.raw("Shock: Electricity status chance"),
         });
     } else if v == "Vitality" {
-        a.note("Vitality: health and healing only; nothing for the weapon");
+        a.rule("ability.vitality_mote");
+        a.defense(#{
+            health_bonus: a.value("Vitality: max health"),
+            heal_per_s: a.value("Vitality: /s heal over time"),
+        });
     } else {
         throw `Reservoirs has no variant ${v}; use Haste, Shock or Vitality`;
     }

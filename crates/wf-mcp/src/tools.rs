@@ -540,7 +540,13 @@ pub fn run_sim(store: &Store, a: &SimArgs) -> Result<(Build, Scenario, SimReport
 fn objective_view(r: &SimReport, sc: &Scenario) -> Value {
     let obj = Objective::default_for(sc.kind);
     let m = measure(obj, r, sc);
-    json!({"objective": obj, "median": m.median, "p10": m.p10, "p90": m.p90})
+    let mut v = json!({"objective": obj, "median": m.median, "p10": m.p10, "p90": m.p90});
+    if let Some(s) = &r.survival {
+        v["survival_chance"] = json!(s.survival_chance);
+        v["time_to_death"] = json!(s.time_to_death.map(|t| t.median));
+        v["ehp"] = json!(s.ehp.round());
+    }
+    v
 }
 
 pub fn compact_report(r: &SimReport, sc: &Scenario) -> Value {
@@ -634,6 +640,9 @@ pub fn compare_builds(
         rows.push(json!({
             "build": i + 1, "label": label, "objective": obj, "median": m.median, "p10": m.p10, "p90": m.p90,
             "burst_dps": r.burst_dps.median, "sustained_dps": r.sustained_dps.median, "cleared_share": r.cleared_share,
+            "survival_chance": r.survival.as_ref().map(|s| s.survival_chance),
+            "time_to_death": r.survival.as_ref().and_then(|s| s.time_to_death).map(|t| t.median),
+            "damage_taken": r.survival.as_ref().map(|s| s.damage_taken.median.round()),
         }));
         sc = Some(s);
     }
@@ -696,7 +705,9 @@ pub fn compact_opt(r: &Value) -> Value {
     if let Some(builds) = v.get_mut("builds").and_then(Value::as_array_mut) {
         for b in builds {
             if let Some(Value::Object(s)) = b.get_mut("summary") {
-                s.retain(|k, _| matches!(k.as_str(), "cleared_share" | "burst_dps" | "sustained_dps"));
+                s.retain(|k, _| {
+                    matches!(k.as_str(), "cleared_share" | "burst_dps" | "sustained_dps" | "survival_chance" | "time_to_death")
+                });
                 for x in s.values_mut() {
                     if let Some(m) = x.get("median").cloned() {
                         *x = m;

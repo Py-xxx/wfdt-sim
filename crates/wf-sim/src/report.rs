@@ -1,6 +1,6 @@
 //! Many runs summarised: median with the 10–90% range for every number.
 
-use crate::fight::{RunResult, TraceLine};
+use crate::fight::{Gun, PlayerDefense, RunResult, TraceLine};
 use crate::scaling::Scaled;
 use crate::scenario::{Realism, Scenario};
 use serde::Serialize;
@@ -82,6 +82,9 @@ pub struct SimReport {
     /// The Warframe's casts and energy, when the build has a frame.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<FrameReport>,
+    /// What enemies did to the player, when they attack.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub survival: Option<SurvivalReport>,
     /// Median damage per second of fight time.
     pub timeline: Vec<f64>,
     /// The first seconds of run 0, event by event.
@@ -105,6 +108,56 @@ pub struct FrameReport {
     /// explosions, beams, pulses.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub enemy_events: BTreeMap<String, Spread>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SurvivalReport {
+    /// Share of runs the player was alive at the end (cleared or timed out).
+    pub survival_chance: f64,
+    /// When the player died, over the runs that died.
+    pub time_to_death: Option<Spread>,
+    /// Health, shields and armor at the start, and effective hit points
+    /// against non-Toxin damage with no abilities up.
+    pub defense: PlayerDefense,
+    pub ehp: f64,
+    pub damage_taken: Spread,
+    /// Damage taken per second of fight.
+    pub incoming_dps: Spread,
+    pub health_lost: Spread,
+    pub lowest_health: Spread,
+    pub enemy_attacks: Spread,
+    pub hits_taken: Spread,
+    pub hits_blocked: Spread,
+    pub shield_gates: Spread,
+    /// Attacks stopped because the enemy was blinded or held.
+    pub disarmed: Spread,
+    /// How each enemy type attacks, at the scenario level.
+    pub attackers: BTreeMap<String, Gun>,
+}
+
+/// Survival over the runs, when enemies attacked.
+pub fn survival(runs: &[RunResult], defense: &PlayerDefense, attackers: BTreeMap<String, Gun>) -> SurvivalReport {
+    let sv: Vec<(&crate::fight::RunSurvival, f64)> =
+        runs.iter().filter_map(|r| r.survival.as_ref().map(|s| (s, r.end_time))).collect();
+    let n = sv.len().max(1) as f64;
+    let s = |f: &dyn Fn(&crate::fight::RunSurvival) -> f64| Spread::of(sv.iter().map(|(x, _)| f(x)));
+    let deaths: Vec<f64> = sv.iter().filter_map(|(x, _)| x.died_at).collect();
+    SurvivalReport {
+        survival_chance: 1.0 - deaths.len() as f64 / n,
+        time_to_death: (!deaths.is_empty()).then(|| Spread::of(deaths.iter().copied())),
+        ehp: wf_engine::defense::ehp(defense.health, defense.shield, defense.armor, 0.0),
+        defense: defense.clone(),
+        damage_taken: s(&|x| x.damage_taken),
+        incoming_dps: Spread::of(sv.iter().map(|(x, end)| if *end > 0.0 { x.damage_taken / end } else { 0.0 })),
+        health_lost: s(&|x| x.health_lost),
+        lowest_health: s(&|x| x.lowest_health),
+        enemy_attacks: s(&|x| f64::from(x.attacks)),
+        hits_taken: s(&|x| f64::from(x.hits)),
+        hits_blocked: s(&|x| f64::from(x.blocked)),
+        shield_gates: s(&|x| f64::from(x.gates)),
+        disarmed: s(&|x| f64::from(x.disarmed)),
+        attackers,
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -218,6 +271,7 @@ pub fn aggregate(
                 (k, sp)
             })
             .collect(),
+        survival: None,
         timeline,
         trace: runs.first().map(|r| r.trace.clone()).unwrap_or_default(),
         check: PelletCheck { simulated_mean: if pellets > 0 { direct / pellets as f64 } else { 0.0 }, pellets },

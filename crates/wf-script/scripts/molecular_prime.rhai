@@ -5,12 +5,18 @@ fn on_cast(a) {
     a.rule("ability.explosion_mods");
     let start = a.raw("starting wave radius");
     let speed = a.raw("wave speed");
+    let slow = a.value("slow/speed-up");
+    let cap = a.raw("slow/speed cap");
+    if slow > cap {
+        slow = cap;
+    }
     a.mark(#{
         seconds: a.value("prime duration"),
         radius: start + speed * a.value("wave duration"),
         wave_start: start,
         wave_speed: speed,
         vulnerability: a.raw("Damage Vulnerability"),
+        slow: slow,
         explosion: #{
             type: "Blast",
             damage: a.value("explosion Blast damage"),
@@ -19,5 +25,6 @@ fn on_cast(a) {
             status_chance: a.raw("Blast status chance"),
         },
     });
-    a.note("the slow or speed-up of enemy actions is not simulated");
+    a.rule("ability.slow");
+    a.note("the slow is applied to enemy attacks, not to their movement");
 }

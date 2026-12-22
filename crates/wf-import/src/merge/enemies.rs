@@ -11,7 +11,7 @@ use wf_store::SourceRecord;
 
 const K: EntityKind = EntityKind::Enemy;
 
-const GENERAL_USED: &[&str] = &["Name", "InternalName", "Faction", "Type"];
+const GENERAL_USED: &[&str] = &["Name", "InternalName", "Faction", "Type", "Weapons"];
 const STATS_USED: &[&str] =
     &["Health", "EximusHealth", "Shield", "Armor", "Overguard", "Affinity", "BaseLevel", "Multis", "Attacks"];
 
@@ -68,6 +68,7 @@ fn build(ctx: &mut Ctx, id: &ItemId, src: &SourceRef, w: &WikiEntry) -> Option<E
         affinity: num(st, "Affinity"),
         body_multipliers: strings(st, "Multis").iter().filter_map(|s| body_multiplier(s)).collect(),
         attacks: array(st, "Attacks").iter().filter_map(attack).collect(),
+        weapons: strings(g, "Weapons").into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
         extra,
     })
 }

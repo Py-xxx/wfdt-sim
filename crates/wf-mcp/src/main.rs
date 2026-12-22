@@ -174,6 +174,19 @@ struct FrameArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct SurvivalArgs {
+    /// A build with a "frame", or a saved build's name.
+    build: Value,
+    /// An enemy to check against (its damage per hit at `level`).
+    #[serde(default)]
+    enemy: Option<String>,
+    /// Enemy level, Steel Path's +100 included (Steel Path adds no damage
+    /// multiplier of its own). Default 100.
+    #[serde(default)]
+    level: Option<f64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct DraftScriptArgs {
     /// The ability the script implements.
     ability: String,
@@ -247,9 +260,11 @@ struct EvaluateArgs {
     /// Build JSON or a saved build's name (see compute_hit).
     build: Value,
     /// {"kind": "room"|"single_target"|"dummy", "level": 200, "steel_path": true,
-    /// "enemies": [{"unit": "Heavy Gunner", "count": 15}], "duration": 120, "distance": 15, "spread": 5}
+    /// "enemies": [{"unit": "Heavy Gunner", "count": 15}], "duration": 120, "distance": 15, "spread": 5,
+    /// "enemies_attack": true}. Enemies attack by default when the build has a "frame".
     scenario: Value,
-    /// Player preset ("casual", "good", "perfect") or {"preset": "good", "accuracy": 0.9, ...}.
+    /// Player preset ("casual", "good", "perfect") or {"preset": "good", "accuracy": 0.9, ...};
+    /// incoming_hit_rate and enemy_fire_share set how much enemy fire lands.
     #[serde(default)]
     realism: Option<Value>,
     #[serde(default = "d_runs")]
@@ -370,7 +385,8 @@ impl Server {
     }
 
     #[tool(description = "Simulate a build in a scenario many times (median and 10-90% range): clear time or \
-        time to kill, DPS, kills, uptime of triggered mods and arcanes. The run is saved for replay.")]
+        time to kill, DPS, kills, uptime of triggered mods and arcanes. With a Warframe in the build, enemies \
+        shoot back: survival chance, time to death, damage taken, shield gates. The run is saved for replay.")]
     async fn evaluate_build(&self, Parameters(a): Parameters<EvaluateArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(move |st, s| {
             let args = SimArgs {
@@ -403,7 +419,8 @@ impl Server {
         .await
     }
 
-    #[tool(description = "Simulate several builds in the same scenario with the same seed and rank them.")]
+    #[tool(description = "Simulate several builds in the same scenario with the same seed and rank them \
+        (with survival chance and time to death when the builds have a Warframe).")]
     async fn compare_builds(&self, Parameters(a): Parameters<CompareArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(move |_, s| tools::compare_builds(s, &a.builds, &a.scenario, &a.realism, a.runs, a.seed)).await
     }
@@ -426,7 +443,9 @@ impl Server {
     }
 
     #[tool(description = "Start a build search as a job (usually 10-60 s): legal mod sets screened with the hit \
-        calculator, the best simulated and ranked, the top analyzed. Returns a job id for job_status/job_result.")]
+        calculator, the best simulated and ranked, the top analyzed. With a Warframe in the build, builds that \
+        keep the player alive in min_survival of runs (default 0.95; null turns it off) rank first. Returns a \
+        job id for job_status/job_result.")]
     async fn optimize(&self, Parameters(a): Parameters<OptimizeArgs>) -> Result<CallToolResult, ErrorData> {
         let state = self.state.clone();
         let out = tokio::task::spawn_blocking(move || start_optimize(state, a.request))
@@ -583,6 +602,17 @@ impl Server {
         where each comes from, and what each planned cast does (cost, drain, cast time, buffs).")]
     async fn frame_stats(&self, Parameters(a): Parameters<FrameArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(move |_, s| frames::frame_stats(s, &a.build)).await
+    }
+
+    #[tool(description = "Quick survivability check without a fight: a Warframe build's health, shields, \
+        armor, effective HP (with and without its defensive casts up), shield gate and recharge; with an \
+        enemy and level, its damage per hit and hits to break shields and to kill. For survival in a fight \
+        (time to death, survival chance) use evaluate_build: enemies attack a build with a frame.")]
+    async fn survival(&self, Parameters(a): Parameters<SurvivalArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| {
+            frames::survival(s, &a.build, a.enemy.as_deref(), a.level.unwrap_or(100.0))
+        })
+        .await
     }
 
     #[tool(description = "Write a script for an ability that has none, or a better one. Saved as a draft and \

@@ -159,6 +159,18 @@ enum Cmd {
         /// Build as JSON (with "frame"), or a path to a JSON file
         build: String,
     },
+    /// Quick survivability check of a Warframe build (no fight): EHP with
+    /// and without its defensive casts, shield gate, and hits to go down.
+    Survival {
+        /// Build as JSON (with "frame"), or a path to a JSON file
+        build: String,
+        /// An enemy to check against.
+        #[arg(long)]
+        enemy: Option<String>,
+        /// Enemy level (Steel Path's +100 included).
+        #[arg(long, default_value_t = 100.0)]
+        level: f64,
+    },
 }
 
 fn print_opt(r: &wf_opt::OptimizeResult) {
@@ -714,11 +726,20 @@ fn main() -> Result<()> {
                 for e in &o.enemy {
                     println!("    enemies: {}", serde_json::to_string(e)?);
                 }
+                for d in &o.defense {
+                    println!("    defense: {}", serde_json::to_string(d)?);
+                }
             }
             for n in &rf.notes {
                 println!("  note: {n}");
             }
             println!("  rules: {}", rules.ids().collect::<Vec<_>>().join(", "));
+        }
+        Cmd::Survival { build, enemy, level } => {
+            let b: Build = json_arg(&build)?;
+            let (v, _) = wf_calib::survival::check(&StoreCatalog::new(&store), &b, enemy.as_deref(), level)
+                .map_err(anyhow::Error::msg)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
         }
         Cmd::Ability { name } => {
             let list = match store.ability(&name)? {
@@ -819,6 +840,41 @@ fn print_sim(r: &SimReport) {
         println!("waiting on energy {} s", spread(&f.energy_wait));
         for (k, v) in &f.enemy_events {
             println!("{k:<17} {}", spread(v));
+        }
+    }
+    if let Some(s) = &r.survival {
+        let d = &s.defense;
+        println!(
+            "survival          {}% of runs   (health {}, shield {}, armor {}, EHP {})",
+            num(s.survival_chance * 100.0),
+            num1(d.health),
+            num1(d.shield),
+            num1(d.armor),
+            num1(s.ehp)
+        );
+        if let Some(t) = &s.time_to_death {
+            println!("time to death (s) {}", spread(t));
+        }
+        println!("damage taken      {}", spread(&s.damage_taken));
+        println!("incoming DPS      {}", spread(&s.incoming_dps));
+        println!("lowest health     {}", spread(&s.lowest_health));
+        println!("enemy attacks     {}", spread(&s.enemy_attacks));
+        println!("hits taken        {}", spread(&s.hits_taken));
+        println!("  blocked         {}", spread(&s.hits_blocked));
+        println!("shield gates      {}", spread(&s.shield_gates));
+        if s.disarmed.median > 0.0 || s.disarmed.p90 > 0.0 {
+            println!("attacks disarmed  {}", spread(&s.disarmed));
+        }
+        for (k, g) in &s.attackers {
+            println!(
+                "  {k}: {} {} per hit x{} every {} s{}{}",
+                g.attack,
+                num1(g.other + g.toxin),
+                g.pellets,
+                num(g.interval),
+                g.weapon.as_ref().map(|w| format!(" ({w})")).unwrap_or_default(),
+                if g.melee { ", melee" } else { "" }
+            );
         }
     }
     if !r.timeline.is_empty() {

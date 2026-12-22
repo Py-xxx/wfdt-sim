@@ -178,7 +178,7 @@ fn merged_records_round_trip_through_sqlite() {
     for f in &merged.warframes {
         assert_eq!(store.warframe(&f.id).unwrap().as_ref(), Some(f), "{}", f.name);
     }
-    assert_eq!(merged.enemies.len(), 9);
+    assert_eq!(merged.enemies.len(), 23);
     for e in &merged.enemies {
         assert_eq!(store.enemy(&e.id).unwrap().as_ref(), Some(e), "{}", e.name);
     }
@@ -263,8 +263,14 @@ fn heavy_gunner() {
     assert_eq!(e.head_multiplier(), Some(3.0));
     let shot = &e.attacks[0];
     assert!((shot.damage[&DamageType::Impact] - 6.0).abs() < 1e-9);
+    assert_eq!(e.weapons, ["Gorgon", "Sheev"]);
     assert_eq!(store.enemies_in_faction("grineer").unwrap().len(), 9);
-    assert_eq!(store.counts().unwrap().enemies, 9);
+    assert_eq!(store.counts().unwrap().enemies, 23);
+    // Other factions come from their own modules; blank weapon names drop.
+    let charger = &store.enemies_named("Charger").unwrap()[0];
+    assert_eq!(charger.faction, "Infested");
+    assert!(charger.weapons.is_empty());
+    assert_eq!(charger.attacks[0].damage[&DamageType::Impact], 25.0);
 }
 
 // ---- known weapons ------------------------------------------------------------

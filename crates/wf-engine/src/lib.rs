@@ -6,6 +6,7 @@
 pub mod build;
 pub mod calc;
 pub mod condition;
+pub mod defense;
 pub mod elements;
 pub mod exalted;
 pub mod frame;

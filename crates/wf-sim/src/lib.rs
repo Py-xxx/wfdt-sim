@@ -18,15 +18,33 @@ pub use fight::{RunResult, TraceLine};
 pub use report::{SimReport, Spread};
 pub use scenario::{Preset, Realism, RealismInput, Scenario, ScenarioKind, Spawn};
 
-use fight::{Run, Setup, Template, TrackerSpec, Trigger};
+use fight::{Gun, PlayerDefense, Run, Setup, Template, TrackerSpec, Trigger};
 use rayon::prelude::*;
-use wf_core::{AttackForm, Enemy};
+use wf_core::{AttackForm, DamageType, Enemy, Weapon};
 use wf_engine::rules::RulesUsed;
 use wf_engine::{condition, resolve, Build, Catalog, Resolved};
 
 /// Looks up enemies by name.
 pub trait EnemyCatalog {
     fn enemies(&self, name: &str) -> Vec<Enemy>;
+    /// The weapon an enemy carries, by the name the enemy data gives
+    /// (for its fire rate, magazine and reload).
+    fn enemy_weapon(&self, _name: &str) -> Option<Weapon> {
+        None
+    }
+}
+
+/// An enemy in a scenario, with the weapon whose timing it fires at.
+#[derive(Debug, Clone)]
+pub struct Foe {
+    pub enemy: Enemy,
+    pub weapon: Option<Weapon>,
+}
+
+impl From<Enemy> for Foe {
+    fn from(enemy: Enemy) -> Foe {
+        Foe { enemy, weapon: None }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -62,7 +80,7 @@ pub fn simulate(
 }
 
 /// The scenario's enemies, one per spawn entry, with notes on ambiguous names.
-pub fn lookup_units(enemies: &dyn EnemyCatalog, scenario: &Scenario) -> Result<(Vec<Enemy>, Vec<String>), String> {
+pub fn lookup_units(enemies: &dyn EnemyCatalog, scenario: &Scenario) -> Result<(Vec<Foe>, Vec<String>), String> {
     let (mut units, mut notes) = (Vec::new(), Vec::new());
     for s in &scenario.enemies {
         let mut found = enemies.enemies(&s.unit);
@@ -72,9 +90,40 @@ pub fn lookup_units(enemies: &dyn EnemyCatalog, scenario: &Scenario) -> Result<(
         if found.len() > 1 {
             notes.push(format!("{} enemies named {:?}; using {}", found.len(), s.unit, found[0].id));
         }
-        units.push(found.remove(0));
+        let enemy = found.remove(0);
+        let weapon = enemy.weapons.iter().find_map(|w| enemies.enemy_weapon(w));
+        units.push(Foe { enemy, weapon });
     }
     Ok((units, notes))
+}
+
+/// The attack an enemy uses on the player, scaled to the scenario level.
+pub fn enemy_gun(foe: &Foe, level: f64, melee: bool) -> Option<Gun> {
+    let e = &foe.enemy;
+    let is_melee = |n: &str| n.to_ascii_lowercase().contains("melee");
+    let attack = if melee {
+        e.attacks.iter().find(|a| is_melee(&a.name)).or(e.attacks.first())
+    } else {
+        e.attacks.iter().find(|a| !is_melee(&a.name)).or(e.attacks.first())
+    }?;
+    let mult = scaling::damage_multiplier(&e.faction, level - e.base_level.value);
+    let toxin = attack.damage.get(&DamageType::Toxin).copied().unwrap_or(0.0) * mult;
+    let other = attack.damage.values().sum::<f64>() * mult - toxin;
+    if other + toxin <= 0.0 {
+        return None;
+    }
+    let pellets = attack.multishot.unwrap_or(1.0).round().max(1.0) as u32;
+    let melee = melee || is_melee(&attack.name);
+    let (interval, magazine, reload, weapon) = match (&foe.weapon, melee) {
+        (Some(w), false) => {
+            let rate = w.attacks.first().and_then(|a| a.fire_rate.as_ref()).map(|f| f.value).filter(|r| *r > 0.0);
+            let mag = w.magazine.as_ref().map(|m| m.value.round() as u32).filter(|m| *m > 0);
+            let reload = w.reload_time.as_ref().map(|r| r.value).unwrap_or(0.0);
+            (1.0 / rate.unwrap_or(1.0), mag, reload, Some(w.name.clone()))
+        }
+        _ => (1.0, None, 0.0, None),
+    };
+    Some(Gun { attack: attack.name.clone(), weapon, other, toxin, pellets, interval, magazine, reload, melee })
 }
 
 /// Simulates with the weapon, mods and enemies already looked up; `units`
@@ -82,7 +131,7 @@ pub fn lookup_units(enemies: &dyn EnemyCatalog, scenario: &Scenario) -> Result<(
 pub fn simulate_resolved(
     resolved: &Resolved,
     build: &Build,
-    units: &[Enemy],
+    units: &[Foe],
     scenario: &Scenario,
     opts: &SimOptions,
 ) -> Result<SimReport, String> {
@@ -95,13 +144,19 @@ pub fn simulate_resolved(
         .enemies
         .iter()
         .zip(units)
-        .map(|(s, e)| {
+        .map(|(s, foe)| {
+            let e = &foe.enemy;
             let kind = e.kind.as_deref().unwrap_or("").to_ascii_lowercase();
+            if !scaling::faction_listed(&e.faction) {
+                rules.add("enemy.faction_fallback");
+            }
+            let melee = kind.contains("melee");
             Template {
                 scaled: scaling::scale(e, scenario.level, s.eximus, scenario.steel_path, &mut rules),
-                melee: kind.contains("melee"),
+                melee,
                 boss: kind.contains("boss"),
                 count: s.count.max(1),
+                gun: enemy_gun(foe, scenario.level, melee),
             }
         })
         .collect();
@@ -214,6 +269,31 @@ pub fn simulate_resolved(
     };
     let build = &build;
 
+    // Enemies attack a player with a Warframe, unless the scenario says not.
+    let attack = scenario.enemies_attack.unwrap_or(resolved.frame.is_some());
+    let defense = match (&resolved.frame, attack) {
+        (Some(rf), true) if scenario.kind != ScenarioKind::Dummy => {
+            rules.add("enemy.attack_data");
+            for (t, foe) in templates.iter().zip(units) {
+                match &t.gun {
+                    None => notes.push(format!("{}: no attack in the enemy data; it does not attack", t.scaled.name)),
+                    Some(g) if !g.melee && g.weapon.is_none() => notes.push(format!(
+                        "{}: weapon {} not found; firing once a second",
+                        t.scaled.name,
+                        if foe.enemy.weapons.is_empty() { "not listed".to_string() } else { foe.enemy.weapons.join(", ") }
+                    )),
+                    _ => {}
+                }
+            }
+            notes.push("shield recharge mods and arcanes are not read; shields recharge at the base rate".into());
+            Some(PlayerDefense { health: rf.stats.health, shield: rf.stats.shield, armor: rf.stats.armor })
+        }
+        (None, true) if scenario.enemies_attack == Some(true) => {
+            return Err("enemies_attack needs a Warframe in the build (its health, shields and armor)".into());
+        }
+        _ => None,
+    };
+
     let setup = Setup {
         weapon,
         mods: resolved.mods.clone(),
@@ -228,6 +308,7 @@ pub fn simulate_resolved(
         peacemaker: wf_engine::exalted::scaling(&resolved.weapon) == wf_engine::exalted::StrengthScaling::Peacemaker,
         aiming_mods,
         frame,
+        defense,
     };
     let n = opts.runs.max(1);
     let results: Vec<RunResult> = (0..n)
@@ -245,10 +326,15 @@ pub fn simulate_resolved(
             scenario.clone(),
             opts.realism.clone(),
             opts.seed,
-            templates.into_iter().map(|t| t.scaled).collect(),
+            templates.iter().map(|t| t.scaled.clone()).collect(),
         ),
         notes,
     );
+    if let Some(d) = &setup.defense {
+        let attackers =
+            setup.templates.iter().filter_map(|t| t.gun.clone().map(|g| (t.scaled.name.clone(), g))).collect();
+        report.survival = Some(report::survival(&results, d, attackers));
+    }
     let ids: std::collections::BTreeSet<&'static str> = report.rules.used.iter().copied().chain(rules.ids()).collect();
     report.rules = wf_engine::rules::report_for(ids, &setup.build.assume);
     Ok(report)

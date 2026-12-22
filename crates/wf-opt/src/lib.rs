@@ -24,7 +24,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
-use wf_core::{Enemy, Mod, Stat};
+use wf_core::{Mod, Stat};
+use wf_sim::Foe;
 use wf_engine::calc::ResolvedMod;
 use wf_engine::resolve::{mod_slot, slot_mod_type};
 use wf_engine::rules::RulesUsed;
@@ -87,6 +88,10 @@ fn d100() -> u32 {
 fn d1() -> u64 {
     1
 }
+fn survive_95() -> Option<f64> {
+    Some(0.95)
+}
+
 fn yes() -> bool {
     true
 }
@@ -109,6 +114,11 @@ pub struct OptimizeRequest {
     pub objective: Option<Objective>,
     #[serde(default)]
     pub realism: Option<RealismInput>,
+    /// When enemies attack (the build has a Warframe): builds whose player
+    /// survives in fewer than this share of runs rank below every build
+    /// that makes it. Default 0.95; null or 0 turns the filter off.
+    #[serde(default = "survive_95")]
+    pub min_survival: Option<f64>,
     /// Mod names never to use.
     #[serde(default)]
     pub exclude: Vec<String>,
@@ -199,11 +209,18 @@ pub struct Summary {
     pub cleared_share: f64,
     pub kills: Spread,
     pub time_to_kill: BTreeMap<String, Spread>,
+    /// Share of runs the player survived, when enemies attack.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub survival_chance: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_to_death: Option<Spread>,
 }
 
 impl Summary {
     fn of(r: &SimReport) -> Summary {
         Summary {
+            survival_chance: r.survival.as_ref().map(|s| s.survival_chance),
+            time_to_death: r.survival.as_ref().and_then(|s| s.time_to_death),
             burst_dps: r.burst_dps,
             sustained_dps: r.sustained_dps,
             clear_time: r.clear_time,
@@ -308,7 +325,7 @@ struct Ctx<'a> {
     resolved_base: Resolved,
     base: Build,
     space: Space<'a>,
-    units: Vec<Enemy>,
+    units: Vec<Foe>,
     scenario: &'a Scenario,
     opts: SimOptions,
     obj: Objective,
@@ -316,7 +333,7 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn sim_mods(&self, mods: Vec<ResolvedMod>, mod_count: usize, units: &[Enemy], sc: &Scenario) -> Option<SimReport> {
+    fn sim_mods(&self, mods: Vec<ResolvedMod>, mod_count: usize, units: &[Foe], sc: &Scenario) -> Option<SimReport> {
         let r = Resolved { mods, mod_count, notes: vec![], ..self.resolved_base.clone() };
         simulate_resolved(&r, &self.base, units, sc, &self.opts).ok()
     }
@@ -384,8 +401,8 @@ pub fn optimize(
     let mut rules = RulesUsed::default();
     let spawn = &req.scenario.enemies[0];
     let scaled =
-        wf_sim::scaling::scale(&units[0], req.scenario.level, spawn.eximus, req.scenario.steel_path, &mut rules);
-    let kind = units[0].kind.as_deref().unwrap_or("").to_ascii_lowercase();
+        wf_sim::scaling::scale(&units[0].enemy, req.scenario.level, spawn.eximus, req.scenario.steel_path, &mut rules);
+    let kind = units[0].enemy.kind.as_deref().unwrap_or("").to_ascii_lowercase();
     let screener = screen::Screener {
         weapon: weapon.clone(),
         attack_index: base_resolved.attack_index,
@@ -585,6 +602,31 @@ pub fn optimize(
         return Err("cancelled".into());
     }
     simulated.sort_by(|a, b| a.4.key.total_cmp(&b.4.key));
+    // Survival filter: builds that keep the player alive often enough first.
+    let chance = |r: &SimReport| r.survival.as_ref().map(|s| s.survival_chance);
+    let min = req.min_survival.filter(|m| *m > 0.0);
+    let mut survival_note = None;
+    if let Some(min) = min {
+        if simulated.iter().any(|x| chance(&x.3).is_some()) {
+            let ok = |x: &(Cand, screen::Screen, Fit, SimReport, Measure)| chance(&x.3).unwrap_or(1.0) + 1e-9 >= min;
+            let passing = simulated.iter().filter(|x| ok(x)).count();
+            // Stable: within each group the objective order stays.
+            simulated.sort_by_key(|x| !ok(x));
+            if passing == 0 {
+                simulated.sort_by(|a, b| chance(&b.3).unwrap_or(0.0).total_cmp(&chance(&a.3).unwrap_or(0.0)));
+                survival_note = Some(format!(
+                    "no build kept the player alive in {:.0}% of runs; ranked by survival instead (set min_survival lower or null to rank by the objective)",
+                    min * 100.0
+                ));
+            } else {
+                survival_note = Some(format!(
+                    "{passing} of {} simulated builds kept the player alive in at least {:.0}% of runs; they rank first",
+                    simulated.len(),
+                    min * 100.0
+                ));
+            }
+        }
+    }
     let mod_names = |c: &Cand| c.mods.iter().map(|&i| pool[i].name.clone()).collect::<Vec<_>>();
     progress(Progress {
         stage: "analyzing",
@@ -640,6 +682,7 @@ pub fn optimize(
     builds.truncate(req.return_top.max(1));
     assumed.insert("opt.screening".into());
     assumed.insert("opt.polarity_slots".into());
+    notes.extend(survival_note);
     let mut search_notes =
         vec!["Capacity and Forma follow capacity.polarity with the weapon's innate polarities; mods are max rank."
             .to_string()];
@@ -668,7 +711,7 @@ pub fn optimize(
 }
 
 /// What each mod and arcane is worth, and the build in other scenarios.
-fn analyze(ctx: &Ctx, c: &Cand, with: Measure, also: &[Scenario], also_units: &[Vec<Enemy>]) -> Analysis {
+fn analyze(ctx: &Ctx, c: &Cand, with: Measure, also: &[Scenario], also_units: &[Vec<Foe>]) -> Analysis {
     let pool = ctx.space.pool;
     let used: Vec<usize> = c.used().collect();
     // (name, is arcane, build without a mod, or mods without an arcane)

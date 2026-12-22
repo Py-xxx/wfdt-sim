@@ -1,5 +1,6 @@
 // Null Star (Nova; Helminth). One particle attacks an enemy in range each
-// second until the particles run out.
+// second until the particles run out; each particle left gives damage
+// reduction.
 fn on_cast(a) {
     a.rule("ability.null_star");
     let n = a.value("particles").floor();
@@ -13,5 +14,12 @@ fn on_cast(a) {
         count: n,
         status_chance: a.raw("Blast status chance"),
     });
-    a.note("damage reduction per particle (defence) is not simulated");
+    a.rule("ability.null_star_defense");
+    a.defense(#{
+        charges: n,
+        per_charge: a.value("damage reduction per particle"),
+        cap: a.raw("damage reduction cap"),
+        charge_every: every,
+        radius: a.value("attack radius"),
+    });
 }

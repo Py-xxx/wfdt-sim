@@ -130,8 +130,8 @@ impl W {
 const NEUTRAL: &str = "Test";
 
 /// A test enemy of a neutral faction.
-fn enemy(name: &str, health: f64, armor: f64) -> Enemy {
-    Enemy {
+fn enemy(name: &str, health: f64, armor: f64) -> Foe {
+    Foe::from(Enemy {
         id: ItemId::new(format!("/Test/{name}")),
         name: name.into(),
         faction: NEUTRAL.into(),
@@ -145,8 +145,9 @@ fn enemy(name: &str, health: f64, armor: f64) -> Enemy {
         affinity: None,
         body_multipliers: vec![BodyMultiplier { part: "Head".into(), multiplier: 3.0 }],
         attacks: vec![],
+        weapons: vec![],
         extra: BTreeMap::new(),
-    }
+    })
 }
 
 /// Perfect aim, body shots only, no downtime.
@@ -162,6 +163,8 @@ fn steady(manual_reload: bool) -> Realism {
         aiming: false,
         energy_per_s: 0.0,
         growth_hit_rate: 0.0,
+        incoming_hit_rate: 1.0,
+        enemy_fire_share: 1.0,
     }
 }
 
@@ -177,7 +180,7 @@ fn dummy(duration: f64) -> Scenario {
     Scenario::dummy("Dummy", 1.0, duration)
 }
 
-fn run(w: &W, sc: &Scenario, units: &[Enemy], realism: Realism, runs: u32) -> SimReport {
+fn run(w: &W, sc: &Scenario, units: &[Foe], realism: Realism, runs: u32) -> SimReport {
     simulate_resolved(&w.resolved(&[]), &build(), units, sc, &opts(runs, realism)).unwrap()
 }
 
@@ -305,6 +308,7 @@ fn pair_room() -> Scenario {
         enemies: vec![Spawn { unit: "Tank".into(), count: 2, eximus: false }],
         spread: 0.0,
         moving: false,
+        enemies_attack: None,
         duration: 10.0,
         ..Scenario::single("Tank", 1.0)
     }
@@ -477,6 +481,7 @@ fn on_kill_stacks_are_driven_by_kills() {
         enemies: vec![Spawn { unit: "Grunt".into(), count: 10, eximus: false }],
         spread: 2.0,
         moving: false,
+        enemies_attack: None,
         duration: 30.0,
         ..Scenario::single("Grunt", 1.0)
     };
@@ -635,7 +640,7 @@ fn on_secondary(mut r: Resolved) -> Resolved {
     r
 }
 
-fn sim_with(res: &Resolved, b: &Build, sc: &Scenario, units: &[Enemy]) -> SimReport {
+fn sim_with(res: &Resolved, b: &Build, sc: &Scenario, units: &[Foe]) -> SimReport {
     simulate_resolved(res, b, units, sc, &opts(5, steady(true))).unwrap()
 }
 
@@ -716,6 +721,7 @@ fn bind_pulls_on_death() {
         enemies: vec![Spawn { unit: "Tank".into(), count: 4, eximus: false }],
         spread: 5.0,
         moving: false,
+        enemies_attack: None,
         duration: 5.0,
         ..Scenario::single("Tank", 1.0)
     };
@@ -731,11 +737,17 @@ fn bind_pulls_on_death() {
 // ------------------------------------------------------------ abilities on enemies
 
 use wf_engine::frame::{
-    CastMode, CastOutcome, CastPlan, EnemyEffect, Explosion, FrameStats, Mark, ResolvedFrame, Sparks, TypedDamage,
+    CastMode, CastOutcome, CastPlan, Defense, EnemyEffect, Explosion, FrameStats, Mark, ResolvedFrame, Sparks,
+    TypedDamage,
 };
 
 /// A Warframe whose one cast (free, instant) does `enemy` to enemies.
 fn with_cast(w: &W, enemy: Vec<EnemyEffect>) -> Resolved {
+    with_casts(w, enemy, vec![])
+}
+
+/// The same, with defensive effects; 100 health, shields and armor.
+fn with_casts(w: &W, enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved {
     let warframe = Warframe {
         id: ItemId::new("/Test/Frame"),
         name: "Test Frame".into(),
@@ -782,6 +794,7 @@ fn with_cast(w: &W, enemy: Vec<EnemyEffect>) -> Resolved {
         energy_multiplier: None,
         placed: false,
         enemy,
+        defense,
         rules: vec![],
         notes: vec![],
     };
@@ -808,12 +821,14 @@ fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
         sparks: None,
         growth: false,
         immobilize: false,
+        disarm: false,
+        slow: 0.0,
     };
     m(&mut x);
     EnemyEffect::Mark(x)
 }
 
-fn run_r(r: &Resolved, sc: &Scenario, units: &[Enemy], realism: Realism) -> SimReport {
+fn run_r(r: &Resolved, sc: &Scenario, units: &[Foe], realism: Realism) -> SimReport {
     simulate_resolved(r, &build(), units, sc, &opts(1, realism)).unwrap()
 }
 
@@ -914,4 +929,110 @@ fn beams_follow_weapon_hits_at_most_every_interval() {
     // Shots every 0.1 s from t = 0 to 9.9: beams at 0, 0.4, ..., 9.6.
     assert_eq!(events(&rep, "Test Ability beams"), 25.0);
     assert_eq!(rep.damage_by_source["Test Ability"].median, 2500.0);
+}
+
+// ------------------------------------------------------------ enemies attack
+
+/// A tank that cannot die and hits for `damage` once a second.
+fn attacker(damage: &[(DamageType, f64)]) -> Foe {
+    let mut f = enemy("Tank", 1e12, 0.0);
+    f.enemy.attacks = vec![EnemyAttack {
+        name: "Shot Damage".into(),
+        damage: damage.iter().cloned().collect(),
+        status_chance: None,
+        burst_count: None,
+        multishot: None,
+    }];
+    f
+}
+
+fn under_fire(defense: Vec<Defense>, enemy_effects: Vec<EnemyEffect>, damage: &[(DamageType, f64)]) -> SimReport {
+    let w = W::auto(100.0);
+    let r = with_casts(&w, enemy_effects, defense);
+    let sc = Scenario { duration: 30.0, ..Scenario::single("Tank", 1.0) };
+    run_r(&r, &sc, &[attacker(damage)], steady(true))
+}
+
+/// 100 health, 100 shields, 100 armor (25%) against 120 a hit, level 1:
+/// shields take 60, then 40 and gate (nothing leaks), then health takes
+/// 120 × 0.75 = 90, then the last 10.
+#[test]
+fn hits_go_through_shields_gate_then_armored_health() {
+    let r = under_fire(vec![], vec![], &[(Impact, 120.0)]);
+    let s = r.survival.as_ref().expect("enemies attack a frame build");
+    assert_eq!(s.survival_chance, 0.0);
+    assert_eq!((s.hits_taken.median, s.shield_gates.median), (4.0, 1.0));
+    assert!(close(s.damage_taken.median, 200.0, 1e-9), "{}", s.damage_taken.median);
+    assert!(close(s.health_lost.median, 100.0, 1e-9));
+    // First shot 1-2 s in, three more a second apart.
+    let t = s.time_to_death.unwrap().median;
+    assert!((4.0..=5.0).contains(&t), "{t}");
+    assert!(close(s.ehp, 100.0 / 0.75 + 200.0, 1e-9));
+    assert!(r.rules.used.contains(&"player.shield_gate"));
+}
+
+/// Toxin skips shields; a 50% reduction and 25% armor leave 37.5 of 100.
+#[test]
+fn toxin_skips_shields_and_reductions_multiply() {
+    let dr = Defense { damage_reduction: 0.5, seconds: Some(1000.0), ..Default::default() };
+    let r = under_fire(vec![dr], vec![], &[(Toxin, 100.0)]);
+    let s = r.survival.as_ref().unwrap();
+    assert_eq!((s.hits_taken.median, s.shield_gates.median), (3.0, 0.0));
+    assert!(close(s.damage_taken.median, 100.0, 1e-9));
+}
+
+/// Overguard and invulnerability from a cast come first.
+#[test]
+fn overguard_soaks_and_invulnerability_blocks() {
+    let iron = Defense { overguard: 1000.0, invulnerable: 3.0, seconds: Some(1000.0), ..Default::default() };
+    let r = under_fire(vec![iron], vec![], &[(Impact, 120.0)]);
+    let s = r.survival.as_ref().unwrap();
+    // 1-2 hits land in the first 3 s and are blocked; then 1000 Overguard
+    // takes 9 hits (the 9th breaks it, the excess lost), then 4 as before.
+    assert!(s.hits_blocked.median >= 1.0 && s.hits_blocked.median <= 2.0);
+    assert!(close(s.damage_taken.median, 1000.0 + 200.0, 1e-9), "{}", s.damage_taken.median);
+}
+
+/// Blinded or held enemies (disarm) do not attack while marked.
+#[test]
+fn disarmed_enemies_hold_fire() {
+    let r = under_fire(vec![], vec![mark(|m| m.disarm = true)], &[(Impact, 120.0)]);
+    let s = r.survival.as_ref().unwrap();
+    assert_eq!((s.survival_chance, s.hits_taken.median), (1.0, 0.0));
+    assert!(s.disarmed.median >= 1.0);
+}
+
+/// A slow of 0.5 halves the enemy's rate of attack.
+#[test]
+fn slowed_enemies_attack_half_as_often() {
+    let plain = under_fire(vec![], vec![], &[(Impact, 1.0)]);
+    let slowed = under_fire(vec![], vec![mark(|m| m.slow = 0.5)], &[(Impact, 1.0)]);
+    let (a, b) = (plain.survival.unwrap().enemy_attacks.median, slowed.survival.unwrap().enemy_attacks.median);
+    assert!((a / b - 2.0).abs() < 0.15, "{a} vs {b}");
+}
+
+/// Null Star: one particle leaves a second while an enemy is in range,
+/// and the reduction falls with them.
+#[test]
+fn charges_leave_and_reduction_falls() {
+    let ns = Defense { charges: 3, per_charge: 0.3, cap: Some(0.9), charge_every: 1.0, radius: 100.0, ..Default::default() };
+    let r = under_fire(vec![ns], vec![], &[(Toxin, 100.0)]);
+    let s = r.survival.as_ref().unwrap();
+    // Toxin 100 × 0.75 armor: 75 a hit once the particles are gone; with
+    // them the first hits take 10-40%, so the player lasts a hit longer.
+    let plain = under_fire(vec![], vec![], &[(Toxin, 100.0)]);
+    assert_eq!(plain.survival.unwrap().hits_taken.median, 2.0);
+    assert_eq!(s.hits_taken.median, 3.0, "{:?}", s.damage_taken);
+}
+
+/// Without a frame, or with enemies_attack off, nobody shoots.
+#[test]
+fn no_frame_no_fire() {
+    let w = W::auto(100.0);
+    let sc = Scenario { duration: 5.0, ..Scenario::single("Tank", 1.0) };
+    let r = run_r(&w.resolved(&[]), &sc, &[attacker(&[(Impact, 120.0)])], steady(true));
+    assert!(r.survival.is_none());
+    let off = Scenario { enemies_attack: Some(false), ..sc };
+    let r = run_r(&with_casts(&w, vec![], vec![]), &off, &[attacker(&[(Impact, 120.0)])], steady(true));
+    assert!(r.survival.is_none());
 }

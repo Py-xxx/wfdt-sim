@@ -19,5 +19,9 @@ Trimmed copies of real source data, captured 2026-12-21, so tests run offline.
 - `wiki/Condition Overload (Mechanic).wiki`: the whole wikitext of that
   article (revision 2826494), same source and licence.
 
+- `wiki/Enemies_data_<faction>.lua` for every faction but Grineer (added
+  2026-12-22): one or two entries each from the other `Module:Enemies/data/*`
+  modules, same source and licence; entries unchanged.
+
 Regenerate from fresh downloads with the script used to make them (not in the
 repo); expected values in `tests/import.rs` must then be re-checked.

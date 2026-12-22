@@ -35,6 +35,35 @@ pub struct Template {
     pub melee: bool,
     pub boss: bool,
     pub count: u32,
+    /// How it attacks the player, when it has an attack in the data.
+    pub gun: Option<Gun>,
+}
+
+/// One enemy type's attack on the player, already level-scaled
+/// (`enemy.damage_scaling`, `enemy.fire_timing`, `enemy.melee_timing`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Gun {
+    /// The wiki attack used (`Shot Damage`, `Melee Damage`).
+    pub attack: String,
+    /// The weapon its timing came from.
+    pub weapon: Option<String>,
+    /// Damage per pellet at the scenario level: non-Toxin and Toxin.
+    pub other: f64,
+    pub toxin: f64,
+    pub pellets: u32,
+    /// Seconds between shots (or swings).
+    pub interval: f64,
+    pub magazine: Option<u32>,
+    pub reload: f64,
+    pub melee: bool,
+}
+
+/// The player's defences at the start, when enemies attack.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlayerDefense {
+    pub health: f64,
+    pub shield: f64,
+    pub armor: f64,
 }
 
 /// A mod or arcane whose stacks the fight drives (`mods.sim_triggers`).
@@ -117,6 +146,8 @@ pub struct Setup {
     pub aiming_mods: Vec<String>,
     /// The Warframe, when the build has one with casts.
     pub frame: Option<SimFrame>,
+    /// Enemies attack the player, who has these defences.
+    pub defense: Option<PlayerDefense>,
 }
 
 /// The Warframe side of a fight: its casts and energy.
@@ -184,9 +215,28 @@ pub struct RunResult {
     pub energy_spent: f64,
     /// Damage per whole second of the fight.
     pub timeline: Vec<f64>,
+    /// What enemies did to the player, when they attack.
+    pub survival: Option<RunSurvival>,
     pub trace: Vec<TraceLine>,
     #[serde(skip)]
     pub rules: Vec<&'static str>,
+}
+
+/// The player's side of one run.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct RunSurvival {
+    pub died_at: Option<f64>,
+    /// Damage taken by Overguard, shields and health together.
+    pub damage_taken: f64,
+    pub health_lost: f64,
+    pub attacks: u32,
+    pub hits: u32,
+    /// Hits that did nothing: invulnerable (gate or ability).
+    pub blocked: u32,
+    pub gates: u32,
+    /// Hits stopped by a disarm (blinded, held enemies).
+    pub disarmed: u32,
+    pub lowest_health: f64,
 }
 
 // ------------------------------------------------------------------ events
@@ -218,6 +268,14 @@ enum EvKind {
         from: usize,
         cast: usize,
         amount: f64,
+    },
+    /// An enemy attacks the player.
+    EnemyAttack(usize),
+    /// A defensive charge (Null Star particle) may leave.
+    Charge {
+        cast: usize,
+        effect: usize,
+        generation: u32,
     },
     End,
 }
@@ -300,6 +358,10 @@ struct Unit {
     blast: Vec<(u64, f64)>,
     /// Ability marks: (cast index, until).
     marks: Vec<(usize, f64)>,
+    /// Rounds left in its magazine.
+    rounds: u32,
+    /// Where it is in its fire / hold cycle (`enemy.fire_share`).
+    phase: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -394,6 +456,38 @@ struct FrameState {
     pulses_left: Vec<Option<u32>>,
     /// Per cast: when its beam can fire again.
     beam_ready: Vec<f64>,
+    /// Per cast, per defensive effect.
+    def: Vec<Vec<DefState>>,
+    def_gen: Vec<u32>,
+}
+
+/// A defensive effect's state since its last cast.
+#[derive(Debug, Clone, Default)]
+struct DefState {
+    until: f64,
+    /// Base reduction, as of `dr_t` (kills add, decay takes).
+    dr: f64,
+    dr_t: f64,
+    charges: u32,
+}
+
+/// The player's pools and timers during one run.
+#[derive(Debug, Clone, Default)]
+struct Me {
+    on: bool,
+    health: f64,
+    shield: f64,
+    shield_max: f64,
+    overshield: f64,
+    overguard: f64,
+    /// Last time the pools were brought up to date.
+    t: f64,
+    regen_at: f64,
+    gate_until: f64,
+    invuln_until: f64,
+    /// Shields replenished since the last gate (sets the next gate's length).
+    replenished: f64,
+    dead: bool,
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -433,10 +527,13 @@ pub struct Run<'a> {
     /// The build with the frame's active buffs and a unit's marks, by
     /// (active casts, vulnerability marks).
     builds: HashMap<(u64, u64), Rc<Build>>,
+    me: Me,
 }
 
 /// Damage source name of Breach Surge-style sparks (sparks make no sparks).
 const SPARK: &str = "spark";
+
+mod survive;
 
 fn falloff_factor(f: &Option<Falloff>, d: f64) -> f64 {
     match f {
@@ -501,6 +598,7 @@ impl<'a> Run<'a> {
             ended: false,
             fs: FrameState::default(),
             builds: HashMap::new(),
+            me: Me::default(),
         };
         if let Some(f) = &s.frame {
             let n = f.resolved.outcomes.len();
@@ -514,8 +612,21 @@ impl<'a> Run<'a> {
                 pulse_gen: vec![0; n],
                 pulses_left: vec![None; n],
                 beam_ready: vec![0.0; n],
+                def: f.resolved.outcomes.iter().map(|o| vec![DefState::default(); o.defense.len()]).collect(),
+                def_gen: vec![0; n],
                 ..Default::default()
             };
+        }
+        if let Some(d) = &s.defense {
+            r.me = Me {
+                on: true,
+                health: d.health,
+                shield: d.shield,
+                shield_max: d.shield,
+                replenished: d.shield,
+                ..Default::default()
+            };
+            r.out.survival = Some(RunSurvival { lowest_health: d.health, ..Default::default() });
         }
         r.player.incarnon_form = s.normal_attack.is_some();
         // Peacemaker starts fully ramped (sustained use) unless the build
@@ -910,6 +1021,9 @@ impl<'a> Run<'a> {
         self.out.time_to_kill.entry(name.clone()).or_default().push(ttk);
         self.trace(|| format!("kill {name} ({ttk:.3} s after spawn)"));
         self.fire_trigger(Trigger::Kill);
+        if self.me.on {
+            self.defense_kill();
+        }
         if part == Some(Part::Head) {
             self.fire_trigger(Trigger::HeadKill);
         }
@@ -1558,7 +1672,17 @@ impl<'a> Run<'a> {
                     strip: Strip::default(),
                     blast: Vec::new(),
                     marks: Vec::new(),
+                    rounds: tpl.gun.as_ref().and_then(|g| g.magazine).unwrap_or(0),
+                    phase: 0.0,
                 });
+                if self.me.on && !dummy {
+                    if let Some(g) = &tpl.gun {
+                        let u = self.units.len() - 1;
+                        self.units[u].phase = self.rng.f64() * survive::FIRE_CYCLE;
+                        let first = self.t + 1.0 + self.rng.f64() * g.interval;
+                        self.push(first, EvKind::EnemyAttack(u));
+                    }
+                }
             }
             if dummy {
                 break;
@@ -1686,6 +1810,7 @@ impl<'a> Run<'a> {
         self.player.mag = tm.magazine.unwrap_or(0.0);
         self.player.reserve = tm.ammo_max.unwrap_or(f64::INFINITY);
         self.player.charges = self.incarnon_max();
+        self.precast();
         self.push(0.0, EvKind::Player);
         self.push(self.s.scenario.duration, EvKind::End);
         if self.s.frame.as_ref().is_some_and(|f| f.resolved.outcomes.iter().any(|o| o.drain.is_some())) {
@@ -1708,6 +1833,8 @@ impl<'a> Run<'a> {
                 EvKind::Mark { cast, unit } => self.put_mark(unit, cast),
                 EvKind::Pulse { cast, effect, generation } => self.pulse(cast, effect, generation),
                 EvKind::Spark { from, cast, amount } => self.spark(from, cast, amount),
+                EvKind::EnemyAttack(u) => self.enemy_attack(u),
+                EvKind::Charge { cast, effect, generation } => self.charge(cast, effect, generation),
                 EvKind::End => self.ended = true,
             }
         }
@@ -1715,6 +1842,9 @@ impl<'a> Run<'a> {
     }
 
     fn finish(mut self) -> RunResult {
+        if self.me.on {
+            self.me_update();
+        }
         let end = self.t;
         let o = &mut self.out;
         o.end_time = end;
@@ -1868,6 +1998,25 @@ impl<'a> Run<'a> {
         false
     }
 
+    /// Defensive and placed casts go up before the fight (`frame.precast`).
+    fn precast(&mut self) {
+        let s = self.s;
+        let Some(f) = s.frame.as_ref() else { return };
+        for (i, o) in f.resolved.outcomes.iter().enumerate() {
+            let early = (!o.defense.is_empty() && self.me.on) || o.placed;
+            if !early || f.resolved.casts[i].mode == wf_engine::CastMode::Channel || self.fs.energy < o.cost {
+                continue;
+            }
+            self.rules.add("frame.precast");
+            self.fs.energy -= o.cost;
+            self.out.energy_spent += o.cost;
+            self.fs.casts[i] += 1;
+            let name = o.ability.clone();
+            self.trace(|| format!("cast {name} before the fight"));
+            self.cast_end(i);
+        }
+    }
+
     fn cast_end(&mut self, i: usize) {
         let s = self.s;
         let Some(f) = s.frame.as_ref() else { return };
@@ -1896,6 +2045,11 @@ impl<'a> Run<'a> {
         }
         for (ei, e) in o.enemy.iter().enumerate() {
             self.enemy_effect(i, ei, e);
+        }
+        if self.me.on {
+            for di in 0..o.defense.len() {
+                self.defense_on(i, di);
+            }
         }
     }
 

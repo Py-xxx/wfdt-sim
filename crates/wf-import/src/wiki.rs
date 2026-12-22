@@ -21,8 +21,24 @@ pub const WEAPON_PAGES: [&str; 8] = [
 pub const MODS_PAGE: &str = "Module:Mods/data";
 pub const WARFRAMES_PAGE: &str = "Module:Warframes/data";
 pub const ARCANES_PAGE: &str = "Module:Arcane/data";
-/// Enemy modules, one per faction. Milestone 3 imports Grineer only.
-pub const ENEMY_PAGES: [&str; 1] = ["Module:Enemies/data/grineer"];
+/// Enemy modules, one per faction: the co-op factions `Module:Enemies/data`
+/// itself lists (revision 2830875).
+pub const ENEMY_PAGES: [&str; 14] = [
+    "Module:Enemies/data/grineer",
+    "Module:Enemies/data/corpus",
+    "Module:Enemies/data/infestation",
+    "Module:Enemies/data/orokin",
+    "Module:Enemies/data/sentient",
+    "Module:Enemies/data/stalker",
+    "Module:Enemies/data/narmer",
+    "Module:Enemies/data/themurmur",
+    "Module:Enemies/data/techrot",
+    "Module:Enemies/data/scaldra",
+    "Module:Enemies/data/anarchs",
+    "Module:Enemies/data/sumpdazannah",
+    "Module:Enemies/data/fornaxdrowners",
+    "Module:Enemies/data/unaffiliated",
+];
 
 pub fn all_pages() -> Vec<&'static str> {
     let mut v = WEAPON_PAGES.to_vec();
