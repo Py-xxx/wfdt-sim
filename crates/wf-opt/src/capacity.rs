@@ -71,6 +71,8 @@ pub struct Fit {
     pub forma: u32,
     /// The slot polarity each mod sits in, in mod order (`None`: no polarity).
     pub slots: Vec<Option<Polarity>>,
+    /// Per mod: its slot was polarized with a Forma (not the weapon's own).
+    pub formaed: Vec<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exilus: Option<Option<Polarity>>,
 }
@@ -170,13 +172,22 @@ pub fn fit(
     }
     let (forma, drain, mut mask, mut f, k) = best?;
     let mut placed = vec![None; mods.len()];
+    let mut formaed_at = vec![false; mods.len()];
     for i in (0..mods.len()).rev() {
         let (pm, pf, s, formaed) = parent[at(mask, f)];
         placed[i] = if formaed { Some(name(mods[i].polarity)) } else { slot_pol[s as usize].map(name) };
+        formaed_at[i] = formaed;
         mask = pm as usize;
         f = pf as usize;
     }
-    Some(Fit { drain, capacity, forma, slots: placed, exilus: exilus.map(|_| ex_options[k].2.map(name)) })
+    Some(Fit {
+        drain,
+        capacity,
+        forma,
+        slots: placed,
+        formaed: formaed_at,
+        exilus: exilus.map(|_| ex_options[k].2.map(name)),
+    })
 }
 
 #[cfg(test)]
@@ -213,5 +224,24 @@ mod tests {
         // A mismatched innate slot is avoided when a plain one is free.
         let f = fit(&[c(10, Vazarin)], None, &[Madurai], None, 8, 60, None).unwrap();
         assert_eq!((f.drain, f.slots.clone()), (10, vec![None]));
+    }
+
+    #[test]
+    fn forma_flags_count_the_forma() {
+        // Regulators Prime-like: one Madurai and two Naramon slots, eight mods.
+        let mods = [
+            c(14, Madurai),
+            c(11, Madurai),
+            c(12, Madurai),
+            c(14, Madurai),
+            c(9, Naramon),
+            c(16, Naramon),
+            c(7, Madurai),
+            c(12, Vazarin),
+        ];
+        let f = fit(&mods, None, &[Madurai, Naramon, Naramon], None, 8, 60, None).unwrap();
+        assert_eq!(f.formaed.iter().filter(|x| **x).count() as u32, f.forma, "{f:?}");
+        let innate_madurai = f.slots.iter().zip(&f.formaed).filter(|(s, x)| **s == Some(Madurai) && !**x).count();
+        assert!(innate_madurai <= 1, "{f:?}");
     }
 }

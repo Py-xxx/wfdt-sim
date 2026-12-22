@@ -438,7 +438,7 @@ pub fn resolve_frame(
         };
         let ability = cat
             .ability(&name)
-            .ok_or_else(|| format!("no ability data for {name:?} (run `wfsim sync` to import ability numbers)"))?;
+            .ok_or_else(|| format!("no ability data for {name:?} (run `thicc sync` to import ability numbers)"))?;
         if helminth && !ability.subsumable {
             return Err(format!("{name} is not a Helminth ability"));
         }

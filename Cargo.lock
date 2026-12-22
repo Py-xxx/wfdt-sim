@@ -858,6 +858,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "dummythicc-app"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "ureq",
+ "wf-calib",
+ "wf-core",
+ "wf-engine",
+ "wf-mcp",
+ "wf-opt",
+ "wf-sim",
+ "wf-store",
+]
+
+[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1486,6 +1504,12 @@ dependencies = [
  "http-body",
  "pin-project-lite",
 ]
+
+[[package]]
+name = "http-range"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "094497de5e699d605388519b2b6f00ee17bd079043eb6de017d17e62ebcb701b"
 
 [[package]]
 name = "httparse"
@@ -3482,6 +3506,7 @@ dependencies = [
  "gtk",
  "heck",
  "http",
+ "http-range",
  "jni",
  "libc",
  "log",
@@ -4512,21 +4537,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "wf-core",
-]
-
-[[package]]
-name = "wfsim-app"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "wf-calib",
- "wf-engine",
- "wf-mcp",
- "wf-sim",
- "wf-store",
 ]
 
 [[package]]

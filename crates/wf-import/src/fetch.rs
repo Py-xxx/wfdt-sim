@@ -9,7 +9,7 @@ pub trait Fetcher {
 }
 
 /// Generic client name only; no personal details leave the machine.
-pub const USER_AGENT: &str = "wfsim/0.1 (local Warframe build simulator)";
+pub const USER_AGENT: &str = "dummythicc/0.1 (local Warframe build simulator)";
 
 pub struct HttpFetcher {
     agent: ureq::Agent,

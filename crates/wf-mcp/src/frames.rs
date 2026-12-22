@@ -16,7 +16,7 @@ pub fn get_ability(store: &Store, name: &str) -> Out {
         None => store.abilities_of(name).map_err(err)?,
     };
     if list.is_empty() {
-        return Err(format!("no ability or Warframe named {name:?} (abilities come in with `wfsim sync`)"));
+        return Err(format!("no ability or Warframe named {name:?} (abilities come in with `thicc sync`)"));
     }
     let cat = StoreCatalog::new(store);
     let out: Vec<Value> = list

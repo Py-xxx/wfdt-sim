@@ -7,10 +7,13 @@ use std::path::{Path, PathBuf};
 use wf_mcp::{frames, tools};
 use wf_store::Store;
 
+mod art;
+
 type Out = Result<Value, String>;
 
 struct App {
     db: PathBuf,
+    failed: art::Failed,
 }
 
 /// `WFSIM_DB`, else `data/wfsim.db` in the working folder or a parent,
@@ -238,13 +241,48 @@ async fn search(app: tauri::State<'_, App>, query: String) -> Out {
             .take(8)
             .map(|r| json!({"id": r.id, "status": wf_engine::rules::status(r.id), "statement": r.statement}))
             .collect();
-        let items = tools::search_items(s, &q, None, 12)
-            .ok()
-            .and_then(|v| v.get("results").or_else(|| v.get("items")).cloned())
-            .unwrap_or(json!([]));
+        // A few of each kind, so one kind (Prime weapons) can't crowd out the rest.
+        let mut items = Vec::new();
+        for kind in ["mod", "weapon", "warframe", "enemy"] {
+            if let Some(Value::Array(a)) =
+                tools::search_items(s, &q, Some(kind), 6).ok().and_then(|v| v.get("results").cloned())
+            {
+                items.extend(a);
+            }
+        }
         Ok(json!({"builds": builds, "rules": rules, "items": items}))
     })
     .await
+}
+
+/// An item's picture on disk (downloaded from the wiki the first time).
+#[tauri::command]
+async fn art(app: tauri::State<'_, App>, name: String) -> Out {
+    let db = app.db.clone();
+    let failed = std::mem::take(&mut *app.failed.0.lock().map_err(tools::err)?);
+    let (out, failed) = tauri::async_runtime::spawn_blocking(move || {
+        let f = art::Failed(std::sync::Mutex::new(failed));
+        let out = tools::open(&db).and_then(|s| art::art(&s, &db, &f, &name));
+        (out, f.0.into_inner().unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Ok(mut f) = app.failed.0.lock() {
+        f.extend(failed);
+    }
+    out
+}
+
+/// A build's mods and arcanes as cards, with capacity and Forma.
+#[tauri::command]
+async fn mod_board(app: tauri::State<'_, App>, build: Value) -> Out {
+    read(app, move |s, _| art::board(s, &build)).await
+}
+
+/// The palette's preview of a mod or arcane.
+#[tauri::command]
+async fn preview(app: tauri::State<'_, App>, name: String) -> Out {
+    read(app, move |s, _| art::preview(s, &name)).await
 }
 
 pub fn run() {
@@ -254,7 +292,16 @@ pub fn run() {
         let _ = wf_calib_overrides(&s);
     }
     tauri::Builder::default()
-        .manage(App { db })
+        .setup({
+            let dir = art::dir(&db);
+            move |app| {
+                use tauri::Manager;
+                let _ = std::fs::create_dir_all(&dir);
+                app.asset_protocol_scope().allow_directory(&dir, true)?;
+                Ok(())
+            }
+        })
+        .manage(App { db, failed: art::Failed::default() })
         .invoke_handler(tauri::generate_handler![
             status,
             jobs,
@@ -265,7 +312,10 @@ pub fn run() {
             runs,
             run_report,
             compare,
-            search
+            search,
+            art,
+            mod_board,
+            preview
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");

@@ -1,11 +1,13 @@
-// Saved builds: mods in slot order, what one hit does, the Warframe's stats
-// and casts, an editor to change or save as, and side-by-side comparison.
+// Saved builds: the mod board (cards with wiki art, capacity and Forma),
+// what one hit does, the Warframe's stats and casts, an editor, and
+// side-by-side comparison.
 import { useEffect, useMemo, useState } from "react";
 import { Copy, GitCompare, Save } from "lucide-react";
 import { toast } from "sonner";
-import { api, usePoll, type Json, type SavedBuild } from "@/lib/api";
+import { api, useArt, usePoll, type Json, type SavedBuild } from "@/lib/api";
 import { useNav } from "@/lib/nav";
-import { ConfidenceBadge, Empty, ErrorBox, PageHeader, Section, Stat } from "@/components/bits";
+import { ConfidenceBadge, DamageBar, Empty, ErrorBox, Figure, PageHeader, Section, Stat, Tag } from "@/components/bits";
+import { ArcaneCard, EmptySlot, ModCard, Pips, Polarity, Thumb, rarity } from "@/components/mods";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,37 +35,44 @@ export function Builds() {
           <GitCompare /> Compare {picked.length > 0 && `(${picked.length})`}
         </Button>
       </PageHeader>
-      <div className="grid min-h-0 flex-1 grid-cols-[300px_1fr]">
-        <ScrollArea className="border-r">
+      <div className="grid min-h-0 flex-1 grid-cols-[260px_1fr]">
+        <ScrollArea className="border-r border-sidebar-border bg-[#0c0f14]">
           <ErrorBox error={list.error} />
           {builds.length === 0 && !list.loading && <Empty>No saved builds. Claude saves them with save_build.</Empty>}
-          <ul>
-            {builds.map((b) => (
-              <li
-                key={b.name}
-                onClick={() => go({ screen: "builds", id: b.name })}
-                className={cn(
-                  "flex cursor-pointer items-center gap-2 border-b px-3 py-2 hover:bg-accent/60",
-                  b.name === current?.name && "bg-accent",
-                )}
-              >
-                <input
-                  type="checkbox"
-                  className="accent-[var(--primary)]"
-                  checked={picked.includes(b.name)}
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={() => toggle(b.name)}
-                  title="Pick for comparison"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium">{b.name}</div>
-                  <div className="truncate text-[11px] text-muted-foreground">
-                    {b.weapon}
-                    {b.build?.frame?.warframe && ` · ${b.build.frame.warframe}`} · {when(b.updated_at)}
+          <ul className="flex flex-col gap-0.5 p-2">
+            {builds.map((b) => {
+              const on = b.name === current?.name;
+              return (
+                <li
+                  key={b.name}
+                  onClick={() => go({ screen: "builds", id: b.name })}
+                  className={cn(
+                    "chs flex cursor-pointer items-center gap-2.5 border-l-2 px-2.5 py-2",
+                    on ? "border-primary bg-card" : "border-transparent hover:bg-card/60",
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    className="accent-[var(--primary)]"
+                    checked={picked.includes(b.name)}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggle(b.name)}
+                    aria-label={`Pick ${b.name} for comparison`}
+                    title="Pick for comparison"
+                  />
+                  <Thumb name={b.weapon} contain className="size-9" />
+                  <div className="min-w-0 flex-1">
+                    <div className={cn("truncate text-[13px] font-medium", on ? "text-heading" : "text-[#c9ced8]")}>
+                      {b.name}
+                    </div>
+                    <div className="truncate text-[11px] text-muted-foreground">
+                      {b.weapon}
+                      {b.build?.frame?.warframe && ` · ${b.build.frame.warframe}`} · {when(b.updated_at)}
+                    </div>
                   </div>
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         </ScrollArea>
         <div className="min-h-0">
@@ -77,42 +86,55 @@ export function Builds() {
 
 function BuildDetail({ saved, onSaved }: { saved: SavedBuild; onSaved: () => void }) {
   const detail = usePoll(() => api.buildDetail(saved.build), 0, saved.updated_at);
+  const board = usePoll(() => api.modBoard(saved.build), 0, saved.updated_at);
   const d = detail.data;
   const b = d?.build ?? saved.build;
+  const art = useArt(b.weapon);
   return (
     <ScrollArea className="h-full">
-      <div className="space-y-3 p-4">
-        <div className="flex items-center gap-3">
-          <h2 className="text-[15px] font-semibold">{saved.name}</h2>
-          <span className="text-muted-foreground">
+      <header className="flex flex-wrap items-center gap-5 border-b border-sidebar-border bg-sidebar px-7 py-5">
+        <div className="ch flex size-[84px] shrink-0 items-center justify-center bg-secondary">
+          {art && <img src={art} alt="" className="size-[76px] object-contain" />}
+        </div>
+        <div className="flex min-w-[280px] flex-1 flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="cap text-[30px] leading-none font-bold text-heading">{saved.name}</h2>
+            <ConfidenceBadge level={d?.hit?.confidence?.level} />
+          </div>
+          <span className="text-[13px] text-muted-foreground">
             {b.weapon}
             {b.incarnon ? " (Incarnon)" : ""}
             {b.attack ? ` · ${b.attack}` : ""}
+            {b.frame?.warframe ? ` · ${b.frame.warframe}` : ""}
+            {b.ability_strength ? ` · strength ${pct(b.ability_strength)}` : ""}
           </span>
-          <ConfidenceBadge level={d?.hit?.confidence?.level} />
+          {(b.buffs?.length ?? 0) > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {b.buffs.map((x: Json, i: number) => (
+                <span key={i} className="chs bg-secondary px-2 py-0.5 text-[11px] text-[#c9ced8]">
+                  {x.label ?? `${x.kind} ${num(x.value)}`}
+                  {/assum/i.test(x.label ?? "") && <span className="text-[#f2b56a]"> · assumed</span>}
+                </span>
+              ))}
+            </div>
+          )}
+          {saved.notes && <p className="text-[12px] text-muted-foreground">{saved.notes}</p>}
         </div>
-        {saved.notes && <p className="text-muted-foreground">{saved.notes}</p>}
-        <ErrorBox error={detail.error} />
-        <Tabs defaultValue="overview">
-          <TabsList>
-            <TabsTrigger value="overview">Overview</TabsTrigger>
+      </header>
+      <div className="px-7 pt-4 pb-10">
+        <ErrorBox error={detail.error ?? board.error} />
+        <Tabs defaultValue="board">
+          <TabsList variant="line" className="mb-4">
+            <TabsTrigger value="board">Mod board</TabsTrigger>
             {b.frame && <TabsTrigger value="frame">Warframe</TabsTrigger>}
-            <TabsTrigger value="edit">Edit</TabsTrigger>
+            <TabsTrigger value="edit">Edit JSON</TabsTrigger>
           </TabsList>
-          <TabsContent value="overview" className="space-y-3">
-            <Slots title={`${b.weapon} mods`} mods={b.mods ?? []} slots={8} extra={b.arcanes} extraLabel="Arcane" />
-            {d?.hit && !d.hit.error && <Hit hit={d.hit} />}
-            {d?.hit?.error && <ErrorBox error={d.hit.error} />}
+          <TabsContent value="board">
+            <WeaponBoard board={board.data} hit={d?.hit} />
           </TabsContent>
           {b.frame && (
-            <TabsContent value="frame" className="space-y-3">
-              <Slots
-                title={`${b.frame.warframe} mods`}
-                mods={b.frame.mods ?? []}
-                slots={10}
-                extra={b.frame.arcanes}
-                extraLabel="Arcane"
-              />
+            <TabsContent value="frame" className="space-y-4">
+              <FrameBoard board={board.data?.frame} />
               {d?.frame && !d.frame.error && <Frame f={d.frame} surv={d.survival} build={b} />}
               {d?.frame?.error && <ErrorBox error={d.frame.error} />}
             </TabsContent>
@@ -126,38 +148,148 @@ function BuildDetail({ saved, onSaved }: { saved: SavedBuild; onSaved: () => voi
   );
 }
 
-/** Mods in slot order, empty slots shown, arcanes after. */
-function Slots({ title, mods, slots, extra, extraLabel }: {
-  title: string;
-  mods: Json[];
-  slots: number;
-  extra?: Json[];
-  extraLabel: string;
-}) {
-  const n = Math.max(slots, mods.length);
+/** Drain in a slot (`capacity.polarity`): half when matched, +25% when not. */
+function slotDrain(drain: number, mod?: string, slot?: string | null) {
+  if (!slot || !mod || mod === "Universal") return drain;
+  return mod === slot ? Math.ceil(drain / 2) : Math.ceil((5 * drain) / 4);
+}
+
+function WeaponBoard({ board, hit }: { board: Json; hit: Json }) {
+  const [sel, setSel] = useState(0);
+  if (!board) return <div className="h-[600px]" />;
+  const mods: Json[] = board.mods ?? [];
+  const fit = board.fit;
+  const n = Math.max(board.slots ?? 8, mods.length);
+  const used = fit?.drain;
+  const chosen = mods[sel] ?? mods[0];
   return (
-    <Section title={title}>
-      <div className="grid grid-cols-4 gap-2 xl:grid-cols-5">
-        {Array.from({ length: n }, (_, i) => (
-          <div
-            key={i}
-            className={cn(
-              "flex h-12 items-center rounded-md border px-2.5",
-              mods[i] ? "bg-secondary" : "border-dashed text-muted-foreground",
+    <div className="flex flex-wrap gap-6">
+      <section className="flex min-w-0 flex-[999_1_640px] flex-col gap-4">
+        <div className="flex items-center gap-4">
+          <span className="cap text-[13px] font-semibold text-muted-foreground">Capacity</span>
+          <div className="relative h-2 flex-1 bg-secondary">
+            {used != null && (
+              <div className="absolute inset-y-0 left-0 bg-primary" style={{ width: `${(100 * used) / board.capacity}%` }} />
             )}
-          >
-            <span className="num mr-2 text-[10px] text-muted-foreground">{i + 1}</span>
-            <span className="truncate">{mods[i] ? modName(mods[i]) : "empty"}</span>
           </div>
-        ))}
-        {(extra ?? []).map((m, i) => (
-          <div key={`x${i}`} className="flex h-12 items-center rounded-md border border-primary/30 bg-primary/5 px-2.5">
-            <span className="mr-2 text-[10px] uppercase text-primary">{extraLabel}</span>
-            <span className="truncate">{modName(m)}</span>
+          {fit ? (
+            <>
+              <span className="num text-[14px] text-heading">
+                {used}
+                <span className="text-muted-foreground"> / {board.capacity}</span>
+              </span>
+              <span className="num text-[12px] text-muted-foreground">
+                {fit.forma} Forma{fit.forma === 1 ? "" : "s"}
+              </span>
+            </>
+          ) : (
+            <Tag tone="bad">does not fit in {board.capacity}</Tag>
+          )}
+        </div>
+        {(board.arcanes?.length ?? 0) > 0 && (
+          <div className="flex flex-wrap gap-3">
+            {board.arcanes.map((a: Json, i: number) => (
+              <ArcaneCard key={i} c={a} />
+            ))}
           </div>
-        ))}
+        )}
+        <div className="grid grid-cols-4 gap-3">
+          {Array.from({ length: n }, (_, i) => {
+            const m = mods[i];
+            if (!m) return <EmptySlot key={i} />;
+            const slot = fit?.slots?.[i] ?? null;
+            const formaed = fit?.formaed?.[i];
+            return (
+              <div key={i} className="flex flex-col gap-1.5">
+                <ModCard c={m} drain={slotDrain(m.drain, m.polarity, slot)} selected={i === sel} onClick={() => setSel(i)} />
+                <span className="num flex items-center gap-1 pl-1 text-[11px] text-faint">
+                  {slot ? (
+                    <>
+                      <Polarity p={slot} /> {slot} slot · {formaed ? "forma" : "innate"}
+                    </>
+                  ) : (
+                    "no polarity"
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        <p className="text-[11px] text-faint">
+          Slots follow the fewest Forma that fit {board.capacity} capacity with the weapon&apos;s own polarities
+          {board.innate?.length ? ` (${board.innate.join(", ")})` : ""}, as the optimizer places them. Art from the wiki.
+        </p>
+      </section>
+      <aside className="grid min-w-0 flex-[1_1_300px] grid-cols-[repeat(auto-fit,minmax(300px,1fr))] content-start gap-4">
+        {chosen && !chosen.missing && <ModDetail c={chosen} slot={fit?.slots?.[sel]} formaed={fit?.formaed?.[sel]} />}
+        {hit && !hit.error && <Hit hit={hit} />}
+        {hit?.error && <ErrorBox error={hit.error} />}
+      </aside>
+    </div>
+  );
+}
+
+function ModDetail({ c, slot, formaed }: { c: Json; slot?: string | null; formaed?: boolean }) {
+  const art = useArt(c.name);
+  const r = rarity(c.rarity);
+  return (
+    <div className="ch flex flex-col bg-card">
+      <div className="relative h-[150px] overflow-hidden bg-secondary">
+        {art && <img src={art} alt="" className="size-full object-cover" />}
+        <div className="absolute inset-0 bg-gradient-to-b from-transparent from-30% to-card" />
       </div>
-    </Section>
+      <div className="flex flex-col gap-2.5 px-[18px] pb-[18px]">
+        <span className="cap flex items-center gap-1.5 text-[11px]" style={{ color: r.frame }}>
+          {r.label} · <Polarity p={c.polarity} /> {c.polarity}
+        </span>
+        <span className="cap text-[24px] leading-none font-bold text-heading">{c.name}</span>
+        <span className="text-[14px] leading-normal whitespace-pre-line text-[#e6e8ee]">{c.text}</span>
+        <Pips rank={c.rank} max={c.max_rank} color={r.frame} />
+        <div className="grid grid-cols-3 gap-2 border-t border-border pt-2.5">
+          <Figure label="Rank" value={`${c.rank} / ${c.max_rank}`} />
+          <Figure
+            label="Drain"
+            value={
+              <>
+                {slotDrain(c.drain, c.polarity, slot)} <span className="text-faint">/ {c.drain}</span>
+              </>
+            }
+          />
+          <Figure label="Slot" value={slot ? (formaed ? "forma" : "innate") : "none"} />
+        </div>
+        {c.set?.bonus?.length > 0 && (
+          <div className="flex flex-col gap-1 border-t border-border pt-2.5 text-[12px] text-muted-foreground">
+            <span className="cap text-[11px] text-faint">Set bonus</span>
+            {c.set.bonus.map((x: string, i: number) => (
+              <span key={i}>
+                {i + 1}: {x}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function FrameBoard({ board }: { board: Json }) {
+  if (!board) return null;
+  const mods: Json[] = board.mods ?? [];
+  return (
+    <div className="flex flex-col gap-4">
+      {(board.arcanes?.length ?? 0) > 0 && (
+        <div className="flex flex-wrap gap-3">
+          {board.arcanes.map((a: Json, i: number) => (
+            <ArcaneCard key={i} c={a} />
+          ))}
+        </div>
+      )}
+      <div className="grid grid-cols-5 gap-3">
+        {Array.from({ length: Math.max(10, mods.length) }, (_, i) =>
+          mods[i] ? <ModCard key={i} c={mods[i]} /> : <EmptySlot key={i} />,
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -167,35 +299,27 @@ function Hit({ hit }: { hit: Json }) {
   const e = hit.expected ?? {};
   return (
     <Section title={`One hit · ${hit.attack}`}>
-      <div className="grid grid-cols-4 gap-2 xl:grid-cols-6">
-        <Stat label="Per pellet" value={num(m.total_per_pellet)} sub={`arsenal ${num(m.arsenal_total)}`} />
-        <Stat label="Multishot" value={num(m.multishot)} />
-        <Stat label="Crit" value={pct(m.crit_chance)} sub={`× ${num(m.crit_multiplier)}`} />
-        <Stat label="Status" value={pct(m.status_chance)} sub={`status damage +${pct(m.status_damage)}`} />
-        <Stat label="Fire rate" value={num(t.fire_rate)} sub={`mag ${num(t.magazine)} · reload ${num(t.reload)} s`} />
-        <Stat label="Expected / shot" value={num(e.total_health_per_shot)} sub="to health, avg crit" />
-      </div>
-      {m.damage_per_pellet && (
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {Object.entries(m.damage_per_pellet as Record<string, number>).map(([k, v]) => (
-            <span key={k} className="rounded border bg-secondary px-2 py-0.5 text-[12px]">
-              {k} <span className="num text-muted-foreground">{num(v)}</span>
-            </span>
-          ))}
-          {m.elements_formed?.length > 0 && (
-            <span className="ml-2 self-center text-[11px] text-muted-foreground">
-              formed: {m.elements_formed.join(", ")}
-            </span>
-          )}
+      <div className="flex flex-col gap-3.5">
+        <div className="grid grid-cols-3 gap-x-2 gap-y-3">
+          <Figure label="Per pellet" value={num(m.total_per_pellet)} sub={`arsenal ${num(m.arsenal_total)}`} />
+          <Figure label="Multishot" value={num(m.multishot)} />
+          <Figure label="Fire rate" value={num(t.fire_rate)} sub={`mag ${num(t.magazine)} · ${num(t.reload)} s`} />
+          <Figure label="Crit" value={pct(m.crit_chance)} sub={`×${num(m.crit_multiplier)}`} />
+          <Figure label="Status" value={pct(m.status_chance)} sub={`dmg +${pct(m.status_damage)}`} />
+          <Figure label="Per shot" value={num(e.total_health_per_shot)} sub="to health" tone="text-primary" />
         </div>
-      )}
-      {hit.notes?.length > 0 && (
-        <ul className="mt-3 list-disc space-y-0.5 pl-4 text-[12px] text-muted-foreground">
-          {hit.notes.map((n: string, i: number) => (
-            <li key={i}>{n}</li>
-          ))}
-        </ul>
-      )}
+        {m.damage_per_pellet && <DamageBar parts={m.damage_per_pellet} />}
+        {m.elements_formed?.length > 0 && (
+          <span className="text-[11px] text-muted-foreground">formed: {m.elements_formed.join(", ")}</span>
+        )}
+        {hit.notes?.length > 0 && (
+          <ul className="flex flex-col gap-1 border-t border-border pt-2.5 text-[12px] leading-normal text-muted-foreground">
+            {hit.notes.map((n: string, i: number) => (
+              <li key={i}>{n}</li>
+            ))}
+          </ul>
+        )}
+      </div>
     </Section>
   );
 }

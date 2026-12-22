@@ -1,6 +1,6 @@
 // Calls into the Rust side (app/src-tauri/src/lib.rs). Shapes mirror the
 // MCP tools' JSON, so they are typed loosely: screens read what they show.
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -61,7 +61,36 @@ export const api = {
   compare: (builds: Json[], scenario: Json, realism: Json | null, runs = 100) =>
     invoke<Json>("compare", { builds, scenario, realism, runs }),
   search: (query: string) => invoke<Json>("search", { query }),
+  art: (name: string) => invoke<{ path: string; file: string; source: string } | null>("art", { name }),
+  modBoard: (build: Json) => invoke<Json>("mod_board", { build }),
+  preview: (name: string) => invoke<Json>("preview", { name }),
 };
+
+// Pictures: one request per name for the whole session.
+const artCache = new Map<string, Promise<string | null>>();
+
+/** The local URL of an item's picture (downloaded from the wiki once), or null. */
+export function useArt(name: string | null | undefined): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    setUrl(null);
+    if (!name) return;
+    let p = artCache.get(name);
+    if (!p) {
+      p = api
+        .art(name)
+        .then((a) => (a ? convertFileSrc(a.path) : null))
+        .catch(() => null);
+      artCache.set(name, p);
+    }
+    let live = true;
+    p.then((u) => live && setUrl(u));
+    return () => {
+      live = false;
+    };
+  }, [name]);
+  return url;
+}
 
 /** Loads `fn` now and every `ms` (0: once); `key` changes reload it. */
 export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown = null) {

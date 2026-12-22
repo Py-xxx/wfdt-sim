@@ -1,4 +1,4 @@
-//! The MCP server's tool code as a library: `wfsim-mcp` serves it over
+//! The MCP server's tool code as a library: `thicc-mcp` serves it over
 //! stdio, and the desktop app calls the same functions.
 
 pub mod calib;

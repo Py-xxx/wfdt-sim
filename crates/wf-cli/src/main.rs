@@ -1,4 +1,4 @@
-//! `wfsim`: command line for the Warframe build simulator.
+//! `thicc`: command line for the Warframe build simulator.
 
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
@@ -11,7 +11,7 @@ use wf_sim::{Preset, RealismInput, Scenario, SimOptions, SimReport, Spread};
 use wf_store::Store;
 
 #[derive(Parser)]
-#[command(name = "wfsim", about = "Warframe build simulator")]
+#[command(name = "thicc", about = "Dummy Thicc: Warframe build simulator. How thicc is it, really?")]
 struct Cli {
     /// SQLite database path.
     #[arg(long, global = true, env = "WFSIM_DB", default_value = "data/wfsim.db")]
@@ -351,7 +351,7 @@ fn main() -> Result<()> {
             }
         }
         Cmd::Status => match store.latest_data_version()? {
-            None => println!("No data yet. Run `wfsim sync`."),
+            None => println!("No data yet. Run `thicc sync`."),
             Some(dv) => {
                 let c = store.counts()?;
                 println!("Data version {} imported {}", dv.id, dv.created_at);
@@ -774,7 +774,7 @@ fn main() -> Result<()> {
                 None => store.abilities_of(&name)?,
             };
             if list.is_empty() {
-                bail!("no ability or Warframe named {name} (run `wfsim sync` to import abilities)");
+                bail!("no ability or Warframe named {name} (run `thicc sync` to import abilities)");
             }
             println!("{}", serde_json::to_string_pretty(&list)?);
         }
@@ -881,6 +881,13 @@ fn print_sim(r: &SimReport) {
         );
         if let Some(t) = &s.time_to_death {
             println!("time to death (s) {}", spread(t));
+            if s.survival_chance < 0.5 {
+                println!(
+                    "                  cheeks clapped at {} s in {}% of runs",
+                    num1(t.median),
+                    num((1.0 - s.survival_chance) * 100.0)
+                );
+            }
         }
         println!("damage taken      {}", spread(&s.damage_taken));
         println!("incoming DPS      {}", spread(&s.incoming_dps));
@@ -917,6 +924,11 @@ fn print_sim(r: &SimReport) {
     println!("rules used: {}", r.rules.used.len());
     for a in &r.rules.assumed {
         println!("  assumed {:<30} {}", a.id, a.statement);
+    }
+    match r.rules.assumed.len() {
+        0 => {}
+        1 => println!("this result ass-umes 1 rule (see above)"),
+        n => println!("this result ass-umes {n} rules (see above)"),
     }
 }
 

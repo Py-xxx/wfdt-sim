@@ -17,7 +17,7 @@ use wf_store::Store;
 
 pub type Out = Result<Value, String>;
 
-pub const ENGINE: &str = concat!("wfsim ", env!("CARGO_PKG_VERSION"));
+pub const ENGINE: &str = concat!("dummythicc ", env!("CARGO_PKG_VERSION"));
 
 pub fn open(db: &Path) -> Result<Store, String> {
     Store::open_read_only(db).map_err(|e| format!("cannot open {}: {e}", db.display()))

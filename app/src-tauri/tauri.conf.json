@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "wfsim",
+  "productName": "Dummy Thicc",
   "version": "0.1.0",
   "identifier": "dev.wfsim.app",
   "build": {
@@ -11,9 +11,9 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "wfsim", "width": 1440, "height": 900, "minWidth": 1000, "minHeight": 640, "theme": "Dark" }
+      { "label": "main", "title": "Dummy Thicc", "width": 1440, "height": 900, "minWidth": 1000, "minHeight": 640, "theme": "Dark" }
     ],
-    "security": { "csp": null }
+    "security": { "csp": null, "assetProtocol": { "enable": true, "scope": [] } }
   },
   "bundle": {
     "active": true,

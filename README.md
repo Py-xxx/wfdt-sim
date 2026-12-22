@@ -1,22 +1,26 @@
-# MaximumPenetration
+# Dummy Thicc
+
+*How thicc is it, really? (Sourced.)*
 
 A local Warframe build simulator on real game data (Public Export + wiki), with
-an MCP server whose main user is Claude.
+an MCP server whose main user is Claude. The repository is MaximumPenetration;
+the app, `thicc` (CLI) and `thicc-mcp` (MCP server) are Dummy Thicc. Guessed
+rules show up in reports as "ass-umed": every number either has a source or says so.
 
 ## Use
 
 ```bash
 cargo build --release
-./target/release/wfsim sync          # import game data into data/wfsim.db
-./target/release/wfsim sim build.json --scenario scenario.json
-./target/release/wfsim optimize request.json
+./target/release/thicc sync          # import game data into data/wfsim.db
+./target/release/thicc sim build.json --scenario scenario.json
+./target/release/thicc optimize request.json
 ```
 
 MCP server (stdio), for example in a project `.mcp.json`:
 
 ```json
-{ "mcpServers": { "wfsim": {
-    "command": "/path/to/MaximumPenetration/target/release/wfsim-mcp",
+{ "mcpServers": { "dummy-thicc": {
+    "command": "/path/to/MaximumPenetration/target/release/thicc-mcp",
     "args": ["--db", "/path/to/MaximumPenetration/data/wfsim.db"] } } }
 ```
 
@@ -32,7 +36,7 @@ depends on.
 
 ## Warframes and abilities
 
-`wfsim sync` also reads every Warframe ability's wiki article: energy cost and drain, each
+`thicc sync` also reads every Warframe ability's wiki article: energy cost and drain, each
 value per rank with the stat that scales it, and Helminth values where the article states
 them. A build can carry its Warframe; its mods set Ability Strength, Duration, Range and
 Efficiency, and its casts run through ability scripts:
@@ -57,10 +61,10 @@ The simulator spends energy on casts, keeps buffs up (`keep_up`), and drops a ch
 written through the MCP server are validated before they can be promoted.
 
 ```bash
-./target/release/wfsim ability "Mesa Prime"     # a frame's four abilities, or one by name
-./target/release/wfsim frame build.json         # stats with sources, what each cast does
-./target/release/wfsim scripts --api            # the script API
-./target/release/wfsim script-draft Eclipse eclipse.rhai && ./target/release/wfsim script-promote 1
+./target/release/thicc ability "Mesa Prime"     # a frame's four abilities, or one by name
+./target/release/thicc frame build.json         # stats with sources, what each cast does
+./target/release/thicc scripts --api            # the script API
+./target/release/thicc script-draft Eclipse eclipse.rhai && ./target/release/thicc script-promote 1
 ```
 
 ## Survival
@@ -76,23 +80,28 @@ of runs (`min_survival`, `null` turns it off). How much enemy fire lands is a re
 setting (`incoming_hit_rate`, `enemy_fire_share`) until measured.
 
 ```bash
-./target/release/wfsim survival build.json --enemy "Heavy Gunner" --level 200   # EHP, gate, hits to go down
-./target/release/wfsim incoming-test build.json --enemy Lancer --level 100       # Simulacrum plan for incoming damage
+./target/release/thicc survival build.json --enemy "Heavy Gunner" --level 200   # EHP, gate, hits to go down
+./target/release/thicc incoming-test build.json --enemy Lancer --level 100       # Simulacrum plan for incoming damage
 ```
 
 ## Desktop app
 
 A Tauri 2 app (React, shadcn/ui) in `app/` shows what Claude runs: it reads the same
 SQLite file as the MCP server. **Jobs** follows optimizer searches live and lists the
-ranked builds; **Builds** shows saved builds with mods in slot order, one hit, the
-Warframe's stats, casts and EHP, edits or saves them, and compares several side by side;
-**Results** replays a stored fight from its seed with distributions, DPS over time,
-uptimes, energy and ammo, and survival. ⌘K searches builds, rules and game items.
+ranked builds; **Builds** lays a build out as a mod board (cards with the mod's art,
+rarity frame, drain in its slot, rank and the text at that rank; capacity and Forma as
+the optimizer fits them), with one hit, the Warframe's stats, casts and EHP, a JSON
+editor, and side-by-side comparison; **Results** replays a stored fight from its seed
+with distributions, DPS over time, uptimes, energy and ammo, and survival. ⌘K searches
+builds, mods, weapons, Warframes, enemies and rules, with a preview of each.
+
+Pictures come from the wiki: its data modules name each item's file (`Icon` / `Image`),
+the app downloads it once into `data/art/` and serves it from disk after that.
 
 ```bash
 cd app && npm install
 npx tauri dev                          # dev window with hot reload
-npx tauri build --bundles app          # wfsim.app in target/release/bundle/macos
+npx tauri build --bundles app          # "Dummy Thicc.app" in target/release/bundle/macos
 ```
 
 The app finds the database through `WFSIM_DB`, then `data/wfsim.db` above the working
@@ -101,19 +110,19 @@ folder, then the repository's copy.
 ## Calibration
 
 Rules are wiki-stated, assumed, measured or contradicted. Assumed rules with another
-plausible reading have alternatives the engine can run (`wfsim rules --status testable`).
+plausible reading have alternatives the engine can run (`thicc rules --status testable`).
 
 ```bash
-./target/release/wfsim sensitivity build.json --scenario scenario.json   # what each alternative changes
-./target/release/wfsim plan-test --rule dot.first_tick                    # Simulacrum recipe + predictions
-./target/release/wfsim record-test 1 '[{"key": "dot.Slash.ticks", "value": 6}]'
-./target/release/wfsim stale                                              # runs to replay
-./target/release/wfsim patches                                            # flag rules new patch notes touch
+./target/release/thicc sensitivity build.json --scenario scenario.json   # what each alternative changes
+./target/release/thicc plan-test --rule dot.first_tick                    # Simulacrum recipe + predictions
+./target/release/thicc record-test 1 '[{"key": "dot.Slash.ticks", "value": 6}]'
+./target/release/thicc stale                                              # runs to replay
+./target/release/thicc patches                                            # flag rules new patch notes touch
 ```
 
 A test whose observations fit one reading alone marks the rule measured (adopting the
 alternative as the engine's default if that is what fit); fitting none marks it
-contradicted. `wfsim sync` reads new patch notes after importing a new game version.
+contradicted. `thicc sync` reads new patch notes after importing a new game version.
 
 ## Crates
 
@@ -122,4 +131,4 @@ contradicted. `wfsim sync` reads new patch notes after importing a new game vers
 - `wf-sim`: event-by-event combat simulator. `wf-opt`: build optimizer.
 - `wf-calib`: sensitivity, Simulacrum test plans, verdicts, stale results, patch watcher.
 - `wf-script`: ability scripts (sandboxed Rhai), built-in scripts, validation.
-- `wf-cli` (`wfsim`) and `wf-mcp` (`wfsim-mcp`; also a library the app calls). `app/src-tauri` (`wfsim-app`): the desktop app.
+- `wf-cli` (`thicc`) and `wf-mcp` (`thicc-mcp`; also a library the app calls). `app/src-tauri` (`dummythicc-app`): the desktop app.

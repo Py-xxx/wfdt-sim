@@ -1,6 +1,6 @@
-//! `wfsim-mcp`: the simulator as an MCP server over stdio.
+//! `thicc-mcp`: the simulator as an MCP server over stdio.
 //!
-//! Usage: `wfsim-mcp [--db data/wfsim.db]` (or `WFSIM_DB`). Run `wfsim sync`
+//! Usage: `thicc-mcp [--db data/wfsim.db]` (or `WFSIM_DB`). Run `thicc sync`
 //! first so the database has game data.
 
 use wf_mcp::{calib, catalog, frames, tools};
@@ -683,7 +683,7 @@ impl Server {
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("wfsim", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new("dummythicc", env!("CARGO_PKG_VERSION")))
             .with_instructions(
                 "Warframe build simulator on real game data (Public Export + wiki). Look items up with \
                  search_items/get_item/search_mods; one hit with compute_hit; fights with evaluate_build, \
@@ -829,7 +829,7 @@ async fn main() -> anyhow::Result<()> {
         match a.as_str() {
             "--db" => db = PathBuf::from(args.next().ok_or_else(|| anyhow::anyhow!("--db needs a path"))?),
             "-h" | "--help" => {
-                eprintln!("wfsim-mcp [--db PATH]   MCP server over stdio (default db: data/wfsim.db or $WFSIM_DB)");
+                eprintln!("thicc-mcp [--db PATH]   MCP server over stdio (default db: data/wfsim.db or $WFSIM_DB)");
                 return Ok(());
             }
             x => anyhow::bail!("unknown argument {x:?}"),
@@ -838,11 +838,11 @@ async fn main() -> anyhow::Result<()> {
     let writer = Store::open(&db)?;
     let n = wf_calib::load_overrides(&writer)?;
     if n > 0 {
-        eprintln!("wfsim-mcp: {n} rule override(s) from tests and patch notes in effect");
+        eprintln!("thicc-mcp: {n} rule override(s) from tests and patch notes in effect");
     }
     let stale = writer.interrupt_stale_jobs()?;
     if stale > 0 {
-        eprintln!("wfsim-mcp: marked {stale} unfinished job(s) as interrupted");
+        eprintln!("thicc-mcp: marked {stale} unfinished job(s) as interrupted");
     }
     let state = Arc::new(State { db, writer: Mutex::new(writer), cancels: Mutex::new(HashMap::new()) });
     let service = Server::new(state).serve(rmcp::transport::stdio()).await?;

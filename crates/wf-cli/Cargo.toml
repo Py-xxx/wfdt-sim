@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "wfsim"
+name = "thicc"
 path = "src/main.rs"
 
 [dependencies]

@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { Area, AreaChart, Bar as RBar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { api, usePoll, type Json, type RunRow, type Spread } from "@/lib/api";
 import { useNav } from "@/lib/nav";
-import { Bar, Empty, ErrorBox, PageHeader, RuleBadge, Section, SpreadText, Stat } from "@/components/bits";
+import { Bar, Empty, ErrorBox, PageHeader, RuleBadge, Section, SpreadText, Stat, Tag } from "@/components/bits";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -24,10 +24,10 @@ export function Results() {
         <span className="text-muted-foreground">fights are replayed from their seed</span>
       </PageHeader>
       <div className="grid min-h-0 flex-1 grid-cols-[360px_1fr]">
-        <ScrollArea className="border-r">
+        <ScrollArea className="border-r border-sidebar-border bg-[#0c0f14]">
           <ErrorBox error={list.error} />
           {runs.length === 0 && !list.loading && <Empty>No runs yet. Claude stores one per evaluate_build.</Empty>}
-          <ul>
+          <ul className="flex flex-col gap-0.5 p-2">
             {runs.map((r) => (
               <RunLine key={r.id} r={r} active={r.id === selected} onClick={() => go({ screen: "results", id: r.id })} />
             ))}
@@ -43,10 +43,16 @@ function RunLine({ r, active, onClick }: { r: RunRow; active: boolean; onClick: 
   const s = r.summary ?? {};
   const sc = r.scenario ?? {};
   return (
-    <li onClick={onClick} className={cn("cursor-pointer border-b px-3 py-2 hover:bg-accent/60", active && "bg-accent")}>
+    <li
+      onClick={onClick}
+      className={cn(
+        "chs cursor-pointer border-l-2 px-3 py-2",
+        active ? "border-primary bg-card" : "border-transparent hover:bg-card/60",
+      )}
+    >
       <div className="flex items-baseline gap-2">
         <span className="num text-[11px] text-muted-foreground">#{r.id}</span>
-        <span className="truncate font-medium">{r.weapon ?? r.kind}</span>
+        <span className={cn("truncate font-medium", active ? "text-heading" : "text-[#c9ced8]")}>{r.weapon ?? r.kind}</span>
         {r.warframe && <span className="truncate text-muted-foreground">· {r.warframe}</span>}
         <span className="ml-auto text-[11px] text-muted-foreground">{when(r.created_at)}</span>
       </div>
@@ -60,7 +66,7 @@ function RunLine({ r, active, onClick }: { r: RunRow; active: boolean; onClick: 
           </span>
         )}
         {s.survival_chance != null && (
-          <span className={cn("num", s.survival_chance < 0.95 ? "text-amber-400" : "text-emerald-400")}>
+          <span className={cn("num", s.survival_chance < 0.95 ? "text-[#f2b56a]" : "text-[#86dda9]")}>
             {pct(s.survival_chance)}
           </span>
         )}
@@ -109,25 +115,29 @@ function Report({ v }: { v: Json }) {
   const enemies = (sc.enemies ?? []).map((e: Json) => `${e.count}× ${e.unit}${e.eximus ? " Eximus" : ""}`).join(", ");
   return (
     <ScrollArea className="h-full">
-      <div className="space-y-3 p-4">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="text-[15px] font-semibold">
-            {r.weapon} <span className="font-normal text-muted-foreground">· {r.attack}</span>
-          </h2>
-          <span className="text-muted-foreground">
-            {sc.kind} · level {sc.level}
-            {sc.steel_path ? " Steel Path" : ""} · {enemies} · {r.runs} runs, seed {r.seed}
+      <div className="space-y-4 px-7 py-5">
+        <div className="flex flex-col gap-1.5 border-b border-sidebar-border pb-4">
+          <span className="cap text-[12px] font-semibold text-primary">
+            Fight #{v.id} · replayed from seed {r.seed}
           </span>
-          {v.data_changed && (
-            <span className="text-[12px] text-amber-400">game data changed since this run; numbers may differ</span>
-          )}
+          <h2 className="cap text-[30px] leading-none font-bold text-heading">
+            {r.weapon}
+            {v.input?.build?.frame?.warframe && (
+              <span className="font-semibold text-muted-foreground"> · {v.input.build.frame.warframe}</span>
+            )}
+          </h2>
+          <span className="text-[13px] text-muted-foreground">
+            {r.attack} · {sc.kind} · level {sc.level}
+            {sc.steel_path ? " Steel Path" : ""} · {enemies} · {r.runs} runs
+          </span>
+          {v.data_changed && <Tag tone="assumed" className="self-start">game data changed since this run</Tag>}
         </div>
         <div className="grid grid-cols-3 gap-2 xl:grid-cols-6">
           <Stat
             label={objectiveLabel(h.objective)}
             value={objectiveValue(h.objective, h.median)}
             sub={`${objectiveValue(h.objective, h.p10)} – ${objectiveValue(h.objective, h.p90)}`}
-            tone="text-primary"
+            lead
           />
           <Stat label="Burst DPS" value={num(r.burst_dps.median)} sub={`${num(r.burst_dps.p10)} – ${num(r.burst_dps.p90)}`} />
           <Stat
@@ -148,7 +158,7 @@ function Report({ v }: { v: Json }) {
               label="Survival"
               value={pct(s.survival_chance)}
               sub={s.time_to_death ? `dies at ${secs(s.time_to_death.median)}` : "lived every run"}
-              tone={s.survival_chance < 0.95 ? "text-amber-400" : "text-emerald-400"}
+              tone={s.survival_chance < 0.95 ? "text-[#f2b56a]" : "text-[#86dda9]"}
             />
           )}
         </div>
@@ -186,7 +196,7 @@ function Timeline({ values }: { values: number[] }) {
             <XAxis dataKey="t" tickLine={false} axisLine={false} tickFormatter={(t) => `${t}s`} minTickGap={24} />
             <YAxis tickLine={false} axisLine={false} width={48} tickFormatter={(v) => num(v)} />
             <ChartTooltip content={<ChartTooltipContent labelFormatter={(_, p) => `${p?.[0]?.payload?.t ?? ""} s`} />} />
-            <Area dataKey="dps" type="stepAfter" fill="var(--color-dps)" fillOpacity={0.25} stroke="var(--color-dps)" />
+            <Area dataKey="dps" type="stepAfter" fill="var(--color-dps)" fillOpacity={0.16} stroke="var(--color-dps)" isAnimationActive={false} />
           </AreaChart>
         </ChartContainer>
       )}
@@ -228,7 +238,7 @@ function Histo({ name, h }: { name: string; h: { lo: number; hi: number; counts:
         <BarChart data={data} margin={{ left: 0, right: 0, top: 2, bottom: 0 }}>
           <XAxis dataKey="x" tickLine={false} axisLine={false} tickFormatter={fmt} minTickGap={28} fontSize={10} />
           <ChartTooltip content={<ChartTooltipContent labelFormatter={(_, p) => fmt(p?.[0]?.payload?.x ?? 0)} />} />
-          <RBar dataKey="count" fill="var(--color-count)" radius={1} />
+          <RBar dataKey="count" fill="var(--color-count)" radius={1} isAnimationActive={false} />
         </BarChart>
       </ChartContainer>
     </div>
@@ -256,6 +266,11 @@ function Survival({ s }: { s: Json }) {
           sub={s.disarmed?.median > 0 ? `${num(s.disarmed.median)} attacks disarmed` : undefined}
         />
       </div>
+      {s.time_to_death && s.survival_chance < 0.5 && (
+        <p className="mt-2 text-[12px] text-[#f2b56a]">
+          Cheeks clapped at {secs(s.time_to_death.median)} in {pct(1 - s.survival_chance)} of runs.
+        </p>
+      )}
       {attackers.length > 0 && (
         <Table className="mt-3">
           <TableHeader>
@@ -367,7 +382,7 @@ function Resources({ r }: { r: Json }) {
           {a.out_of_ammo_share > 0 && (
             <TableRow>
               <TableCell>Out of ammo</TableCell>
-              <TableCell className="num text-right text-amber-400">
+              <TableCell className="num text-right text-[#f2b56a]">
                 {pct(a.out_of_ammo_share)} of runs{a.out_of_ammo_at && ` at ${secs(a.out_of_ammo_at.median)}`}
               </TableCell>
             </TableRow>
@@ -406,7 +421,7 @@ function Line({ label, s, fmt = num }: { label: string; s?: Spread; fmt?: (v: nu
 function Enemies({ r }: { r: Json }) {
   const ttk = r.time_to_kill ?? {};
   return (
-    <Section title="Enemies">
+    <Section title="Enemies · how thicc?">
       <Table>
         <TableHeader>
           <TableRow>
@@ -450,7 +465,7 @@ function Assumptions({ r }: { r: Json }) {
   const used = useMemo(() => (r.rules?.used ?? []).length, [r]);
   if (assumed.length === 0 && notes.length === 0) return null;
   return (
-    <Section title={`Rules and notes · ${used} rules used, ${assumed.length} assumed`}>
+    <Section title={`Rules and notes · ${used} rules used, ${assumed.length} ass-umed`}>
       <div className="space-y-1.5">
         {assumed.map((a) => (
           <div key={a.id} className="flex items-start gap-2">

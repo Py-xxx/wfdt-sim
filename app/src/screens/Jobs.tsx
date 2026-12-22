@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { api, usePoll, type Json, type JobRow } from "@/lib/api";
 import { useNav } from "@/lib/nav";
-import { Bar, Empty, ErrorBox, JobBadge, PageHeader, Section, Stat } from "@/components/bits";
+import { Bar, Empty, ErrorBox, JobBadge, PageHeader, Section, Stat, Tag } from "@/components/bits";
+import { Thumb } from "@/components/mods";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Progress } from "@/components/ui/progress";
@@ -27,10 +28,10 @@ export function Jobs() {
         </span>
       </PageHeader>
       <div className="grid min-h-0 flex-1 grid-cols-[420px_1fr]">
-        <ScrollArea className="border-r">
+        <ScrollArea className="border-r border-sidebar-border bg-[#0c0f14]">
           <ErrorBox error={list.error} />
           {jobs.length === 0 && !list.loading ? (
-            <Empty>No jobs yet. Ask Claude to optimize a build.</Empty>
+            <Empty>No dummies have been harmed yet. Ask Claude to optimize a build.</Empty>
           ) : (
             <Table>
               <TableHeader>
@@ -57,10 +58,10 @@ export function Jobs() {
 
 function JobLine({ j, active, onClick }: { j: JobRow; active: boolean; onClick: () => void }) {
   return (
-    <TableRow onClick={onClick} className={cn("cursor-pointer", active && "bg-accent")}>
+    <TableRow onClick={onClick} className={cn("cursor-pointer border-l-2", active ? "border-l-primary bg-card" : "border-l-transparent")}>
       <TableCell className="num text-muted-foreground">{j.id}</TableCell>
       <TableCell>
-        <div className="truncate font-medium">{j.subject ?? j.kind}</div>
+        <div className={cn("truncate font-medium", active ? "text-heading" : "text-[#c9ced8]")}>{j.subject ?? j.kind}</div>
         <div className="text-[11px] text-muted-foreground">
           {j.kind} · {when(j.created_at)}
         </div>
@@ -91,13 +92,15 @@ function JobDetail({ id }: { id: number }) {
   const sum = j.summary;
   return (
     <ScrollArea className="h-full">
-      <div className="space-y-3 p-4">
-        <div className="flex items-center gap-3">
-          <h2 className="text-[15px] font-semibold">
-            Job {j.id}: {req.weapon ?? req.build?.weapon ?? j.kind}
-          </h2>
+      <div className="space-y-4 px-7 py-5">
+        <div className="flex flex-wrap items-center gap-3 border-b border-sidebar-border pb-4">
+          <Thumb name={req.weapon ?? req.build?.weapon} contain className="size-14" />
+          <div className="flex flex-col gap-1">
+            <span className="cap text-[12px] font-semibold text-primary">Job #{j.id} · {j.kind}</span>
+            <h2 className="cap text-[28px] leading-none font-bold text-heading">{req.weapon ?? req.build?.weapon ?? j.kind}</h2>
+          </div>
           <JobBadge status={j.status} />
-          <span className="ml-auto text-muted-foreground">
+          <span className="ml-auto text-[12px] text-muted-foreground">
             started {when(j.started_at)} {j.finished_at && `· finished ${when(j.finished_at)}`}
           </span>
         </div>
@@ -216,7 +219,19 @@ function Ranked({ sum }: { sum: Json }) {
               <TableRow key={b.rank}>
                 <TableCell className="num text-muted-foreground">{b.rank}</TableCell>
                 <TableCell className="whitespace-normal">
-                  <div>{(b.build?.mods ?? []).map(modName).join(" · ")}</div>
+                  <div className="mb-1.5 flex gap-1">
+                    {(b.build?.mods ?? []).map((m: Json, i: number) => (
+                      <span key={i} title={modName(m)}>
+                        <Thumb name={modName(m)} className="size-8" />
+                      </span>
+                    ))}
+                    {(b.build?.arcanes ?? []).map((m: Json, i: number) => (
+                      <span key={`a${i}`} title={modName(m)} className="ml-1.5">
+                        <Thumb name={modName(m)} contain frame="#d9b26a" className="size-8" />
+                      </span>
+                    ))}
+                  </div>
+                  <div className="text-[12px] text-[#c9ced8]">{(b.build?.mods ?? []).map(modName).join(" · ")}</div>
                   {(b.elements?.length > 0 || b.build?.arcanes?.length > 0) && (
                     <div className="text-[11px] text-muted-foreground">
                       {b.elements?.join(" + ")}
@@ -257,7 +272,13 @@ function Ranked({ sum }: { sum: Json }) {
             ))}
           </ul>
           {sum.assumed?.length > 0 && (
-            <div className="mt-2 font-mono text-[11px] text-amber-400/80">assumed: {sum.assumed.join(", ")}</div>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {sum.assumed.map((a: string) => (
+                <Tag key={a} tone="assumed" className="normal-case">
+                  {a}
+                </Tag>
+              ))}
+            </div>
           )}
         </Section>
       )}

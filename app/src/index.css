@@ -1,46 +1,63 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "@fontsource/saira-condensed/500.css";
+@import "@fontsource/saira-condensed/600.css";
+@import "@fontsource/saira-condensed/700.css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
 
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --radius: 0.375rem;
-  --background: oklch(0.145 0.004 286);
-  --foreground: oklch(0.93 0.003 286);
-  --card: oklch(0.18 0.005 286);
-  --card-foreground: oklch(0.93 0.003 286);
-  --popover: oklch(0.18 0.005 286);
-  --popover-foreground: oklch(0.93 0.003 286);
-  --primary: oklch(0.78 0.14 195);
-  --primary-foreground: oklch(0.16 0.02 220);
-  --secondary: oklch(0.24 0.006 286);
-  --secondary-foreground: oklch(0.93 0.003 286);
-  --muted: oklch(0.22 0.006 286);
-  --muted-foreground: oklch(0.65 0.01 286);
-  --accent: oklch(0.25 0.008 286);
-  --accent-foreground: oklch(0.95 0.003 286);
-  --destructive: oklch(0.65 0.2 25);
-  --border: oklch(1 0 0 / 9%);
-  --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.78 0.14 195 / 60%);
-  --chart-1: oklch(0.78 0.14 195);
-  --chart-2: oklch(0.72 0.15 150);
-  --chart-3: oklch(0.8 0.15 80);
-  --chart-4: oklch(0.68 0.19 25);
-  --chart-5: oklch(0.7 0.15 300);
-  --sidebar: oklch(0.16 0.005 286);
-  --sidebar-foreground: oklch(0.85 0.005 286);
-  --sidebar-primary: oklch(0.78 0.14 195);
-  --sidebar-primary-foreground: oklch(0.16 0.02 220);
-  --sidebar-accent: oklch(0.23 0.007 286);
-  --sidebar-accent-foreground: oklch(0.95 0.003 286);
-  --sidebar-border: oklch(1 0 0 / 8%);
-  --sidebar-ring: oklch(0.78 0.14 195 / 60%);
+  /* Orokin Ledger: blue-black ground, one brass accent. Colour elsewhere
+     only means something: rarity, damage type, rule status. */
+  --radius: 0rem;
+  --background: #0a0c10;
+  --foreground: #e6e8ee;
+  --card: #10131a;
+  --card-foreground: #e6e8ee;
+  --popover: #0f1218;
+  --popover-foreground: #e6e8ee;
+  --primary: #d9b26a;
+  --primary-foreground: #1a1408;
+  --secondary: #161a23;
+  --secondary-foreground: #e6e8ee;
+  --muted: #161a23;
+  --muted-foreground: #9aa3b5;
+  --faint: #7a8396;
+  --accent: #1a1f2a;
+  --accent-foreground: #f2eee4;
+  --destructive: #e86b6b;
+  --border: #252b37;
+  --input: #2a303c;
+  --ring: rgb(217 178 106 / 60%);
+  --chart-1: #d9b26a;
+  --chart-2: #8ec0f2;
+  --chart-3: #86dda9;
+  --chart-4: #f2a05c;
+  --chart-5: #e58ac0;
+  --sidebar: #0d1016;
+  --sidebar-foreground: #c9ced8;
+  --sidebar-primary: #d9b26a;
+  --sidebar-primary-foreground: #1a1408;
+  --sidebar-accent: #161a23;
+  --sidebar-accent-foreground: #f2eee4;
+  --sidebar-border: #1e232d;
+  --sidebar-ring: rgb(217 178 106 / 60%);
+  --heading: #f2eee4;
+  /* rarity */
+  --r-common: #b5804f;
+  --r-uncommon: #c4cbd6;
+  --r-rare: #e0be6a;
+  --r-legendary: #d8d0ff;
 }
 
 @theme inline {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, Menlo, monospace;
+  --font-display: "Saira Condensed", "Inter Variable", sans-serif;
+  --color-faint: var(--faint);
+  --color-heading: var(--heading);
   --radius-sm: calc(var(--radius) - 2px);
   --radius-md: var(--radius);
   --radius-lg: calc(var(--radius) + 2px);
@@ -91,13 +108,27 @@
   }
 }
 
-.dark {
-  --sidebar: hsl(240 5.9% 10%);
-  --sidebar-foreground: hsl(240 4.8% 95.9%);
-  --sidebar-primary: hsl(224.3 76.3% 48%);
-  --sidebar-primary-foreground: hsl(0 0% 100%);
-  --sidebar-accent: hsl(240 3.7% 15.9%);
-  --sidebar-accent-foreground: hsl(240 4.8% 95.9%);
-  --sidebar-border: hsl(240 3.7% 15.9%);
-  --sidebar-ring: hsl(217.2 91.2% 59.8%);
+@layer components {
+  /* Condensed capitals: headings, labels, mod names, buttons. */
+  .cap {
+    font-family: var(--font-display);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+  /* Chamfered corners, the house shape. */
+  .ch {
+    clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  }
+  .chs {
+    clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  }
+  .pip {
+    width: 6px;
+    height: 6px;
+    transform: rotate(45deg);
+    flex: none;
+  }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #252b37; border: 3px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-track { background: transparent; }
 }
