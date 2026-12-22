@@ -2,7 +2,9 @@
 
 use crate::export::{self, ExportBundle, IndexEntry};
 use crate::fetch::{fnv1a, Fetcher};
-use crate::merge::{merge_arcanes, merge_enemies, merge_frames, merge_mods, merge_weapons, Ctx, Merged};
+use crate::merge::{
+    merge_arcanes, merge_companions, merge_enemies, merge_frames, merge_mods, merge_weapons, Ctx, Merged,
+};
 use crate::wiki::{self, WikiBundle};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
@@ -50,7 +52,8 @@ pub fn merge_all(ex: &ExportBundle, wk: &WikiBundle) -> Merged {
     mods.extend(merge_arcanes(&mut ctx, &ex.arcanes, &ex.arcanes_loc, &wk.arcanes, &mut records));
     let warframes = merge_frames(&mut ctx, &ex.warframes, &ex.warframes_loc, &wk.frames, &mut records);
     let enemies = merge_enemies(&mut ctx, &wk.enemies, &mut records);
-    Merged { weapons, mods, warframes, enemies, ctx, source_records: records }
+    let companions = merge_companions(&mut ctx, &ex.sentinels, &ex.sentinels_loc, &wk.companions, &mut records);
+    Merged { weapons, mods, warframes, enemies, companions, ctx, source_records: records }
 }
 
 pub fn sync(store: &mut Store, fetcher: &dyn Fetcher, opts: SyncOptions) -> Result<SyncOutcome> {
@@ -139,6 +142,7 @@ pub fn sync(store: &mut Store, fetcher: &dyn Fetcher, opts: SyncOptions) -> Resu
         mods: merged.mods,
         warframes: merged.warframes,
         enemies: merged.enemies,
+        companions: merged.companions,
         provenance: merged.ctx.provenance,
         conflicts: merged.ctx.conflicts,
         source_records: merged.source_records,

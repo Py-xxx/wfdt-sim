@@ -120,6 +120,7 @@ pub enum EntityKind {
     Mod,
     Warframe,
     Enemy,
+    Companion,
 }
 
 impl EntityKind {
@@ -129,6 +130,7 @@ impl EntityKind {
             EntityKind::Mod => "mod",
             EntityKind::Warframe => "warframe",
             EntityKind::Enemy => "enemy",
+            EntityKind::Companion => "companion",
         }
     }
 }

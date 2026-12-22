@@ -336,6 +336,10 @@ pub struct Defense {
     pub health_bonus: f64,
     #[serde(default)]
     pub armor_bonus: f64,
+    /// Share of enemy shots that miss while on (Razorwing's 50%); ranged
+    /// attacks only (`defense.evasion`).
+    #[serde(default)]
+    pub evasion: f64,
 }
 
 impl Defense {

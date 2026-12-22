@@ -63,14 +63,15 @@ What the cast does to enemies (maps; distances in metres from the player; types 
 What the cast does for the player (fractions: 0.8 = 80% less damage):
   a.defense(#{seconds, damage_reduction, cap, charges, per_charge, charge_every, radius,
               per_kill, decay, floor, ranged_only, overguard, overshield, invulnerable,
-              heal_per_s, health_bonus, armor_bonus})
+              heal_per_s, health_bonus, armor_bonus, evasion})
                                  on from the cast for `seconds` (default: as long as the cast's
                                  other effects); reduction = damage_reduction + per_charge x
                                  charges left, at most cap; one charge leaves every charge_every s
                                  while an enemy is within radius (Null Star); per_kill adds and
                                  decay (per s) removes reduction down to floor (Preserving Shell);
                                  ranged_only: not against melee (Shatter Shield); overguard,
-                                 overshield, invulnerable (s) come once at the cast
+                                 overshield, invulnerable (s) come once at the cast;
+                                 evasion 0.5: half of enemy shots miss while on (Razorwing)
   a.rule(id)                     the mechanics rule this behaviour rests on (see list_mechanics)
   a.note(text)                   something the script leaves out
 
@@ -310,6 +311,7 @@ impl Cast {
         };
         // Strength can take a reduction past 100%; `cap` (at most 1) stops it.
         fraction("floor", d.floor)?;
+        fraction("evasion", d.evasion)?;
         if let Some(c) = d.cap {
             fraction("cap", c)?;
         }

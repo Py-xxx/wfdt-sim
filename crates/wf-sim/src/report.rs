@@ -82,6 +82,9 @@ pub struct SimReport {
     /// The Warframe's casts and energy, when the build has a frame.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<FrameReport>,
+    /// The companion's part, when the build has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub companion: Option<CompanionReport>,
     /// What enemies did to the player, when they attack.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub survival: Option<SurvivalReport>,
@@ -98,6 +101,16 @@ pub struct SimReport {
     pub check: PelletCheck,
     pub notes: Vec<String>,
     pub rules: RulesReport,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CompanionReport {
+    /// Attacks per run.
+    pub attacks: Spread,
+    /// Damage of its hits per run (status ticks count under their status).
+    pub damage: Spread,
+    /// Its hits' share of all damage dealt.
+    pub share: Spread,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -132,6 +145,8 @@ pub struct SurvivalReport {
     pub enemy_attacks: Spread,
     pub hits_taken: Spread,
     pub hits_blocked: Spread,
+    /// Ranged hits that missed through evasion, per run.
+    pub hits_evaded: Spread,
     pub shield_gates: Spread,
     /// Attacks stopped because the enemy was blinded or held.
     pub disarmed: Spread,
@@ -158,6 +173,7 @@ pub fn survival(runs: &[RunResult], defense: &PlayerDefense, attackers: BTreeMap
         enemy_attacks: s(&|x| f64::from(x.attacks)),
         hits_taken: s(&|x| f64::from(x.hits)),
         hits_blocked: s(&|x| f64::from(x.blocked)),
+        hits_evaded: s(&|x| f64::from(x.evaded)),
         shield_gates: s(&|x| f64::from(x.gates)),
         disarmed: s(&|x| f64::from(x.disarmed)),
         attackers,
@@ -280,6 +296,11 @@ pub fn aggregate(
             out_of_ammo_at: (!dry.is_empty()).then(|| Spread::of(dry.iter().copied())),
         },
         bind_pulls: runs.iter().any(|r| r.bind_pulls > 0).then(|| s(&|r| f64::from(r.bind_pulls))),
+        companion: runs.iter().any(|r| r.companion_attacks > 0).then(|| CompanionReport {
+            attacks: s(&|r| f64::from(r.companion_attacks)),
+            damage: s(&|r| r.companion_damage),
+            share: s(&|r| if r.total_damage > 0.0 { r.companion_damage / r.total_damage } else { 0.0 }),
+        }),
         frame: runs.iter().any(|r| !r.casts.is_empty()).then(|| {
             let names: BTreeSet<String> = runs.iter().flat_map(|r| r.casts.keys().cloned()).collect();
             FrameReport {

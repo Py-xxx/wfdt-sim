@@ -55,6 +55,44 @@ pub struct Build {
     /// as in sustained use. The simulator counts bursts itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ramp_bursts: Option<u32>,
+    /// A companion that fights alongside: its weapon fires on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion: Option<CompanionBuild>,
+    /// The rest of the loadout: weapons carried but not fired, there for
+    /// effects that read them (Hunter Synergy reads the primary).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loadout: Option<Loadout>,
+}
+
+/// Weapons the player carries besides the one fired, each as its own build
+/// (weapon, mods, arcanes).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Loadout {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary: Option<Box<Build>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary: Option<Box<Build>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub melee: Option<Box<Build>>,
+}
+
+/// `{"name": "Adarza Kavat", "mods": ["Maul", "Bite"]}` or
+/// `{"name": "Carrier Prime", "weapon": "Sweeper Prime", "mods": [...]}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CompanionBuild {
+    /// Companion name or uniqueName.
+    pub name: String,
+    /// The weapon it uses. Beasts default to their claws; robotic
+    /// companions (sentinels, MOAs, hounds) must name one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon: Option<String>,
+    /// Mods on the companion's weapon, in slot order.
+    #[serde(default)]
+    pub mods: Vec<BuildMod>,
+    /// Companion mods (precepts and stat mods), by name. Precepts with a
+    /// script act in the fight; others are listed as not modelled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub precepts: Vec<BuildMod>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

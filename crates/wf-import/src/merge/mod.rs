@@ -6,12 +6,14 @@
 //! value that does not agree, a `Conflict` is logged.
 
 mod arcanes;
+mod companions;
 mod enemies;
 mod frames;
 mod mods;
 mod weapons;
 
 pub use arcanes::merge_arcanes;
+pub use companions::merge_companions;
 pub use enemies::merge_enemies;
 pub use frames::merge_frames;
 pub use mods::merge_mods;
@@ -157,6 +159,7 @@ pub struct Merged {
     pub mods: Vec<Mod>,
     pub warframes: Vec<Warframe>,
     pub enemies: Vec<Enemy>,
+    pub companions: Vec<Companion>,
     pub ctx: Ctx,
     pub source_records: Vec<wf_store::SourceRecord>,
 }

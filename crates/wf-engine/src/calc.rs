@@ -159,7 +159,7 @@ fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
             let co_stat = cond.per_status_type
                 && match s.stat {
                     Stat::DirectDamage | Stat::Damage => true,
-                    Stat::MeleeDamage => *ctx.weapon.slot == WeaponSlot::Melee,
+                    Stat::MeleeDamage => matches!(*ctx.weapon.slot, WeaponSlot::Melee | WeaponSlot::Companion),
                     _ => false,
                 };
             if co_stat {
@@ -287,7 +287,8 @@ fn apply_stat(ctx: &mut Ctx, t: &mut Totals, stat: &Stat, v: f64, _source: &str)
             t.base_damage += v
         }
         Stat::MeleeDamage => {
-            if *ctx.weapon.slot != WeaponSlot::Melee {
+            // Beast claws are companion weapons: Maul's Melee Damage is theirs.
+            if !matches!(*ctx.weapon.slot, WeaponSlot::Melee | WeaponSlot::Companion) {
                 return false;
             }
             ctx.rules.add("damage.base_bonus");

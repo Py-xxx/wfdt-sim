@@ -123,6 +123,21 @@ async fn build_detail(app: tauri::State<'_, App>, build: Value) -> Out {
             v["frame"] = frames::frame_stats(s, &bv).unwrap_or_else(|e| json!({"error": e}));
             v["survival"] = frames::survival(s, &bv, None, 100.0).unwrap_or_else(|e| json!({"error": e}));
         }
+        if b.companion.is_some() {
+            v["companion"] = tools::companion_stats(s, &bv).unwrap_or_else(|e| json!({"error": e}));
+        }
+        // Each carried weapon's own hit.
+        if let Some(l) = &b.loadout {
+            let mut out = serde_json::Map::new();
+            for (slot, w) in [("primary", &l.primary), ("secondary", &l.secondary), ("melee", &l.melee)] {
+                if let Some(w) = w {
+                    let wv = serde_json::to_value(w).map_err(tools::err)?;
+                    let hit = tools::compute_hit(s, &wv, &None, false).unwrap_or_else(|e| json!({"error": e}));
+                    out.insert(slot.into(), json!({"build": wv, "hit": hit}));
+                }
+            }
+            v["loadout"] = Value::Object(out);
+        }
         Ok(v)
     })
     .await
@@ -251,7 +266,7 @@ async fn search(app: tauri::State<'_, App>, query: String) -> Out {
             .collect();
         // A few of each kind, so one kind (Prime weapons) can't crowd out the rest.
         let mut items = Vec::new();
-        for kind in ["mod", "weapon", "warframe", "enemy"] {
+        for kind in ["mod", "weapon", "warframe", "enemy", "companion"] {
             if let Some(Value::Array(a)) =
                 tools::search_items(s, &q, Some(kind), 6).ok().and_then(|v| v.get("results").cloned())
             {

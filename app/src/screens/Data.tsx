@@ -36,6 +36,7 @@ export function Data() {
                 <Stat label="Arcanes" value={v.counts.arcanes} />
                 <Stat label="Warframes" value={v.counts.warframes} />
                 <Stat label="Enemies" value={v.counts.enemies} />
+                <Stat label="Companions" value={v.counts.companions} />
                 <Stat label="Conflicts" value={v.counts.source_conflicts} sub="export vs wiki" />
               </div>
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

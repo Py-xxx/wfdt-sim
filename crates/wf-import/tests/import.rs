@@ -182,6 +182,34 @@ fn merged_records_round_trip_through_sqlite() {
     for e in &merged.enemies {
         assert_eq!(store.enemy(&e.id).unwrap().as_ref(), Some(e), "{}", e.name);
     }
+    assert_eq!(merged.companions.len(), 5);
+    for c in &merged.companions {
+        assert_eq!(store.companion(&c.id).unwrap().as_ref(), Some(c), "{}", c.name);
+    }
+}
+
+/// Companions merge the export's ExportSentinels with Module:Companions/data;
+/// hounds only come from the wiki and have no body stats of their own.
+#[test]
+fn companions() {
+    let (store, _) = synced();
+    let a = store.companions_named("Adarza Kavat").unwrap().pop().unwrap();
+    assert_eq!(a.kind, CompanionKind::Kavat);
+    assert_eq!(a.claws.as_deref(), Some("Adarza Claws"));
+    assert_eq!(a.compat_tags, vec!["KAVAT_MOD".to_string()]);
+    assert_eq!((v(&a.health), v(&a.armor)), (310.0, 300.0));
+    // The export says 270 shield, the wiki 230: logged, export kept.
+    let sh = a.shield.as_ref().unwrap();
+    assert_eq!((sh.value, sh.source), (270.0, SourceKind::PublicExport));
+    let c = store.conflicts(&a.id).unwrap();
+    assert!(c.iter().any(|c| c.field == "shield"), "{c:?}");
+    let carrier = store.companions_named("Carrier Prime").unwrap().pop().unwrap();
+    assert_eq!(carrier.kind, CompanionKind::Sentinel);
+    assert!(carrier.kind.robotic() && carrier.claws.is_none());
+    let dorma = store.companions_named("Dorma Hound").unwrap().pop().unwrap();
+    assert_eq!(dorma.kind, CompanionKind::Hound);
+    assert!(dorma.health.is_none());
+    assert_eq!(store.counts().unwrap().companions, 5);
 }
 
 /// Condition Overload (Mechanic) rows land on the right attacks, with the

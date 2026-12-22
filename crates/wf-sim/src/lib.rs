@@ -313,6 +313,30 @@ pub fn simulate_resolved(
         aiming_mods,
         frame,
         defense,
+        companion: resolved.companion.as_ref().map(|rc| {
+            if rc.build.buffs.iter().any(|b| b.label == "Hunter Synergy") {
+                rules.add("companion.hunter_synergy");
+            }
+            let mut precepts = Vec::new();
+            let mut skipped = Vec::new();
+            for (name, lines) in &rc.precepts {
+                match wf_engine::precept::precept(name, lines) {
+                    Some(p) => precepts.push(p),
+                    None => skipped.push(name.as_str()),
+                }
+            }
+            if !skipped.is_empty() {
+                notes.push(format!("{}: not simulated: {}", rc.companion.name, skipped.join(", ")));
+            }
+            fight::SimCompanion {
+                name: rc.companion.name.clone(),
+                weapon: rc.weapon.clone(),
+                attack: rc.attack_index,
+                mods: rc.mods.clone(),
+                build: rc.build.clone(),
+                precepts,
+            }
+        }),
     };
     let n = opts.runs.max(1);
     let results: Vec<RunResult> = (0..n)

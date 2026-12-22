@@ -23,5 +23,11 @@ Trimmed copies of real source data, captured 2026-12-21, so tests run offline.
   2026-12-22): one or two entries each from the other `Module:Enemies/data/*`
   modules, same source and licence; entries unchanged.
 
+- `ExportSentinels_en.json` and `wiki/Companions_data.lua` (added
+  2026-12-22): Carrier Prime, Adarza Kavat, Smeeta Kavat and Panzer
+  Vulpaphyla from the export's sentinel manifest; the same four plus Dorma
+  Hound from `Module:Companions/data` (same source and licence as the other
+  modules); entries unchanged.
+
 Regenerate from fresh downloads with the script used to make them (not in the
 repo); expected values in `tests/import.rs` must then be re-checked.

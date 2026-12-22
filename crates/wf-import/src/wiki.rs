@@ -21,6 +21,7 @@ pub const WEAPON_PAGES: [&str; 8] = [
 pub const MODS_PAGE: &str = "Module:Mods/data";
 pub const WARFRAMES_PAGE: &str = "Module:Warframes/data";
 pub const ARCANES_PAGE: &str = "Module:Arcane/data";
+pub const COMPANIONS_PAGE: &str = "Module:Companions/data";
 /// Enemy modules, one per faction: the co-op factions `Module:Enemies/data`
 /// itself lists (revision 2830875).
 pub const ENEMY_PAGES: [&str; 14] = [
@@ -45,6 +46,7 @@ pub fn all_pages() -> Vec<&'static str> {
     v.push(MODS_PAGE);
     v.push(WARFRAMES_PAGE);
     v.push(ARCANES_PAGE);
+    v.push(COMPANIONS_PAGE);
     v.extend(ENEMY_PAGES);
     v.push(crate::co::CO_PAGE);
     v
@@ -187,6 +189,7 @@ pub struct WikiBundle {
     pub frames: Vec<WikiEntry>,
     pub arcanes: Vec<WikiEntry>,
     pub enemies: Vec<WikiEntry>,
+    pub companions: Vec<WikiEntry>,
     /// Rows of the Condition Overload (Mechanic) attack catalog.
     pub co_rows: Vec<crate::co::CoRow>,
     /// `Condition Overload (Mechanic)@<rev>`
@@ -228,6 +231,9 @@ impl WikiBundle {
         let (rev, src) = docs.get(ARCANES_PAGE).with_context(|| format!("missing wiki page {ARCANES_PAGE}"))?;
         let v = eval_module(ARCANES_PAGE, src)?;
         entries(ARCANES_PAGE, Some("Arcanes"), &v["Arcanes"], &mut b.arcanes, rev);
+        let (rev, src) = docs.get(COMPANIONS_PAGE).with_context(|| format!("missing wiki page {COMPANIONS_PAGE}"))?;
+        let v = eval_module(COMPANIONS_PAGE, src)?;
+        entries(COMPANIONS_PAGE, Some("Companions"), &v["Companions"], &mut b.companions, rev);
         for page in ENEMY_PAGES {
             let (rev, src) = docs.get(page).with_context(|| format!("missing wiki page {page}"))?;
             let v = eval_module(page, src)?;

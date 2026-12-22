@@ -106,6 +106,7 @@ function BuildDetail({ saved, onSaved }: { saved: SavedBuild; onSaved: () => voi
             {b.incarnon ? " (Incarnon)" : ""}
             {b.attack ? ` · ${b.attack}` : ""}
             {b.frame?.warframe ? ` · ${b.frame.warframe}` : ""}
+            {b.companion?.name ? ` · ${b.companion.name}` : ""}
             {b.ability_strength ? ` · strength ${pct(b.ability_strength)}` : ""}
           </span>
           {(b.buffs?.length ?? 0) > 0 && (
@@ -127,6 +128,8 @@ function BuildDetail({ saved, onSaved }: { saved: SavedBuild; onSaved: () => voi
           <TabsList variant="line" className="mb-4">
             <TabsTrigger value="board">Mod board</TabsTrigger>
             {b.frame && <TabsTrigger value="frame">Warframe</TabsTrigger>}
+            {b.companion && <TabsTrigger value="companion">Companion</TabsTrigger>}
+            {b.loadout && <TabsTrigger value="loadout">Loadout</TabsTrigger>}
             <TabsTrigger value="edit">Edit JSON</TabsTrigger>
           </TabsList>
           <TabsContent value="board">
@@ -137,6 +140,29 @@ function BuildDetail({ saved, onSaved }: { saved: SavedBuild; onSaved: () => voi
               <FrameBoard board={board.data?.frame} />
               {d?.frame && !d.frame.error && <Frame f={d.frame} surv={d.survival} build={b} />}
               {d?.frame?.error && <ErrorBox error={d.frame.error} />}
+            </TabsContent>
+          )}
+          {b.companion && (
+            <TabsContent value="companion" className="space-y-4">
+              <CompanionBoard board={board.data?.companion} stats={d?.companion} />
+            </TabsContent>
+          )}
+          {b.loadout && (
+            <TabsContent value="loadout" className="space-y-6">
+              <p className="text-[12px] text-muted-foreground">
+                Carried, not fired: {b.weapon} fires. These count through effects that read them (Hunter Synergy
+                reads the primary).
+              </p>
+              {(["primary", "secondary", "melee"] as const).map((slot) =>
+                board.data?.loadout?.[slot] ? (
+                  <div key={slot} className="space-y-2">
+                    <h3 className="cap text-[13px] font-semibold text-heading">
+                      {slot} · {d?.loadout?.[slot]?.build?.weapon ?? b.loadout[slot]?.weapon}
+                    </h3>
+                    <WeaponBoard board={board.data.loadout[slot]} hit={d?.loadout?.[slot]?.hit} />
+                  </div>
+                ) : null,
+              )}
             </TabsContent>
           )}
           <TabsContent value="edit">
@@ -289,6 +315,60 @@ function FrameBoard({ board }: { board: Json }) {
           mods[i] ? <ModCard key={i} c={mods[i]} /> : <EmptySlot key={i} />,
         )}
       </div>
+    </div>
+  );
+}
+
+function CompanionBoard({ board, stats }: { board: Json; stats: Json }) {
+  if (!board) return null;
+  const mods: Json[] = board.mods ?? [];
+  const precepts: Json[] = board.precepts ?? [];
+  const c = stats?.companion;
+  const h = stats?.hit ?? {};
+  return (
+    <div className="flex flex-col gap-4">
+      {stats?.error && <ErrorBox error={stats.error} />}
+      {c && (
+        <Section title={`${c.name} · ${c.kind}${stats.weapon ? ` · ${stats.weapon}` : ""}`}>
+          <div className="grid grid-cols-6 gap-x-2 gap-y-3">
+            <Figure label="Health" value={num(c.health)} />
+            <Figure label="Shields" value={num(c.shield)} />
+            <Figure label="Armor" value={num(c.armor)} />
+            <Figure label="Crit" value={pct(h.crit_chance)} sub={`×${num(h.crit_multiplier)}`} />
+            <Figure label="Status" value={pct(h.status_chance)} sub={`arsenal ${num(h.arsenal)}`} />
+            <Figure
+              label="Per attack"
+              value={num(h.per_shot)}
+              sub={`${num(h.fire_rate)}/s × ${pct(stats.attack_share)} attacking`}
+              tone="text-primary"
+            />
+          </div>
+        </Section>
+      )}
+      <div className="grid grid-cols-5 gap-3">
+        {Array.from({ length: Math.max(5, mods.length) }, (_, i) =>
+          mods[i] ? <ModCard key={i} c={mods[i]} /> : <EmptySlot key={i} />,
+        )}
+      </div>
+      {precepts.length > 0 && (
+        <div className="grid grid-cols-5 gap-3">
+          {precepts.map((p, i) => (
+            <ModCard key={i} c={p} />
+          ))}
+        </div>
+      )}
+      {(stats?.precepts?.length ?? 0) > 0 && (
+        <ul className="flex flex-col gap-1 text-[12px] text-muted-foreground">
+          {stats.precepts.map((p: Json, i: number) => (
+            <li key={i}>
+              {p.name}: {p.simulated ? <Tag tone="measured">simulated</Tag> : <Tag tone="assumed">not simulated</Tag>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(stats?.assumed?.length ?? 0) > 0 && (
+        <p className="text-[11px] text-muted-foreground">Assumed: {stats.assumed.join(", ")}</p>
+      )}
     </div>
   );
 }

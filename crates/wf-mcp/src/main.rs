@@ -72,7 +72,7 @@ fn d_seed() -> u64 {
 struct SearchItemsArgs {
     /// Part of a name, e.g. "pixia".
     query: String,
-    /// weapon, mod, arcane, warframe or enemy.
+    /// weapon, mod, arcane, warframe, enemy or companion.
     #[serde(default)]
     kind: Option<String>,
     #[serde(default = "d_limit")]
@@ -179,6 +179,12 @@ struct NameArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct CompanionArgs {
+    /// A build with a "companion", a saved build's name, or a companion's name.
+    build: Value,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct FrameArgs {
     /// A build with a "frame", or a saved build's name.
     build: Value,
@@ -255,8 +261,12 @@ struct ComputeHitArgs {
     /// "buffs": [...], "stacks": {"Galvanized Shot": 3}, "frame": {"warframe": "Titania",
     /// "mods": ["Intensify", ...], "shards": ["+10% Ability Strength"], "helminth": {"replaces": "Spellbind",
     /// "ability": "Roar"}, "casts": ["Roar", {"ability": "Razorwing", "mode": "channel"}, {"ability": "Reservoirs", "variant": "Haste"},
-    /// {"ability": "Fractured Blast", "mode": "once"}]}}, or a saved
-    /// build's name. The frame sets Ability Strength (or give "ability_strength") and its casts' buffs.
+    /// {"ability": "Fractured Blast", "mode": "once"}]},
+    /// "companion": {"name": "Adarza Kavat", "mods": ["Maul", "Bite", "Hunter Synergy"],
+    /// "precepts": ["Cat's Eye", "Sharpened Claws"]} (robotic ones need "weapon"; beasts use their claws),
+    /// "loadout": {"primary": {"weapon": "Braton Prime", "mods": [...]}, "secondary": {...}, "melee": {...}}},
+    /// or a saved build's name. The frame sets Ability Strength (or give "ability_strength") and its casts' buffs.
+    /// "weapon" is the one that fires; the loadout's weapons count only through effects that read them.
     build: Value,
     /// {"enemy": "Heavy Gunner", "level": 200, "steel_path": true, "statuses": {"viral": 10}}
     /// or a raw Target (faction, armor, statuses, location). Omit for no target.
@@ -320,7 +330,10 @@ struct OptimizeArgs {
     ///  "scenario": {...}, "arcane_options": [["Secondary Enervate"], ...], "also": [scenarios],
     ///  "objective": "clear_time"|"time_to_kill"|"sustained_dps"|"burst_dps"|"kills_per_minute",
     ///  "exclude": [mod names], "capacity": 60, "max_forma": null, "simulate_top": 200, "runs": 100,
-    ///  "analyze_top": 3, "return_top": 3, "seed": 1}
+    ///  "analyze_top": 3, "return_top": 3, "seed": 1}.
+    /// Loadout search: add "companions": [companion builds, or null for none] and/or
+    /// "frames": [frame builds or null], and "beam": 3. The weapon is optimized first, then its best
+    /// "beam" builds are simulated with each frame and companion (and again without the companion).
     request: Value,
 }
 
@@ -481,6 +494,13 @@ impl Server {
             .await
             .unwrap_or_else(|e| Err(format!("internal error: {e}")));
         reply(out)
+    }
+
+    #[tool(description = "A companion's body (health, shields, armor), its weapon's modded hit (Hunter \
+        Synergy included when the build has a primary), the share of its fire rate it attacks at, and which \
+        of its precepts the simulator runs. Give a build with a \"companion\" or just a companion's name.")]
+    async fn companion_stats(&self, Parameters(a): Parameters<CompanionArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |_, s| tools::companion_stats(s, &a.build)).await
     }
 
     #[tool(description = "A job's status, stage, progress and best builds so far.")]
@@ -726,9 +746,15 @@ fn start_optimize(state: Arc<State>, mut request: Value) -> Out {
     let store = tools::open(&state.db)?;
     let mut d = Defaults::default();
     d.request(&store, &mut request)?;
-    let req: wf_opt::OptimizeRequest = serde_json::from_value(request.clone()).map_err(|e| format!("request: {e}"))?;
+    let loadout = ["companions", "frames"].iter().any(|k| request.get(*k).is_some_and(|v| !v.is_null()));
+    let lreq: wf_opt::LoadoutRequest = serde_json::from_value(request.clone()).map_err(|e| format!("request: {e}"))?;
+    let req = lreq.weapon.clone();
     // Fail fast on a bad build or scenario.
     wf_engine::resolve(&catalog::StoreCatalog::new(&store), &req.build)?;
+    for c in lreq.companions.iter().flatten() {
+        let b = wf_engine::Build { companion: Some(c.clone()), ..req.build.clone() };
+        wf_engine::resolve(&catalog::StoreCatalog::new(&store), &b)?;
+    }
     let dv = store.latest_data_version().ok().flatten().map(|d| d.id);
     let id = state
         .writer
@@ -759,6 +785,28 @@ fn start_optimize(state: Arc<State>, mut request: Value) -> Out {
                     w(&|s| s.job_progress(id, p.stage, p.fraction, p.partial.as_ref()));
                 }
             };
+            if loadout {
+                let r = wf_opt::optimize_loadout(&cat, &lreq, &progress, &cancel)?;
+                let mut v = serde_json::to_value(&r).map_err(|e| e.to_string())?;
+                // The same shape as a weapon search: "builds" are the combinations.
+                if let Some(o) = v.as_object_mut() {
+                    let combos = o.remove("combinations").unwrap_or_default();
+                    let mut assumed: std::collections::BTreeSet<String> = o["weapon_search"]["assumed"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect();
+                    for c in combos.as_array().into_iter().flatten() {
+                        assumed.extend(
+                            c["assumed"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)),
+                        );
+                    }
+                    o.insert("builds".into(), combos);
+                    o.insert("assumed".into(), json!(assumed));
+                }
+                return Ok(v);
+            }
             let r = wf_opt::optimize(&cat, &req, &progress, &cancel)?;
             serde_json::to_value(&r).map_err(|e| e.to_string())
         })();

@@ -1,0 +1,52 @@
+{
+ "ExportSentinels": [
+  {
+   "uniqueName": "/Lotus/Types/Sentinels/SentinelPowersuits/PrimeCarrierPowerSuit",
+   "name": "Carrier Prime",
+   "health": 650,
+   "shield": 300,
+   "armor": 150,
+   "stamina": 8,
+   "power": 100,
+   "codexSecret": false,
+   "description": "This ornate sentinel is an excellent example of late Orokin craftsmanship and styling.",
+   "productCategory": "Sentinels"
+  },
+  {
+   "uniqueName": "/Lotus/Types/Game/CatbrowPet/MirrorCatbrowPetPowerSuit",
+   "name": "Adarza Kavat",
+   "health": 310,
+   "shield": 270,
+   "armor": 300,
+   "stamina": 8,
+   "power": 100,
+   "codexSecret": false,
+   "description": "A vicious and deadly Kavat prized for its combat prowess, offering increased critical chance and punishing those that dare attack it.",
+   "productCategory": "KubrowPets"
+  },
+  {
+   "uniqueName": "/Lotus/Types/Game/CatbrowPet/CheshireCatbrowPetPowerSuit",
+   "name": "Smeeta Kavat",
+   "health": 390,
+   "shield": 230,
+   "armor": 300,
+   "stamina": 8,
+   "power": 100,
+   "codexSecret": false,
+   "description": "This sly feline is playful yet devious.",
+   "productCategory": "KubrowPets"
+  },
+  {
+   "uniqueName": "/Lotus/Types/Friendly/Pets/CreaturePets/ArmoredInfestedCatbrowPetPowerSuit",
+   "name": "Panzer Vulpaphyla",
+   "health": 680,
+   "shield": 370,
+   "armor": 300,
+   "stamina": 8,
+   "power": 100,
+   "codexSecret": false,
+   "description": "Fast and foxy, Vulpaphyla are agile allies to bring along on your next adventure.",
+   "productCategory": "KubrowPets"
+  }
+ ]
+}

@@ -11,17 +11,18 @@ use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::path::Path;
 use wf_core::{
-    total_damage, AttackForm, Conflict, DataVersion, Enemy, EntityKind, FieldProvenance, ItemId, Mod, ReloadStyle,
-    SourceKind, SourceRef, Warframe, Weapon,
+    total_damage, AttackForm, Companion, Conflict, DataVersion, Enemy, EntityKind, FieldProvenance, ItemId, Mod,
+    ReloadStyle, SourceKind, SourceRef, Warframe, Weapon,
 };
 
-const SCHEMA_VERSION: i32 = 6;
+const SCHEMA_VERSION: i32 = 7;
 const SCHEMA_V1: &str = include_str!("schema.sql");
 const SCHEMA_V2: &str = include_str!("schema_v2.sql");
 const SCHEMA_V3: &str = include_str!("schema_v3.sql");
 const SCHEMA_V4: &str = include_str!("schema_v4.sql");
 const SCHEMA_V5: &str = include_str!("schema_v5.sql");
 const SCHEMA_V6: &str = include_str!("schema_v6.sql");
+const SCHEMA_V7: &str = include_str!("schema_v7.sql");
 
 pub mod app;
 pub use app::{Job, JobStatus, PatchNote, RunRecord, SavedBuild, ScriptRecord, TestRecord};
@@ -49,6 +50,7 @@ pub struct ImportBatch {
     pub mods: Vec<Mod>,
     pub warframes: Vec<Warframe>,
     pub enemies: Vec<Enemy>,
+    pub companions: Vec<Companion>,
     pub provenance: Vec<FieldProvenance>,
     pub conflicts: Vec<Conflict>,
     pub source_records: Vec<SourceRecord>,
@@ -63,6 +65,7 @@ pub struct Counts {
     pub mods: i64,
     pub warframes: i64,
     pub enemies: i64,
+    pub companions: i64,
     pub conflicts: i64,
     pub provenance: i64,
 }
@@ -164,6 +167,12 @@ impl Store {
             tx.pragma_update(None, "user_version", 6)?;
             tx.commit()?;
         }
+        if v < 7 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(SCHEMA_V7)?;
+            tx.pragma_update(None, "user_version", 7)?;
+            tx.commit()?;
+        }
         Ok(())
     }
 
@@ -233,7 +242,7 @@ impl Store {
 
         tx.execute_batch(
             "DELETE FROM attacks; DELETE FROM mod_stats; DELETE FROM weapons; DELETE FROM mods;
-             DELETE FROM warframes; DELETE FROM enemies; DELETE FROM field_provenance; DELETE FROM conflicts;
+             DELETE FROM warframes; DELETE FROM enemies; DELETE FROM companions; DELETE FROM field_provenance; DELETE FROM conflicts;
              DELETE FROM source_records;",
         )?;
 
@@ -375,6 +384,24 @@ impl Store {
                     serde_json::to_string(x)?
                 ])
                 .with_context(|| format!("enemy {}", x.id))?;
+            }
+
+            let mut c = tx.prepare(
+                "INSERT INTO companions(id, name, kind, health, shield, armor, data_version, record)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            )?;
+            for x in &batch.companions {
+                c.execute(params![
+                    x.id.as_str(),
+                    x.name,
+                    x.kind.as_str(),
+                    x.health.as_ref().map(|v| v.value),
+                    x.shield.as_ref().map(|v| v.value),
+                    x.armor.as_ref().map(|v| v.value),
+                    dv,
+                    serde_json::to_string(x)?
+                ])
+                .with_context(|| format!("companion {}", x.id))?;
             }
 
             let mut p = tx.prepare(
@@ -523,6 +550,18 @@ impl Store {
         self.records("SELECT record FROM enemies WHERE faction = ?1 COLLATE NOCASE ORDER BY name", faction)
     }
 
+    pub fn companion(&self, id: &ItemId) -> Result<Option<Companion>> {
+        Ok(self.records("SELECT record FROM companions WHERE id = ?1", id.as_str())?.pop())
+    }
+
+    pub fn companions_named(&self, name: &str) -> Result<Vec<Companion>> {
+        self.records("SELECT record FROM companions WHERE name = ?1 COLLATE NOCASE ORDER BY id", name)
+    }
+
+    pub fn all_companions(&self) -> Result<Vec<Companion>> {
+        self.records("SELECT record FROM companions WHERE ?1 = ?1 ORDER BY name", "")
+    }
+
     pub fn provenance(&self, id: &ItemId) -> Result<Vec<FieldProvenance>> {
         let mut stmt = self.conn.prepare(
             "SELECT entity_kind, field, source, locator, value_json FROM field_provenance
@@ -580,6 +619,7 @@ impl Store {
             mods: q("mods")?,
             warframes: q("warframes")?,
             enemies: q("enemies")?,
+            companions: q("companions")?,
             conflicts: q("conflicts")?,
             provenance: q("field_provenance")?,
         })
@@ -596,6 +636,7 @@ fn parse_entity_kind(s: &str) -> Result<EntityKind> {
         "mod" => EntityKind::Mod,
         "warframe" => EntityKind::Warframe,
         "enemy" => EntityKind::Enemy,
+        "companion" => EntityKind::Companion,
         _ => bail!("unknown entity kind {s:?}"),
     })
 }

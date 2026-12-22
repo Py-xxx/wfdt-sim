@@ -30,7 +30,7 @@ Tools: `search_items`, `get_item`, `search_mods`, `get_mechanic`, `list_mechanic
 `query_data`, `save_build`, `list_builds`, and for calibration `sensitivity`, `plan_test`,
 `record_test`, `list_tests`, `get_test`, `stale_results`, `watch_patches`, `reset_rule`, and for
 Warframes `get_ability`, `frame_stats`, `draft_script`, `validate_script`, `promote_script`,
-`list_scripts`.
+`list_scripts`, and `companion_stats`.
 Every result carries the data version, a confidence level and the assumed rules it
 depends on.
 
@@ -84,16 +84,41 @@ setting (`incoming_hit_rate`, `enemy_fire_share`) until measured.
 ./target/release/thicc incoming-test build.json --enemy Lancer --level 100       # Simulacrum plan for incoming damage
 ```
 
+## Companions and loadouts
+
+`thicc sync --wiki` imports companions (`Module:Companions/data`, checked against the
+export's sentinels): body stats, kind and claws. A build can bring one, and carry its
+other weapons:
+
+```json
+{"weapon": "Braton Prime", "mods": ["Serration", "Point Strike"],
+ "companion": {"name": "Adarza Kavat", "mods": ["Maul", "Bite", "Hunter Synergy"],
+               "precepts": ["Cat's Eye", "Sharpened Claws"]},
+ "loadout": {"secondary": {"weapon": "Lex Prime", "mods": ["Hornet Strike"]}}}
+```
+
+The companion fights on its own (claws for beasts; robotic ones need `"weapon"`). Its
+procs land on enemies. Sharpened Claws strips armor for the player and Cat's Eye adds
+critical chance; precepts the engine can't read yet are listed as "not simulated". Hunter
+Synergy reads the primary (the fired one, or the loadout's). Only `"weapon"` fires: the
+loadout counts only through effects that read it. A loadout search tries the best
+weapon builds with each companion and Warframe, and also without the companion:
+
+```sh
+./target/release/thicc loadout request.json   # an optimize request plus "companions", "frames", "beam"
+```
+
 ## Desktop app
 
 A Tauri 2 app (React, shadcn/ui) in `app/` shows what Claude runs: it reads the same
 SQLite file as the MCP server. **Jobs** follows optimizer searches live and lists the
 ranked builds; **Builds** lays a build out as a mod board (cards with the mod's art,
 rarity frame, drain in its slot, rank and the text at that rank; capacity and Forma as
-the optimizer fits them), with one hit, the Warframe's stats, casts and EHP, a JSON
+the optimizer fits them), with one hit, the Warframe's stats, casts and EHP, the
+companion's board and stats, the carried weapons, a JSON
 editor, and side-by-side comparison; **Results** replays a stored fight from its seed
 with distributions, DPS over time, uptimes, energy and ammo, and survival. ⌘K searches
-builds, mods, weapons, Warframes, enemies and rules, with a preview of each.
+builds, mods, weapons, Warframes, enemies, companions and rules, with a preview of each.
 **Mechanics** lists every rule with its status, wiki source (with revision), why it
 is assumed, the readings a test can tell apart, its tests and the runs that used it.
 **Tests** shows Simulacrum recipes and predictions and records what you saw; the

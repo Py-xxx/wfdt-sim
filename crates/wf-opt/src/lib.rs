@@ -12,11 +12,13 @@
 //!    how the build does in the other scenarios.
 
 pub mod capacity;
+pub mod loadout;
 pub mod pool;
 pub mod screen;
 pub mod search;
 
 use capacity::Fit;
+pub use loadout::{optimize_loadout, LoadoutRequest, LoadoutResult};
 use pool::{PoolMod, Skipped};
 use rayon::prelude::*;
 use search::{Cand, Space};

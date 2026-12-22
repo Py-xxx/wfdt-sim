@@ -43,6 +43,11 @@ pub struct Rule {
 }
 
 const CALC: &str = "https://wiki.warframe.com/w/Damage/Calculation?oldid=2831612";
+const BUFFS_DEFENSE: &str = "https://wiki.warframe.com/w/Buff_%26_Debuff/Buffs/Defense?oldid=2812916";
+const COMPANION: &str = "https://wiki.warframe.com/w/Companion?oldid=2826089";
+const SHARPENED_CLAWS: &str = "https://wiki.warframe.com/w/Sharpened_Claws?oldid=2795302";
+const HUNTER_SYNERGY: &str = "https://wiki.warframe.com/w/Hunter_Synergy?oldid=2738023";
+const CATS_EYE: &str = "https://wiki.warframe.com/w/Cat%27s_Eye?oldid=2793263";
 const CRIT: &str = "https://wiki.warframe.com/w/Critical_Hit?oldid=2835010";
 const STATUS: &str = "https://wiki.warframe.com/w/Status_Effect?oldid=2836471";
 const DAMAGE: &str = "https://wiki.warframe.com/w/Damage?oldid=2836454";
@@ -537,6 +542,36 @@ pub static RULES: &[Rule] = &[
     rule!("mods.sim_triggers", Assumed, NONE,
         "On Kill, On Hit, On Headshot, On Weak Point, On Reload, On Critical Hit and On <Status> Effect stacks are gained by those events, each stack with its own timer; When Aiming is on while firing; other triggers use the build's fixed stacks.",
         "Some mods refresh all stacks instead; measure Galvanized mods."),
+    rule!("defense.evasion", Assumed, BUFFS_DEFENSE,
+        "Evasion (Razorwing's 50%) makes that share of enemy shots miss; several sources multiply the chance to be hit; melee attacks are not evaded.",
+        "The wiki says only that shots \"suffer from heavy inaccuracy, often missing\"; measure hits taken in Razorwing."),
+    // Companions
+    rule!("companion.immortal", WikiStated, COMPANION,
+        "Companions do not die: at zero health they are Incapacitated for 60 s, then revive with 5 s of invulnerability."),
+    rule!("companion.not_targeted", Assumed, NONE,
+        "Enemies attack only the player, so the companion is never incapacitated and fights the whole time.",
+        "Enemies do shoot companions; how often is not on the wiki. A companion knocked out for 60 s loses that stretch."),
+    rule!("companion.attack_rate", Assumed, NONE,
+        "The companion attacks at its weapon's fire rate (attack speed for claws) 70% of the time and spends the rest moving between targets; a weapon with a magazine reloads like the player's.",
+        "A guess until a Simulacrum test counts the companion's hits per 10 s."),
+    rule!("companion.targets", Assumed, NONE,
+        "The companion attacks the enemy nearest the player and hits the body."),
+    rule!("companion.no_player_triggers", Assumed, NONE,
+        "Companion hits do not trigger the player's mods and arcanes (On Hit, On Critical Hit, On <Status> Effect); the statuses they apply still count toward the player's Condition Overload-type bonuses.",
+        "The wiki does not say whether arcanes like Cascadia Flare count companion procs."),
+    rule!("companion.no_frame_buffs", Assumed, NONE,
+        "The Warframe's buffs on weapons (Roar, Eclipse, strength-scaled bonuses) do not reach the companion's weapon; effects on enemies (armor strip, vulnerability, statuses) do.",
+        "Some buffs, Roar among them, say they affect allies; companions may count."),
+    rule!("companion.hunter_synergy", WikiStated, HUNTER_SYNERGY,
+        "Hunter Synergy adds its share (30% at max rank) of the primary weapon's total modded critical chance to the companion's claws, after their other mods; the Incarnon form does not raise it."),
+    rule!("precept.sharpened_claws", WikiStated, SHARPENED_CLAWS,
+        "Sharpened Claws: every 4 s the Kavat's attack deals its mod's damage multiplier (300% at max rank, multiplying all other bonuses) and strips its armor percentage (120%) of that enemy's armor, once per enemy, for good."),
+    rule!("precept.cats_eye", WikiStated, CATS_EYE,
+        "Cat's Eye adds its critical chance (60 percentage points at max rank) after other bonuses for its duration (10 s) when an enemy is within 25 m; the cooldown (20 s) starts when the buff ends.",
+        ""),
+    rule!("precept.player_only", Assumed, NONE,
+        "Precept buffs for allies reach the player's weapon; the companion's own weapon is not counted among the allies.",
+        "Whether Cat's Eye raises the Kavat's own critical chance is not stated."),
 
 ];
 
@@ -591,6 +626,12 @@ pub static ALTERNATIVES: &[Alternative] = &[
         "electricity.stops_on_death",
         "continues",
         "An Electricity proc keeps ticking where its host died, like a Gas cloud."
+    ),
+    alt!("companion.attack_rate", "always", "The companion attacks at its weapon's full fire rate the whole fight."),
+    alt!(
+        "companion.no_player_triggers",
+        "status_triggers",
+        "Companion hits that apply a status give the player's On <Status> Effect arcanes a stack (Cascadia Flare)."
     ),
     alt!(
         "mods.sim_triggers",

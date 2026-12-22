@@ -87,6 +87,14 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Search a whole loadout: optimize the weapon, then try its best builds with each Warframe setup and companion.
+    Loadout {
+        /// Request as JSON or a path: an optimize request plus "frames", "companions" and "beam".
+        request: String,
+        /// Print the full result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// List the mechanics rules the calculator uses, with status and source.
     Rules {
         /// Only the assumed ones.
@@ -484,6 +492,44 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&r)?);
             } else {
                 print_opt(&r);
+            }
+        }
+        Cmd::Loadout { request, json } => {
+            let req: wf_opt::LoadoutRequest = json_arg(&request)?;
+            let cat = StoreCatalog::new(&store);
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let progress = |p: wf_opt::Progress| eprintln!("[{:>3.0}%] {}", p.fraction * 100.0, p.stage);
+            let r = wf_opt::optimize_loadout(&cat, &req, &progress, &cancel).map_err(anyhow::Error::msg)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                for c in &r.combinations {
+                    let pet = c.build.companion.as_ref().map(|p| p.name.as_str()).unwrap_or("no companion");
+                    let frame = c.build.frame.as_ref().map(|f| f.warframe.as_str()).unwrap_or("no Warframe");
+                    let mods: Vec<String> = c
+                        .build
+                        .mods
+                        .iter()
+                        .map(|m| match m {
+                            wf_engine::BuildMod::Named { name, .. } => name.clone(),
+                            wf_engine::BuildMod::Custom { custom } => custom.name.clone(),
+                        })
+                        .collect();
+                    println!(
+                        "#{} {:.2} ({:.2}–{:.2})  {} + {} + {}{}",
+                        c.rank,
+                        c.value,
+                        c.range.0,
+                        c.range.1,
+                        frame,
+                        pet,
+                        mods.join(", "),
+                        c.companion_gain_pct.map(|g| format!("  companion {g:+.0}%")).unwrap_or_default()
+                    );
+                }
+                for n in &r.notes {
+                    println!("note: {n}");
+                }
             }
         }
         Cmd::Rules { assumed, status } => {

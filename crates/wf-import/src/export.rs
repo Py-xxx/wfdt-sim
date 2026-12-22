@@ -12,9 +12,11 @@ pub const UPGRADES: &str = "ExportUpgrades_en.json";
 pub const WARFRAMES: &str = "ExportWarframes_en.json";
 /// Relics and arcanes; arcanes are the entries with `levelStats`.
 pub const ARCANES: &str = "ExportRelicArcane_en.json";
+/// Sentinels and beasts (not hounds or MOAs: those are built from parts).
+pub const SENTINELS: &str = "ExportSentinels_en.json";
 
 /// Manifests the importer reads.
-pub const NEEDED: [&str; 4] = [WEAPONS, UPGRADES, WARFRAMES, ARCANES];
+pub const NEEDED: [&str; 5] = [WEAPONS, UPGRADES, WARFRAMES, ARCANES, SENTINELS];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexEntry {
@@ -103,10 +105,12 @@ pub struct ExportBundle {
     pub mod_sets: Vec<Value>,
     pub warframes: Vec<Value>,
     pub arcanes: Vec<Value>,
+    pub sentinels: Vec<Value>,
     pub weapons_loc: String,
     pub upgrades_loc: String,
     pub warframes_loc: String,
     pub arcanes_loc: String,
+    pub sentinels_loc: String,
 }
 
 impl ExportBundle {
@@ -122,16 +126,19 @@ impl ExportBundle {
         let (upgrades_loc, u) = get(UPGRADES)?;
         let (warframes_loc, f) = get(WARFRAMES)?;
         let (arcanes_loc, a) = get(ARCANES)?;
+        let (sentinels_loc, sn) = get(SENTINELS)?;
         let bundle = ExportBundle {
             weapons: list(&w, "ExportWeapons"),
             upgrades: list(&u, "ExportUpgrades"),
             mod_sets: list(&u, "ExportModSet"),
             warframes: list(&f, "ExportWarframes"),
             arcanes: list(&a, "ExportRelicArcane"),
+            sentinels: list(&sn, "ExportSentinels"),
             weapons_loc,
             upgrades_loc,
             warframes_loc,
             arcanes_loc,
+            sentinels_loc,
         };
         if bundle.weapons.is_empty()
             || bundle.upgrades.is_empty()

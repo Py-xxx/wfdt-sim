@@ -10,17 +10,18 @@ pub mod defense;
 pub mod elements;
 pub mod exalted;
 pub mod frame;
+pub mod precept;
 pub mod quant;
 pub mod resolve;
 pub mod rules;
 pub mod target;
 
-pub use build::{AttackRef, Buff, BuffKind, Build, BuildMod, CustomMod};
+pub use build::{AttackRef, Buff, BuffKind, Build, BuildMod, CompanionBuild, CustomMod, Loadout};
 pub use calc::{calculate, HitReport, ResolvedMod};
 pub use frame::{
     CastMode, CastOutcome, CastPlan, FrameBuild, FrameStats, HelminthSwap, ResolvedFrame, SlotAbility, TimedBuff,
 };
-pub use resolve::{resolve, Catalog, Resolved};
+pub use resolve::{resolve, Catalog, Resolved, ResolvedCompanion};
 pub use target::{Location, Part, Statuses, Target};
 
 /// Resolves a build against a catalog and calculates one hit.

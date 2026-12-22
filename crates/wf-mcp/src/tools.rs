@@ -215,6 +215,7 @@ pub fn search_items(store: &Store, query: &str, kind: Option<&str>, limit: usize
         ("mod", "mods", "coalesce(mod_type, '') || coalesce(' / ' || compat_name, '')"),
         ("warframe", "warframes", "kind"),
         ("enemy", "enemies", "faction || coalesce(' / ' || kind, '')"),
+        ("companion", "companions", "kind"),
     ];
     let mut out = Vec::new();
     for (k, table, info) in tables {
@@ -328,6 +329,16 @@ pub fn get_item(store: &Store, name: &str, kind: Option<&str>, detail: bool) -> 
             found.push(("enemy".into(), e.id.as_str().to_string(), if detail { v } else { unsource(v) }));
         }
     }
+    if want("companion") {
+        let cs = match store.companion(&id).map_err(err)? {
+            Some(c) => vec![c],
+            None => store.companions_named(name).map_err(err)?,
+        };
+        for c in cs {
+            let v = serde_json::to_value(&c).map_err(err)?;
+            found.push(("companion".into(), c.id.as_str().to_string(), if detail { v } else { unsource(v) }));
+        }
+    }
     if found.is_empty() {
         return Err(format!("nothing named {name:?}; try search_items"));
     }
@@ -433,7 +444,8 @@ pub fn data_status(store: &Store) -> Out {
         "engine": ENGINE,
         "counts": {
             "weapons": counts.weapons, "attacks": counts.attacks, "mods": counts.mods - arcanes, "arcanes": arcanes,
-            "warframes": counts.warframes, "enemies": counts.enemies, "source_conflicts": counts.conflicts,
+            "warframes": counts.warframes, "enemies": counts.enemies, "companions": counts.companions,
+            "source_conflicts": counts.conflicts,
         },
         "data": dv.map(|d| json!({"id": d.id, "imported": d.created_at, "export_index": d.index_hash,
                                    "wiki_pages": d.wiki_revisions.len()})),
@@ -608,6 +620,9 @@ fn objective_view(r: &SimReport, sc: &Scenario) -> Value {
     let obj = Objective::default_for(sc.kind);
     let m = measure(obj, r, sc);
     let mut v = json!({"objective": obj, "median": m.median, "p10": m.p10, "p90": m.p90});
+    if let Some(c) = &r.companion {
+        v["companion_share"] = json!((c.share.median * 1000.0).round() / 1000.0);
+    }
     if let Some(s) = &r.survival {
         v["survival_chance"] = json!(s.survival_chance);
         v["time_to_death"] = json!(s.time_to_death.map(|t| t.median));
@@ -769,6 +784,16 @@ pub fn explain_build(store: &Store, a: &SimArgs) -> Out {
 
 pub fn compact_opt(r: &Value) -> Value {
     let mut v = r.clone();
+    // A loadout search: its weapon stage shrinks to its counts.
+    if let Some(w) = v.get_mut("weapon_search") {
+        let n = w["builds"].as_array().map(Vec::len);
+        *w = json!({"builds": n, "search": compact_opt(&json!({"search": w["search"].clone()}))["search"]});
+    }
+    if let Some(builds) = v.get_mut("builds").and_then(Value::as_array_mut) {
+        for b in builds.iter_mut() {
+            drop_keys(b, &["assumed"]);
+        }
+    }
     if let Some(builds) = v.get_mut("builds").and_then(Value::as_array_mut) {
         for b in builds {
             if let Some(Value::Object(s)) = b.get_mut("summary") {
@@ -804,6 +829,70 @@ pub fn compact_opt(r: &Value) -> Value {
     }
     drop_keys(&mut v, &["scenario"]);
     tidy(v)
+}
+
+/// A companion's body, its weapon's hit (with its mods, Hunter Synergy and
+/// the player's assumptions) and which of its precepts the simulator runs.
+/// `build` is a build with a "companion", or just a companion's name.
+pub fn companion_stats(store: &Store, build: &Value) -> Out {
+    let b = match build {
+        Value::String(n) if store.saved_build(n).map_err(err)?.is_none() => Build {
+            weapon: String::new(),
+            companion: Some(wf_engine::CompanionBuild { name: n.clone(), ..Default::default() }),
+            ..Default::default()
+        },
+        _ => build_arg(store, build)?,
+    };
+    let cb = b.companion.clone().ok_or("the build has no \"companion\"")?;
+    let cat = StoreCatalog::new(store);
+    let mut notes = Vec::new();
+    // Without a player weapon the companion is resolved on its own.
+    let rc = if b.weapon.is_empty() {
+        wf_engine::resolve::resolve_companion(&cat, &cb, &b, &mut notes)?
+    } else {
+        let r = wf_engine::resolve(&cat, &b)?;
+        notes.extend(r.notes);
+        r.companion.ok_or("the companion did not resolve")?
+    };
+    let hit = wf_engine::calc::calculate(
+        &rc.weapon,
+        &rc.weapon.attacks[rc.attack_index],
+        &rc.mods,
+        &rc.build,
+        &Target::default(),
+    );
+    let mut precepts = Vec::new();
+    let mut assumed = BTreeSet::new();
+    for (name, lines) in &rc.precepts {
+        match wf_engine::precept::precept(name, lines) {
+            Some(p) => {
+                if rules::status(p.rule).uncertain() {
+                    assumed.insert(p.rule.to_string());
+                }
+                precepts.push(
+                    json!({"name": name, "simulated": true, "effect": format!("{:?}", p.effect), "rule": p.rule}),
+                );
+            }
+            None => precepts.push(json!({"name": name, "simulated": false, "text": lines})),
+        }
+    }
+    for id in ["companion.attack_rate", "companion.targets", "companion.not_targeted", "companion.no_player_triggers"] {
+        assumed.insert(id.to_string());
+    }
+    let c = &rc.companion;
+    let v = json!({
+        "companion": {"name": c.name, "kind": c.kind.as_str(), "robotic": c.kind.robotic(),
+                      "health": c.health.as_ref().map(|x| x.value), "shield": c.shield.as_ref().map(|x| x.value),
+                      "armor": c.armor.as_ref().map(|x| x.value)},
+        "weapon": rc.weapon.name,
+        "mods": rc.mods.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
+        "hit": {"per_shot": hit.expected.per_shot.health.round(), "arsenal": hit.modded.arsenal_total,
+                "crit_chance": hit.modded.crit_chance, "crit_multiplier": hit.modded.crit_multiplier,
+                "status_chance": hit.modded.status_chance, "fire_rate": hit.modded.timing.fire_rate},
+        "attack_share": wf_sim::fight::COMPANION_ATTACK_SHARE,
+        "precepts": precepts,
+    });
+    Ok(envelope(store, v, &assumed, &notes))
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! builds on these.
 
 pub mod ability;
+pub mod companion;
 pub mod enemy;
 pub mod enums;
 pub mod mods;
@@ -13,6 +14,7 @@ pub mod warframe;
 pub mod weapon;
 
 pub use ability::*;
+pub use companion::*;
 pub use enemy::*;
 pub use enums::*;
 pub use mods::*;

@@ -38,6 +38,12 @@ impl Catalog for StoreCatalog<'_> {
             _ => self.store.mods_named(name).unwrap_or_default(),
         }
     }
+    fn companions(&self, name: &str) -> Vec<wf_core::Companion> {
+        match self.store.companion(&ItemId::new(name)) {
+            Ok(Some(c)) => vec![c],
+            _ => self.store.companions_named(name).unwrap_or_default(),
+        }
+    }
     fn warframes(&self, name: &str) -> Vec<Warframe> {
         match self.store.warframe(&ItemId::new(name)) {
             Ok(Some(w)) => vec![w],

@@ -222,8 +222,27 @@ impl<'a> Run<'a> {
             sv.attacks += 1;
         }
         let ranged = !g.melee;
+        // Evasion: chances to be hit multiply across effects.
+        let evade = if ranged && self.s.frame.is_some() {
+            1.0 - self
+                .active_defenses()
+                .into_iter()
+                .map(|(i, di)| 1.0 - self.defense_spec(i, di).evasion.clamp(0.0, 1.0))
+                .product::<f64>()
+        } else {
+            0.0
+        };
         for _ in 0..g.pellets.max(1) {
             if self.rng.chance(self.s.realism.incoming_hit_rate) {
+                if evade > 0.0 {
+                    self.rules.add("defense.evasion");
+                    if self.rng.chance(evade) {
+                        if let Some(sv) = self.out.survival.as_mut() {
+                            sv.evaded += 1;
+                        }
+                        continue;
+                    }
+                }
                 self.take_hit(g.other, g.toxin, ranged);
                 if self.me.dead {
                     return;

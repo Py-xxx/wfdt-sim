@@ -124,8 +124,18 @@ fn clean(s: &str) -> String {
 }
 
 fn find_mod(store: &Store, name: &str) -> Option<Mod> {
+    if name.trim().is_empty() {
+        return None;
+    }
     let mut list = store.mods_named(name).ok()?;
-    let i = list.iter().position(|m| m.name.eq_ignore_ascii_case(name)).unwrap_or(0);
+    // Same name, several mods (Beginner, Intermediate, full): the full one.
+    let i = list
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.name.eq_ignore_ascii_case(name))
+        .max_by_key(|(_, m)| m.max_rank.value)
+        .map(|(i, _)| i)
+        .unwrap_or(0);
     (!list.is_empty()).then(|| list.swap_remove(i))
 }
 
@@ -149,7 +159,12 @@ pub fn card(m: &Mod, rank: Option<u32>) -> Value {
 }
 
 fn entry(v: &Value) -> (String, Option<u32>) {
-    let name = v.get("mod").or_else(|| v.get("name")).and_then(Value::as_str).unwrap_or_default().to_string();
+    // A build lists mods as names or as {"mod", "rank"}.
+    let name = v
+        .as_str()
+        .or_else(|| v.get("mod").or_else(|| v.get("name")).and_then(Value::as_str))
+        .unwrap_or_default()
+        .to_string();
     let rank = v.get("rank").and_then(Value::as_u64).map(|r| r as u32);
     (name, rank)
 }
@@ -188,9 +203,24 @@ pub fn board(store: &Store, build: &Value) -> Result<Value, String> {
             "arcanes": cards(store, f.get("arcanes")),
         })
     });
+    let companion = build.get("companion").map(|c| {
+        json!({
+            "name": c.get("name"),
+            "weapon": c.get("weapon"),
+            "mods": cards(store, c.get("mods")),
+            "precepts": cards(store, c.get("precepts")),
+        })
+    });
+    let loadout = build.get("loadout").and_then(Value::as_object).map(|l| {
+        l.iter()
+            .filter(|(_, w)| w.is_object())
+            .map(|(slot, w)| (slot.clone(), board(store, w).unwrap_or_else(|e| json!({"error": e}))))
+            .collect::<serde_json::Map<_, _>>()
+    });
     Ok(json!({
         "mods": mods, "arcanes": arcanes, "innate": innate,
         "fit": fit, "capacity": CAPACITY, "slots": SLOTS, "frame": frame,
+        "companion": companion, "loadout": loadout,
     }))
 }
 

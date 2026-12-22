@@ -12,6 +12,10 @@ pub trait Catalog {
     fn weapons(&self, name: &str) -> Vec<Weapon>;
     /// Mods with this name or uniqueName (case-insensitive).
     fn mods(&self, name: &str) -> Vec<Mod>;
+    /// Companions with this name or uniqueName (case-insensitive).
+    fn companions(&self, _name: &str) -> Vec<wf_core::Companion> {
+        Vec::new()
+    }
     /// Warframes with this name (case-insensitive).
     fn warframes(&self, _name: &str) -> Vec<wf_core::Warframe> {
         Vec::new()
@@ -42,6 +46,20 @@ pub struct Resolved {
     /// Rules the frame and its casts used.
     pub frame_rules: Vec<&'static str>,
     pub notes: Vec<String>,
+    pub companion: Option<ResolvedCompanion>,
+}
+
+/// A companion and the weapon it fights with, its mods resolved.
+#[derive(Debug, Clone)]
+pub struct ResolvedCompanion {
+    pub companion: wf_core::Companion,
+    pub weapon: Weapon,
+    pub attack_index: usize,
+    pub mods: Vec<ResolvedMod>,
+    /// Companion mods (precepts and stat mods): name and rank text.
+    pub precepts: Vec<(String, Vec<String>)>,
+    /// The companion weapon's own build: its mods, the player's `assume`.
+    pub build: Build,
 }
 
 impl Resolved {
@@ -64,29 +82,7 @@ pub fn resolve(catalog: &dyn Catalog, build: &Build) -> Result<Resolved, String>
     let attack_index = pick_attack(&weapon, build)?;
     let mut mods = Vec::new();
     for m in &build.mods {
-        mods.push(match m {
-            BuildMod::Named { name, rank } => {
-                let candidates: Vec<Mod> = catalog.mods(name).into_iter().filter(|m| m.arcane.is_none()).collect();
-                let chosen = pick_mod(&weapon, candidates).ok_or_else(|| {
-                    if catalog.mods(name).iter().any(|m| m.arcane.is_some()) {
-                        format!("{name:?} is an arcane: list it under \"arcanes\", not \"mods\"")
-                    } else {
-                        format!("no mod named {name:?}")
-                    }
-                })?;
-                let max = chosen.ranks.len().saturating_sub(1) as u32;
-                let r = rank.unwrap_or(max);
-                if r > max {
-                    notes.push(format!("{} has max rank {max}; using {max}", chosen.name));
-                }
-                let r = r.min(max);
-                let raw = chosen.ranks.get(r as usize).map(|x| x.raw.clone()).unwrap_or_default();
-                ResolvedMod { name: chosen.name.clone(), rank: Some(r), stats: parse_rank(&raw) }
-            }
-            BuildMod::Custom { custom } => {
-                ResolvedMod { name: custom.name.clone(), rank: None, stats: parse_rank(&custom.lines) }
-            }
-        });
+        mods.push(resolve_mod(catalog, &weapon, m, &mut notes)?);
     }
     let mod_count = mods.len();
     let (mut weapon_arcanes, mut frame_arcanes) = (0, 0);
@@ -138,7 +134,172 @@ pub fn resolve(catalog: &dyn Catalog, build: &Build) -> Result<Resolved, String>
         }
         None => None,
     };
-    Ok(Resolved { weapon, attack_index, mods, mod_count, frame, frame_rules: frame_rules.ids().collect(), notes })
+    let companion = match &build.companion {
+        Some(cb) => {
+            let mut rc = resolve_companion(catalog, cb, build, &mut notes)?;
+            hunter_synergy(catalog, &mut rc, build, &weapon, attack_index, &mods, &mut notes)?;
+            Some(rc)
+        }
+        None => None,
+    };
+    Ok(Resolved {
+        weapon,
+        attack_index,
+        mods,
+        mod_count,
+        frame,
+        frame_rules: frame_rules.ids().collect(),
+        notes,
+        companion,
+    })
+}
+
+fn resolve_mod(
+    catalog: &dyn Catalog,
+    weapon: &Weapon,
+    m: &BuildMod,
+    notes: &mut Vec<String>,
+) -> Result<ResolvedMod, String> {
+    Ok(match m {
+        BuildMod::Named { name, rank } => {
+            let candidates: Vec<Mod> = catalog.mods(name).into_iter().filter(|m| m.arcane.is_none()).collect();
+            let chosen = pick_mod(weapon, candidates).ok_or_else(|| {
+                if catalog.mods(name).iter().any(|m| m.arcane.is_some()) {
+                    format!("{name:?} is an arcane: list it under \"arcanes\", not \"mods\"")
+                } else {
+                    format!("no mod named {name:?}")
+                }
+            })?;
+            let max = chosen.ranks.len().saturating_sub(1) as u32;
+            let r = rank.unwrap_or(max);
+            if r > max {
+                notes.push(format!("{} has max rank {max}; using {max}", chosen.name));
+            }
+            let r = r.min(max);
+            let raw = chosen.ranks.get(r as usize).map(|x| x.raw.clone()).unwrap_or_default();
+            ResolvedMod { name: chosen.name.clone(), rank: Some(r), stats: parse_rank(&raw) }
+        }
+        BuildMod::Custom { custom } => {
+            ResolvedMod { name: custom.name.clone(), rank: None, stats: parse_rank(&custom.lines) }
+        }
+    })
+}
+
+/// Hunter Synergy (`companion.hunter_synergy`): the companion's claws gain
+/// the mod's share of the primary weapon's total critical chance, added
+/// after their own mods. The primary is the fired weapon when it is one,
+/// else the loadout's; its normal form counts.
+fn hunter_synergy(
+    catalog: &dyn Catalog,
+    rc: &mut ResolvedCompanion,
+    build: &Build,
+    weapon: &Weapon,
+    attack_index: usize,
+    mods: &[ResolvedMod],
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    let Some(i) = rc.mods.iter().position(|m| m.name.eq_ignore_ascii_case("Hunter Synergy")) else {
+        return Ok(());
+    };
+    let share = rc.mods[i]
+        .stats
+        .iter()
+        .map(|s| s.raw.as_str())
+        .chain(std::iter::once(""))
+        .find_map(|t| t.trim_start_matches('+').split('%').next().and_then(|n| n.trim().parse::<f64>().ok()))
+        .unwrap_or(0.0)
+        / 100.0;
+    // Its text is not a plain stat: keep it out of the calculator.
+    rc.mods[i].stats.clear();
+    let crit = if mod_slot(weapon) == WeaponSlot::Primary {
+        let mut b = build.clone();
+        b.incarnon = false;
+        b.companion = None;
+        let a = if build.incarnon { pick_attack(weapon, &b).unwrap_or(attack_index) } else { attack_index };
+        Some(crate::calc::calculate(weapon, &weapon.attacks[a], mods, &b, &crate::Target::default()).modded.crit_chance)
+    } else if let Some(p) = build.loadout.as_ref().and_then(|l| l.primary.as_deref()) {
+        let mut p = p.clone();
+        p.incarnon = false;
+        let r = resolve(catalog, &p)?;
+        Some(crate::calc::calculate(&r.weapon, r.attack(), &r.mods, &p, &crate::Target::default()).modded.crit_chance)
+    } else {
+        None
+    };
+    match crit {
+        Some(cc) => {
+            rc.build.buffs.push(crate::build::Buff {
+                label: "Hunter Synergy".into(),
+                kind: crate::build::BuffKind::CritChanceFlat,
+                value: share * cc,
+            });
+            notes.push(format!(
+                "Hunter Synergy: {:.1}% of the primary's {:.1}% critical chance added to {}",
+                share * 100.0,
+                cc * 100.0,
+                rc.weapon.name
+            ));
+        }
+        None => notes.push("Hunter Synergy: no primary weapon (fired, or in \"loadout\"); no effect".into()),
+    }
+    Ok(())
+}
+
+/// The companion, its weapon (claws for beasts unless one is given) and
+/// the mods on both.
+pub fn resolve_companion(
+    catalog: &dyn Catalog,
+    cb: &crate::build::CompanionBuild,
+    owner: &Build,
+    notes: &mut Vec<String>,
+) -> Result<ResolvedCompanion, String> {
+    let mut found = catalog.companions(&cb.name);
+    if found.is_empty() {
+        return Err(format!("no companion named {:?}", cb.name));
+    }
+    if found.len() > 1 {
+        notes.push(format!("{} companions named {:?}; using {}", found.len(), cb.name, found[0].id));
+    }
+    let companion = found.remove(0);
+    let weapon_name = match (&cb.weapon, &companion.claws) {
+        (Some(w), _) => w.clone(),
+        (None, Some(c)) => c.clone(),
+        (None, None) => {
+            return Err(format!(
+                "{} is a {}: give the companion's weapon (\"weapon\": \"...\")",
+                companion.name,
+                companion.kind.as_str()
+            ))
+        }
+    };
+    let mut ws = catalog.weapons(&weapon_name);
+    if ws.is_empty() {
+        return Err(format!("no weapon named {weapon_name:?} for {}", companion.name));
+    }
+    let weapon = ws.remove(0);
+    if *weapon.slot != WeaponSlot::Companion {
+        notes.push(format!("{} is not a companion weapon; {} uses it anyway", weapon.name, companion.name));
+    }
+    let build =
+        Build { weapon: weapon.name.clone(), mods: cb.mods.clone(), assume: owner.assume.clone(), ..Build::default() };
+    let attack_index = pick_attack(&weapon, &build)?;
+    let mut mods = Vec::new();
+    for m in &cb.mods {
+        mods.push(resolve_mod(catalog, &weapon, m, notes)?);
+    }
+    let mut precepts = Vec::new();
+    for m in &cb.precepts {
+        precepts.push(match m {
+            BuildMod::Named { name, rank } => {
+                let found = catalog.mods(name).into_iter().find(|m| m.arcane.is_none());
+                let chosen = found.ok_or_else(|| format!("no companion mod named {name:?}"))?;
+                let max = chosen.ranks.len().saturating_sub(1) as u32;
+                let r = rank.unwrap_or(max).min(max);
+                (chosen.name.clone(), chosen.ranks.get(r as usize).map(|x| x.raw.clone()).unwrap_or_default())
+            }
+            BuildMod::Custom { custom } => (custom.name.clone(), custom.lines.clone()),
+        });
+    }
+    Ok(ResolvedCompanion { companion, weapon, attack_index, mods, precepts, build })
 }
 
 /// The slot whose mods and arcanes a weapon takes: its own, or for Exalted

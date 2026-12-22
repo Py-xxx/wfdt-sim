@@ -122,6 +122,7 @@ impl W {
             frame: None,
             frame_rules: vec![],
             notes: vec![],
+            companion: None,
         }
     }
 }
@@ -981,6 +982,25 @@ fn toxin_skips_shields_and_reductions_multiply() {
     assert!(close(s.damage_taken.median, 100.0, 1e-9));
 }
 
+/// Evasion (Razorwing): that share of ranged shots miss. Full evasion
+/// keeps the player alive; half needs about twice the shots to kill.
+#[test]
+fn evasion_makes_shots_miss() {
+    let full = Defense { evasion: 1.0, seconds: Some(1000.0), ..Default::default() };
+    let r = under_fire(vec![full], vec![], &[(Impact, 120.0)]);
+    let s = r.survival.as_ref().unwrap();
+    assert_eq!((s.survival_chance, s.hits_taken.median), (1.0, 0.0));
+    assert!(s.hits_evaded.median >= 25.0, "{}", s.hits_evaded.median);
+    assert!(r.rules.used.contains(&"defense.evasion"));
+    let half = Defense { evasion: 0.5, seconds: Some(1000.0), ..Default::default() };
+    let r = under_fire(vec![half], vec![], &[(Impact, 120.0)]);
+    let s = r.survival.as_ref().unwrap();
+    assert_eq!(s.hits_taken.median, 4.0);
+    assert!((2.0..=6.0).contains(&s.hits_evaded.median), "{}", s.hits_evaded.median);
+    let t = s.time_to_death.unwrap().median;
+    assert!((6.0..=11.0).contains(&t), "{t}");
+}
+
 /// Overguard and invulnerability from a cast come first.
 #[test]
 fn overguard_soaks_and_invulnerability_blocks() {
@@ -1036,4 +1056,98 @@ fn no_frame_no_fire() {
     let off = Scenario { enemies_attack: Some(false), ..sc };
     let r = run_r(&with_casts(&w, vec![], vec![]), &off, &[attacker(&[(Impact, 120.0)])], steady(true));
     assert!(r.survival.is_none());
+}
+
+// ------------------------------------------------------------ companions
+
+/// A beast with 100 Impact claws at one attack a second.
+fn with_pet(player: &W, precepts: &[(&str, &str)]) -> Resolved {
+    let mut claws = W { magazine: 0.0, fire_rate: 1.0, ..W::auto(100.0) }.weapon();
+    claws.name = "Test Claws".into();
+    claws.magazine = None;
+    let mut r = player.resolved(&[]);
+    r.companion = Some(wf_engine::ResolvedCompanion {
+        companion: Companion {
+            id: ItemId::new("/Test/Pet"),
+            name: "Test Pet".into(),
+            kind: CompanionKind::Kavat,
+            health: None,
+            shield: None,
+            armor: None,
+            energy: None,
+            polarities: vec![],
+            compat_tags: vec![],
+            claws: Some("Test Claws".into()),
+            extra: BTreeMap::new(),
+        },
+        weapon: claws,
+        attack_index: 0,
+        mods: vec![],
+        precepts: precepts.iter().map(|(n, t)| (n.to_string(), vec![t.to_string()])).collect(),
+        build: serde_json::from_str(r#"{"weapon": "Test Claws"}"#).unwrap(),
+    });
+    r
+}
+
+fn pet_run(r: &Resolved, b: &Build, sc: &Scenario, units: &[Foe]) -> SimReport {
+    simulate_resolved(r, b, units, sc, &opts(1, steady(false))).unwrap()
+}
+
+/// companion.attack_rate: 70% of the claws' rate, or all of it with the
+/// `always` reading; its hits are reported apart from the player's.
+#[test]
+fn companion_attacks_at_its_share_of_the_rate() {
+    let player = W::auto(0.0);
+    let r = with_pet(&player, &[]);
+    let units = [enemy("Dummy", 1e12, 0.0)];
+    let rep = pet_run(&r, &build(), &dummy(10.0), &units);
+    let c = rep.companion.as_ref().unwrap();
+    // Attacks at 0, 1.43, ... 8.57 s: 7 of them, 100 each.
+    assert_eq!(c.attacks.median, 7.0);
+    assert!(close(c.damage.median, 700.0, 1e-9), "{}", c.damage.median);
+    assert!(rep.rules.assumed.iter().any(|a| a.id == "companion.attack_rate"));
+    let mut b = build();
+    b.assume.insert("companion.attack_rate".into(), "always".into());
+    let rep = pet_run(&r, &b, &dummy(10.0), &units);
+    assert_eq!(rep.companion.unwrap().attacks.median, 10.0);
+}
+
+/// precept.sharpened_claws: the special attack hits for 3x and strips the
+/// enemy's armor for good, so the player's shots hit harder too.
+#[test]
+fn sharpened_claws_sunders_armor_for_the_player() {
+    let player = W::auto(100.0);
+    let units = [enemy("Dummy", 1e12, 300.0)];
+    let plain = pet_run(&with_pet(&player, &[]), &build(), &dummy(5.0), &units);
+    let claws = pet_run(
+        &with_pet(
+            &player,
+            &[("Sharpened Claws", "A vicious attack dealing 300% damage that sunders armor by 120% and rends flesh.")],
+        ),
+        &build(),
+        &dummy(5.0),
+        &units,
+    );
+    let direct = |r: &SimReport| r.damage_by_source["direct"].median;
+    // 30 shots of 100: armor 300 leaves 70 a shot; stripped, the full 100.
+    assert!(close(direct(&plain), 30.0 * 70.0, 1e-6), "{}", direct(&plain));
+    assert!(close(direct(&claws), 30.0 * 100.0, 1e-6), "{}", direct(&claws));
+    assert!(claws.rules.used.contains(&"precept.sharpened_claws"));
+}
+
+/// precept.cats_eye: +60 points of crit chance for 10 s, then 20 s of
+/// cooldown, so a third of a 30 s fight.
+#[test]
+fn cats_eye_buffs_the_player_a_third_of_the_time() {
+    let player = W { cc: 0.0, ..W::auto(100.0) };
+    let r = with_pet(
+        &player,
+        &[(
+            "Cat's Eye",
+            "Adarza Kavat grants 60% increased critical chance for 10s to allies within 25m every <LOWER_IS_BETTER>20s.",
+        )],
+    );
+    let rep = pet_run(&r, &build(), &dummy(30.0), &[enemy("Dummy", 1e12, 0.0)]);
+    assert!(close(rep.buff_uptime["Cat's Eye"].median, 1.0 / 3.0, 1e-6), "{:?}", rep.buff_uptime);
+    assert!(rep.rules.used.contains(&"precept.cats_eye"));
 }

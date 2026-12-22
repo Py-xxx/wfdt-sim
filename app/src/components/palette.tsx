@@ -25,6 +25,7 @@ const GROUPS: [string, (e: Entry) => boolean][] = [
   ["Weapons", (e) => e.type === "item" && e.kind === "weapon"],
   ["Warframes", (e) => e.type === "item" && e.kind === "warframe"],
   ["Enemies", (e) => e.type === "item" && e.kind === "enemy"],
+  ["Companions", (e) => e.type === "item" && e.kind === "companion"],
   ["Rules", (e) => e.type === "rule"],
 ];
 const ICON: Record<Screen, typeof ListChecks> = {
