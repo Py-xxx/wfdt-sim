@@ -60,6 +60,9 @@ pub struct Ability {
     pub cost: Option<f64>,
     /// Energy per second while active (channelled abilities).
     pub drain: Option<f64>,
+    /// Energy per enemy affected, on top of `cost` (Inferno: 10 a target).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_per_target: Option<f64>,
     /// Toggled on and kept up by an energy drain.
     #[serde(default)]
     pub channelled: bool,

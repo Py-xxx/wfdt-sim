@@ -1,0 +1,30 @@
+{{Navigation|Fireball|Immolation|Fire Blast|Inferno}}
+{{Successor
+|precededby=Accelerant
+|precededbysince={{ver|26}}
+}}
+<onlyinclude>{{AbilityU10.3
+| name           = Immolation
+| gameimage      = Immolation130xWhite.png
+| cardimage      = ImmolationModx256.png
+| hotkey         = 2
+| energy         = 50
+| description    = Protect Ember with flame armor that burns stronger over time, consuming energy once its meter is at full strength. Cast again to extinguish the flame.
+<br/>'''Energy Drain at Max Heat''': 1t s<sup>-0.4</sup><br>t = time at max heat in seconds
+| strength         = 10-50 / 20-65 / 30-75 / 40-85 % (damage reduction)
+| range          = 
+| duration       = 
+| misc           = 50-90% (damage reduction cap)<br/>0.5%/s (minimum heat generation)<br/>+1%/s ({{A|Fireball}} heat rate per cast)<br/>'''-2%/s''' ({{A|Fire Blast}} heat rate per cast)<br/>'''-50%''' ({{A|Fire Blast}} heat per cast)<br/>+3%/s ({{A|Inferno}} heat rate per cast)
+| cardonly       = {{{1|}}}
+|info     = 
+*Ember expends {{Stat|Ability Efficiency|icon=only}}'''50''' [[Energy]] to surround herself in a swirling torrent of protective flame that burns stronger with each moment. While immolated, a thermometer appears above the ability icons, gradually rising in temperature. Ember gains {{Stat|Ability Strength|icon=only}}'''10% / 20% / 30% / 40%''' [[Damage Reduction]] on cast displayed as a percent (%) next to the thermometer, which scales up to {{Stat|Ability Strength|icon=only}}'''50% / 65% / 75% / 85%''' damage reduction at maximum heat. Press the ability key (default {{Keybind|2}}) again to deactivate this ability, expending all stored heat instantly.
+**Damage reduction is capped '''<u>50% - 90%</u>''', achievable with 125% {{Stat|Ability Strength}}.
+***Damage reduction (DR) is related to the current percent heat (H) by the following formula:<br/>{{MathText| DR {{eql}} H {{mul}} Min(0.90,0.85 {{mul}} (1 + Ability Strength)) + (1 - H) {{mul}} Min(0.50,0.40 {{mul}} (1 + Ability Strength))}}
+***E.g., with a max rank {{M|Intensify}} and 75% heat Ember's damage reduction would be:
+**:{{MathText|0.75 {{mul}} Min(0.90,0.85 {{mul}} (1 + 0.3)) + (1 - 0.75) {{mul}} Min(0.50,0.40 {{mul}} (1 + 0.3)) {{eql}}<br/>0.75 {{mul}} Min(0.90,1.105) + (0.25) {{mul}} Min(0.50,0.52) {{eql}}<br/>0.75 {{mul}} 0.9 + (0.25) {{mul}} 0.5 {{eql}}<br/>0.8 (80% damage reduction)}}
+**Once Immolation reaches maximum heat, Ember drains energy at an increasing rate of {{Stat|Ability Efficiency|icon=only}}{{Stat|Ability Duration|icon=only}}'''0.4''' energy per second<sup>2</sup> to sustain Immolation. The energy drain growth is '''<u>uncapped</u>'''.
+***Example: After '''10''' seconds at max heat, Immolation will drain '''4''' energy per second: After '''30''' seconds at max heat, Immolation will drain '''12''' energy per second.
+***While at maximum heat Ember '''cannot''' replenish energy using {{A|Energy Vampire}}, {{A|Rally Point}}, [[Rift Plane]]'s innate energy regeneration, [[Squad Energy Restore]]s, {{M|Energy Siphon}}, {{M|Energy Nexus}}, {{M|Dreamer's Bond}} and/or {{Focus|Wellspring}}.
+***[[Energy Orb]]s, [[Orokin Void]] [[Orokin Tower#Death Orbs|Death Orb]]'s energy restores, {{M|Rage}}, {{M|Hunter Adrenaline}}, {{M|Spellbound Harvest}}, {{Arcane|Arcane Energize}}, and {{Arcane|Emergence Dissipate}}'s Energy Motes can still replenish Ember's energy at max heat.
+***Immolation is treated as a [[:Category:Channeled Abilities|channeled ability]] by [[Incarnon#Genesis|Incarnon Genesis]] perks only while at maximum heat.
+}}

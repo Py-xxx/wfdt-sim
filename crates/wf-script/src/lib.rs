@@ -46,6 +46,7 @@ Saying what the cast does:
   a.cast_time(seconds)           cast animation before Casting Speed (default 1 s)
   a.energy_cost(x)               base energy cost, where the article gives none or 0
                                  (Efficiency still applies)
+  a.cost_per_target              the article's energy per enemy affected (0 if none)
   a.refreshable()                recasting while active refreshes it (default: no recast
                                  until it ends)
   a.energy_multiplier(x, seconds) energy from every source × x while active
@@ -542,6 +543,7 @@ fn engine() -> Engine {
     e.register_get("base_health", |a: &mut Cast| a.0.borrow().stats.base_health);
     e.register_get("base_shield", |a: &mut Cast| a.0.borrow().stats.base_shield);
     e.register_get("base_armor", |a: &mut Cast| a.0.borrow().stats.base_armor);
+    e.register_get("cost_per_target", |a: &mut Cast| a.0.borrow().ability.cost_per_target.unwrap_or(0.0));
     e.register_fn("energy_cost", |a: &mut Cast, x: Dynamic| -> R<()> {
         let x = num(&x, "energy cost")?;
         if !(0.0..=1000.0).contains(&x) {
@@ -840,6 +842,7 @@ mod tests {
             frame: Some("Rhino".into()),
             cost: Some(75.0),
             drain: None,
+            cost_per_target: None,
             channelled: false,
             subsumable: true,
             values: vec![s, val("", Scaling::Duration, &[30.0], "s"), val("", Scaling::Range, &[25.0], "m")],
@@ -901,6 +904,7 @@ mod tests {
             frame: Some("Grendel".into()),
             cost: Some(50.0),
             drain: None,
+            cost_per_target: None,
             channelled: false,
             subsumable: true,
             values: vec![mult, viral, val("buff duration", Scaling::Duration, &[10.0, 15.0, 20.0, 25.0], "s")],

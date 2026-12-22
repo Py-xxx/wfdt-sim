@@ -1,0 +1,23 @@
+{{Navigation|Fireball|Immolation|Fire Blast|Inferno}}
+<onlyinclude>{{AbilityU10.3
+| name           = Fire Blast
+| gameimage      = FireBlast130xWhite.png
+| cardimage      = FireBlastModx256.png
+| hotkey         = 3
+| energy         = 0
+| description    = Slam the ground to create a wave of incinerating plasma that knocks back enemies and strips their armor.
+| strength         = 66 / 100 / 141 / 200 ({{D|Heat}} damage)<br/>50-100% (armor reduction)
+| range          = 25 m (wave radius)
+| duration       = 
+| misc           = 100% ({{D|Heat}} status chance)<br/>-2%/s (heat generation rate reduction for Immolation)<br/>-50% (total heat removal for Immolation)
+| subsumable     = true
+| cardonly       = {{{1|}}}
+
+|info     = 
+*Ember expends {{Stat|Ability Efficiency|icon=only}}'''75''' [[Energy]] to slam the ground, creating a wave of fire that expands outwards to a radius of {{Stat|Ability Range|icon=only}}'''25''' meters. Enemies that are on-screen or are in [[Line of Sight]] from Ember and within range are dealt {{Stat|Ability Strength|icon=only}}'''66 / 100 / 141 / 200''' {{D|Heat}} damage with a '''<u>100%</u>''' [[status chance]], have their [[Armor]] permanently reduced by {{Stat|Ability Strength|icon=only}}'''50% - 100%''', and suffer {{D|Knockdown}} and are violently pushed back.
+**Armor reduction per cast is capped at '''<u>50% - 100%</u>''', achievable with '''100%''' {{Stat|Ability Strength}}. As such only values below 100% will have effect.
+**Hit detection consists of the following:
+***An enemy that is visible on-screen will be hit.
+***An enemy that has direct line of sight from Ember will be hit, even if off-screen.
+*Has a cast delay of about '''0.7''' seconds.
+}}

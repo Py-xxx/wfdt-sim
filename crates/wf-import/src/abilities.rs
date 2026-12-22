@@ -81,7 +81,10 @@ pub fn fetch_pages(fetcher: &dyn Fetcher, titles: &[String], content: bool) -> R
     Ok(out)
 }
 
-static TEMPLATE_D: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{(?:D|DT|Stat)\|([^}|]+)[^}]*\}\}").unwrap());
+/// Templates whose first argument is the text shown: damage types, stats,
+/// and links to abilities, frames, weapons, mods ("{{A|Fireball}} heat rate").
+static TEMPLATE_D: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{\{(?:D|DT|Stat|A|WF|Weapon|M|Resource|Focus)\|([^}|]+)[^}]*\}\}").unwrap());
 static TEMPLATE_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{text\|[^|}]*\|([^|}]+)[^}]*\}\}").unwrap());
 static TEMPLATE_ANY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{[^{}]*\}\}").unwrap());
 static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]").unwrap());
@@ -168,7 +171,14 @@ fn segment(seg: &str, scaling: Scaling) -> Option<AbilityValue> {
     }
     let upper = items.iter().any(|i| i.1.is_some()).then(|| items.iter().map(|i| i.1.unwrap_or(i.0)).collect());
     let counts = items.iter().any(|i| i.2.is_some()).then(|| items.iter().map(|i| i.2.unwrap_or(1.0)).collect());
-    let rest = text[c.get(0)?.end()..].trim();
+    let mut rest = text[c.get(0)?.end()..].trim();
+    // "-2%/s (...)": a per-second percent.
+    if unit == "%" {
+        if let Some(r) = rest.strip_prefix("/s") {
+            unit = "%/s".to_string();
+            rest = r.trim();
+        }
+    }
     let mut label = rest.trim_start_matches('(').trim_end_matches(')').replace(['(', ')'], "").trim().to_string();
     if !prefix.is_empty() {
         label = format!("{prefix} {label}").trim().to_string();
@@ -214,6 +224,14 @@ fn words(s: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
+/// "Ember expends {{Stat|...}}'''75''' [[Energy]]": the article's cost when
+/// the infobox gives 0 (Fire Blast's is lowered by Immolation's heat).
+static EXPENDS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)expends\s*(?:\{\{[^}]*\}\})?\s*'*\s*([\d.]+)\s*'*\s*\[\[Energy\]\]").unwrap());
+/// "'''Energy per target:''' 10" (Inferno).
+static PER_TARGET: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)Energy per (?:target|enemy):?'*\s*([\d.]+)").unwrap());
+
 static DRAIN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)Energy Drain:?'*\s*([\d.]+)\s*(?:s<sup>-1</sup>|/s|energy per second)").unwrap());
 
@@ -243,11 +261,18 @@ pub fn parse(name: &str, frame: Option<&str>, text: &str, locator: &str) -> Opti
             }
         }
     }
+    let description = long_field(text, "description").unwrap_or_default();
     if drain.is_none() {
-        if let Some(c) = DRAIN.captures(&long_field(text, "description").unwrap_or_default()) {
+        if let Some(c) = DRAIN.captures(&description) {
             drain = num(&c[1]);
         }
     }
+    if cost.is_none_or(|c| c == 0.0) {
+        if let Some(c) = EXPENDS.captures(&long_field(text, "info").unwrap_or_default()) {
+            cost = num(&c[1]).or(cost);
+        }
+    }
+    let cost_per_target = PER_TARGET.captures(&description).and_then(|c| num(&c[1]));
     let blocks = std::iter::once((String::new(), &f)).chain(tabs.iter().map(|(n, m)| (n.clone(), m)));
     for ((tab, f), (field, scaling)) in blocks.flat_map(|b| {
         [
@@ -325,6 +350,7 @@ pub fn parse(name: &str, frame: Option<&str>, text: &str, locator: &str) -> Opti
         frame: frame.map(str::to_string),
         cost,
         drain,
+        cost_per_target,
         subsumable,
         values,
         source: locator.to_string(),
@@ -434,6 +460,31 @@ mod tests {
         assert_eq!((v.ranks.clone(), v.counts.clone(), v.unit.as_str()), (vec![0.05, 0.2, 0.225, 0.4], None, "x"));
     }
 
+    /// Ember's reworked abilities give "energy = 0" in the infobox; the
+    /// article text has the cost (Fire Blast@2821422, Inferno@2821423,
+    /// Immolation@2823544, trimmed fixtures).
+    #[test]
+    fn article_costs_ability_links_and_per_second_percent() {
+        let fb = include_str!("../tests/fixtures/wiki/Fire Blast.wiki");
+        let a = parse("Fire Blast", Some("Ember"), fb, "Fire Blast@2821422").unwrap();
+        assert_eq!((a.cost, a.cost_per_target), (Some(75.0), None));
+        let v = a.value("heat generation rate reduction").unwrap();
+        assert_eq!((v.unit.as_str(), v.label.as_str()), ("%/s", "heat generation rate reduction for Immolation"));
+        let inf = include_str!("../tests/fixtures/wiki/Inferno.wiki");
+        let a = parse("Inferno", Some("Ember"), inf, "Inferno@2821423").unwrap();
+        assert_eq!((a.cost, a.cost_per_target), (Some(0.0), Some(10.0)));
+        assert_eq!(a.value("target cap").unwrap().ranks, vec![10.0]);
+        let imm = include_str!("../tests/fixtures/wiki/Immolation.wiki");
+        let a = parse("Immolation", Some("Ember"), imm, "Immolation@2823544").unwrap();
+        assert_eq!(a.cost, Some(50.0));
+        // {{A|...}} links keep their text, so the three per-cast rates differ.
+        let labels: Vec<&str> = a.values.iter().map(|v| v.label.as_str()).collect();
+        for l in ["Fireball heat rate per cast", "Fire Blast heat rate per cast", "Inferno heat rate per cast"] {
+            assert!(labels.contains(&l), "{l} in {labels:?}");
+        }
+        assert_eq!(a.value("minimum heat generation").unwrap().unit, "%/s");
+    }
+
     #[test]
     fn signed_percent_series_and_degrees() {
         let a = parse("Peacemaker", Some("Mesa"), PEACE, "P@1").unwrap();
@@ -489,7 +540,9 @@ fn alternates(name: &str) -> Vec<String> {
 /// Bumped when `parse` reads articles differently: stored abilities are
 /// then parsed again even if their revisions did not change.
 /// 3: ranges ("10-50 %") and counts ("20%×4"); unit letters only as words.
-pub const PARSER_VERSION: &str = "3";
+/// 4: the article's cost when the infobox gives 0, energy per target,
+/// ability and frame links kept in labels, "%/s" units.
+pub const PARSER_VERSION: &str = "4";
 const PARSER_KEY: &str = "ability parser";
 
 pub fn sync(store: &wf_store::Store, fetcher: &dyn Fetcher, force: bool) -> Result<AbilitySync> {

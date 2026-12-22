@@ -1,9 +1,9 @@
 // Inferno (Ember). Meteors on enemies in front within range (Impact and
 // Heat, sure Heat proc), then rings of fire burning them each second
-// (Inferno@2821423). It costs 10 energy per enemy, at most 100.
+// (Inferno@2821423). It costs 0 plus 10 energy per enemy, for at most 10.
 fn on_cast(a) {
     a.rule("ability.inferno");
-    a.energy_cost(100.0);
+    a.energy_cost(a.cost_per_target * a.raw("target cap for determining energy cost"));
     let r = a.value("targeting radius");
     let d = a.value("Impact and Heat meteorite damage") / 2.0;
     a.strike(#{ hits: [#{ type: "Impact", damage: d }, #{ type: "Heat", damage: d }], radius: r, procs: true });

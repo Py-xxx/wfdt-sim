@@ -31,3 +31,8 @@ Trimmed copies of real source data, captured 2026-12-21, so tests run offline.
 
 Regenerate from fresh downloads with the script used to make them (not in the
 repo); expected values in `tests/import.rs` must then be re-checked.
+
+- `wiki/Fire Blast.wiki`, `wiki/Inferno.wiki`, `wiki/Immolation.wiki` (added
+  2026-12-22): the wikitext of those articles (revisions 2821422, 2821423,
+  2823544) up to the infobox's `| interactions` field, same source and
+  licence; the kept part is unchanged.
