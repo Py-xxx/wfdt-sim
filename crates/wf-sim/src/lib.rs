@@ -14,7 +14,7 @@ pub mod rng;
 pub mod scaling;
 pub mod scenario;
 
-pub use fight::{Aim, Gun, RunIncoming, RunResult, TraceLine};
+pub use fight::{Aim, Gun, RunCompanion, RunIncoming, RunResult, TraceLine};
 pub use report::{SimReport, Spread};
 pub use scenario::{Preset, Realism, RealismInput, Scenario, ScenarioKind, Spawn};
 
@@ -383,28 +383,12 @@ pub fn simulate_resolved(
         frame,
         defense,
         companion: resolved.companion.as_ref().map(|rc| {
-            if rc.build.buffs.iter().any(|b| b.label == "Hunter Synergy") {
-                rules.add("companion.hunter_synergy");
+            let (sim, pet_notes, pet_rules) = companion_setup(rc, build, resolved.frame.as_ref());
+            notes.extend(pet_notes);
+            for id in pet_rules {
+                rules.add(id);
             }
-            let mut precepts = Vec::new();
-            let mut skipped = Vec::new();
-            for (name, lines) in &rc.precepts {
-                match wf_engine::precept::precept(name, lines) {
-                    Some(p) => precepts.push(p),
-                    None => skipped.push(name.as_str()),
-                }
-            }
-            if !skipped.is_empty() {
-                notes.push(format!("{}: not simulated: {}", rc.companion.name, skipped.join(", ")));
-            }
-            fight::SimCompanion {
-                name: rc.companion.name.clone(),
-                weapon: rc.weapon.clone(),
-                attack: rc.attack_index,
-                mods: rc.mods.clone(),
-                build: rc.build.clone(),
-                precepts,
-            }
+            sim
         }),
     };
     let n = opts.runs.max(1);
@@ -775,4 +759,99 @@ fn rotation(build: &Build, weapons: &[fight::SimWeapon], rules: &mut RulesUsed) 
 fn weapon_is_named(weapon: &str, named: &str) -> bool {
     let (w, n) = (named.to_ascii_lowercase(), weapon.to_ascii_lowercase());
     n == w || n.starts_with(&format!("{w} "))
+}
+
+/// The companion's side of a fight: its precepts (each modelled one, and
+/// a note for the rest), its body, and whether and how far its weapon
+/// attacks. Returns notes and rules for the report.
+pub fn companion_setup(
+    rc: &wf_engine::ResolvedCompanion,
+    build: &Build,
+    frame: Option<&wf_engine::ResolvedFrame>,
+) -> (fight::SimCompanion, Vec<String>, Vec<&'static str>) {
+    use wf_engine::precept::{self, PreceptEffect, Support};
+    let mut notes = Vec::new();
+    let mut rules = Vec::new();
+    if rc.build.buffs.iter().any(|b| b.label == "Hunter Synergy") {
+        rules.push("companion.hunter_synergy");
+    }
+    let mut precepts = Vec::new();
+    let (mut none, mut not_yet, mut partly) = (Vec::new(), Vec::new(), Vec::new());
+    for (name, lines) in &rc.precepts {
+        if let Some(p) = precept::precept(name, lines) {
+            if let Some(left) = p.partial {
+                partly.push(format!("{name} (not: {left})"));
+            }
+            precepts.push(p);
+            continue;
+        }
+        match precept::support(name, lines) {
+            Support::Modelled => {}
+            Support::NoCombatEffect => none.push(name.as_str()),
+            Support::NotModelled(why) => not_yet.push(format!("{name} ({why})")),
+        }
+    }
+    let who = &rc.companion.name;
+    if !not_yet.is_empty() {
+        notes.push(format!("{who}: not simulated: {}", not_yet.join(", ")));
+    }
+    if !partly.is_empty() {
+        notes.push(format!("{who}: partly simulated: {}", partly.join(", ")));
+    }
+    if !none.is_empty() {
+        notes.push(format!("{who}: no effect in a fight: {}", none.join(", ")));
+    }
+    let owner = frame.map_or_else(Default::default, |f| wf_engine::pet::Owner {
+        health: f.stats.health,
+        shield: f.stats.shield,
+        armor: f.stats.armor,
+    });
+    let (core, bracket) = build.companion.as_ref().map_or((None, None), |c| (c.core.clone(), c.bracket.clone()));
+    let body = wf_engine::pet::body(&rc.companion, &rc.precepts, owner, core.as_deref(), bracket.as_deref());
+    notes.extend(body.notes.iter().cloned());
+    rules.push("companion.body");
+    if rc.companion.kind == wf_core::CompanionKind::Moa && rc.companion.health.is_none() {
+        rules.push("companion.moa_body");
+    }
+    let has = |names: &[&str]| rc.precepts.iter().any(|(n, _)| names.contains(&n.to_ascii_lowercase().as_str()));
+    if has(&[
+        "link vitality",
+        "link redirection",
+        "link fiber",
+        "enhanced vitality",
+        "calculated redirection",
+        "metal fiber",
+    ]) {
+        rules.push("companion.link_mods");
+    }
+    if has(&["regen", "primed regen", "medi-pet kit", "repair kit"]) {
+        rules.push("companion.recovery_mods");
+    }
+    let range = precepts.iter().find_map(|p| match p.effect {
+        PreceptEffect::WeaponAttack { range } => Some(range),
+        _ => None,
+    });
+    let sentinel = rc.companion.kind == wf_core::CompanionKind::Sentinel;
+    if sentinel {
+        rules.push("companion.weapon_precept");
+        if range.is_none() {
+            notes.push(format!(
+                "{who}: no Assault Mode (or its own attack precept): its weapon {} does not attack",
+                rc.weapon.name
+            ));
+        }
+    }
+    let sim = fight::SimCompanion {
+        name: who.clone(),
+        weapon: rc.weapon.clone(),
+        attack: rc.attack_index,
+        mods: rc.mods.clone(),
+        build: rc.build.clone(),
+        precepts,
+        body,
+        melee: rc.weapon.magazine.is_none() && !sentinel,
+        attacks: !sentinel || range.is_some(),
+        range: if sentinel { range } else { None },
+    };
+    (sim, notes, rules)
 }

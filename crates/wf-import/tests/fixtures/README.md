@@ -36,3 +36,9 @@ repo); expected values in `tests/import.rs` must then be re-checked.
   2026-12-22): the wikitext of those articles (revisions 2821422, 2821423,
   2823544) up to the infobox's `| interactions` field, same source and
   licence; the kept part is unchanged.
+
+- `wiki/Companion (incapacitation).wiki` and `wiki/Hound (Companion) parts.wiki`
+  (added 2026-12-22): the incapacitation paragraph of the Companion article
+  (revision 2826089) and the Core and Bracket galleries of Hound (Companion)
+  (revision 2833726), same source and licence; the kept part is unchanged.
+  `wf-engine/src/pet.rs` checks its constants against them.

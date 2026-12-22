@@ -13,12 +13,14 @@
 
 pub mod capacity;
 pub mod loadout;
+pub mod pet;
 pub mod pool;
 pub mod screen;
 pub mod search;
 
 use capacity::Fit;
 pub use loadout::{optimize_loadout, LoadoutRequest, LoadoutResult};
+pub use pet::{CompanionSearch, CompanionSearchResult};
 use pool::{PoolMod, Skipped};
 use rayon::prelude::*;
 use search::{Cand, Space};

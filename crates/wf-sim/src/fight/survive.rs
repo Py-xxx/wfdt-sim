@@ -252,7 +252,6 @@ impl<'a> Run<'a> {
     /// One attack of `g` from `u`: each pellet hits with chance `p`, past
     /// evasion, and may proc. True when the player is down.
     pub(super) fn land_attack(&mut self, u: usize, g: &Gun, p: f64) -> bool {
-        let _ = u;
         self.rules.add("enemy.damage_scaling");
         if let Some(sv) = self.out.survival.as_mut() {
             sv.attacks += 1;
@@ -268,7 +267,13 @@ impl<'a> Run<'a> {
         } else {
             0.0
         };
+        // The companion, its decoy or a precept's hold may take this attack (fight/companion.rs).
+        let aim = self.pet_aim(u);
         for _ in 0..g.pellets.max(1) {
+            if aim != companion::Aim::Player {
+                self.pet_pellet(aim, g.other, g.toxin);
+                continue;
+            }
             self.ai.out.pellets += 1;
             if self.rng.chance(p) {
                 if evade > 0.0 {

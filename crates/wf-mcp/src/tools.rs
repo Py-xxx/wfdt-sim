@@ -850,13 +850,16 @@ pub fn companion_stats(store: &Store, build: &Value) -> Out {
     let cat = StoreCatalog::new(store);
     let mut notes = Vec::new();
     // Without a player weapon the companion is resolved on its own.
-    let rc = if b.weapon.is_empty() {
-        wf_engine::resolve::resolve_companion(&cat, &cb, &b, &mut notes)?
+    let (rc, frame) = if b.weapon.is_empty() {
+        (wf_engine::resolve::resolve_companion(&cat, &cb, &b, &mut notes)?, None)
     } else {
         let r = wf_engine::resolve(&cat, &b)?;
         notes.extend(r.notes);
-        r.companion.ok_or("the companion did not resolve")?
+        (r.companion.ok_or("the companion did not resolve")?, r.frame)
     };
+    // The body, weapon reach and setup notes, as the fight builds them.
+    let (sc, setup_notes, setup_rules) = wf_sim::companion_setup(&rc, &b, frame.as_ref());
+    notes.extend(setup_notes);
     let hit = wf_engine::calc::calculate(
         &rc.weapon,
         &rc.weapon.attacks[rc.attack_index],
@@ -867,20 +870,31 @@ pub fn companion_stats(store: &Store, build: &Value) -> Out {
     let mut precepts = Vec::new();
     let mut assumed = BTreeSet::new();
     for (name, lines) in &rc.precepts {
+        let support = match wf_engine::precept::support(name, lines) {
+            wf_engine::precept::Support::Modelled => "simulated".to_string(),
+            wf_engine::precept::Support::NoCombatEffect => "no effect in a fight".to_string(),
+            wf_engine::precept::Support::NotModelled(why) => format!("not simulated: {why}"),
+        };
         match wf_engine::precept::precept(name, lines) {
             Some(p) => {
                 if rules::status(p.rule).uncertain() {
                     assumed.insert(p.rule.to_string());
                 }
-                precepts.push(
-                    json!({"name": name, "simulated": true, "effect": format!("{:?}", p.effect), "rule": p.rule}),
-                );
+                let support = match p.partial {
+                    Some(not) => format!("partly simulated (not: {not})"),
+                    None => support,
+                };
+                precepts.push(json!({"name": name, "support": support, "effect": format!("{:?}", p.effect),
+                                     "rule": p.rule}));
             }
-            None => precepts.push(json!({"name": name, "simulated": false, "text": lines})),
+            None => precepts.push(json!({"name": name, "support": support, "text": lines})),
         }
     }
-    for id in ["companion.attack_rate", "companion.targets", "companion.not_targeted", "companion.no_player_triggers"] {
-        assumed.insert(id.to_string());
+    let ids = ["companion.attack_rate", "companion.targets", "companion.retarget", "companion.aggro"];
+    for id in ids.into_iter().chain(setup_rules) {
+        if rules::status(id).uncertain() {
+            assumed.insert(id.to_string());
+        }
     }
     let c = &rc.companion;
     let v = json!({
@@ -893,6 +907,8 @@ pub fn companion_stats(store: &Store, build: &Value) -> Out {
                 "crit_chance": hit.modded.crit_chance, "crit_multiplier": hit.modded.crit_multiplier,
                 "status_chance": hit.modded.status_chance, "fire_rate": hit.modded.timing.fire_rate},
         "attack_share": wf_sim::fight::COMPANION_ATTACK_SHARE,
+        "attacks": sc.attacks, "melee": sc.melee, "range": sc.range,
+        "body": sc.body,
         "precepts": precepts,
     });
     Ok(envelope(store, v, &assumed, &notes))

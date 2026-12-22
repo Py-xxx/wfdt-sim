@@ -121,6 +121,12 @@ pub struct CompanionBuild {
     /// script act in the fight; others are listed as not modelled.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub precepts: Vec<BuildMod>,
+    /// A hound's core ("Adlet", "Garmr", "Raiju") and bracket ("Cela",
+    /// "Urga", "Zubb"), which set its health, shields and armor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bracket: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -278,4 +284,7 @@ pub enum BuffKind {
     /// Flat critical chance after mods, for melee weapons only (Wrathful
     /// Advance's "final critical chance").
     MeleeCritChanceFlat,
+    /// Critical chance is at least this after every other bonus (Charm's
+    /// "sets critical hit chance to 200% if it's lower").
+    CritChanceFloor,
 }

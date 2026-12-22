@@ -75,6 +75,13 @@ pub fn apply_hit(p: &mut Pools, other: f64, toxin: f64, keep: f64) -> HitResult 
     apply_hit_with(p, other, toxin, keep, HitMods::default())
 }
 
+/// [`apply_hit`] with shields taking `shield_share` of non-Toxin damage:
+/// companions' shields take it all (Hound (Companion) article, rule
+/// companion.body).
+pub fn apply_hit_shared(p: &mut Pools, other: f64, toxin: f64, keep: f64, shield_share: f64) -> HitResult {
+    apply_hit_full(p, other, toxin, keep, shield_share, HitMods::default())
+}
+
 /// Status effects on the player that change how a hit lands
 /// (`player_status.*`): Magnetic and Viral multiply damage to shields and
 /// health; bleed ticks skip armor.
@@ -93,6 +100,11 @@ impl Default for HitMods {
 
 /// [`apply_hit`] with status modifiers; `HitMods::default()` changes nothing.
 pub fn apply_hit_with(p: &mut Pools, other: f64, toxin: f64, keep: f64, m: HitMods) -> HitResult {
+    apply_hit_full(p, other, toxin, keep, SHIELD_SHARE, m)
+}
+
+/// The hit with both a shield share and status modifiers.
+pub fn apply_hit_full(p: &mut Pools, other: f64, toxin: f64, keep: f64, shield_share: f64, m: HitMods) -> HitResult {
     let mut r = HitResult::default();
     if p.overguard > 0.0 {
         let total = other + toxin;
@@ -105,7 +117,7 @@ pub fn apply_hit_with(p: &mut Pools, other: f64, toxin: f64, keep: f64, m: HitMo
     if other > 0.0 {
         let had = p.shield + p.overshield;
         if had > 0.0 {
-            let d = other * keep * SHIELD_SHARE * m.shield;
+            let d = other * keep * shield_share * m.shield;
             let from_over = d.min(p.overshield);
             p.overshield -= from_over;
             let from_shield = (d - from_over).min(p.shield);

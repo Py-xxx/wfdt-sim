@@ -258,18 +258,6 @@ pub struct Setup {
 /// Share of the time a companion spends attacking (`companion.attack_rate`).
 pub const COMPANION_ATTACK_SHARE: f64 = 0.7;
 
-/// The companion side of a fight: the weapon it attacks with.
-pub struct SimCompanion {
-    pub name: String,
-    pub weapon: Weapon,
-    pub attack: usize,
-    pub mods: Vec<ResolvedMod>,
-    /// Its weapon's build: mods and the player's `assume`.
-    pub build: Build,
-    /// Precepts the fight acts on.
-    pub precepts: Vec<wf_engine::precept::Precept>,
-}
-
 /// The Warframe side of a fight: its casts and energy.
 pub struct SimFrame {
     pub resolved: wf_engine::ResolvedFrame,
@@ -348,6 +336,9 @@ pub struct RunResult {
     /// ticks count under the status's own source).
     pub companion_attacks: u32,
     pub companion_damage: f64,
+    /// The companion's part: attacks, damage, kills, procs, precepts, hits
+    /// taken and time downed (`fight/companion.rs`).
+    pub companion: Option<RunCompanion>,
     /// Per weapon (by role), when the fight has more than one.
     pub weapons: BTreeMap<String, WeaponUse>,
     pub swaps: u32,
@@ -430,8 +421,10 @@ enum EvKind {
     EnemyAttack(usize),
     /// The companion attacks (or reloads, or waits for a target).
     Companion,
-    /// A companion precept that buffs the player may go off.
+    /// A companion precept may go off.
     Precept(usize),
+    /// The companion's other timers: revive, decoy, strike hits, heals.
+    Pet(companion::PetEv),
     /// A defensive charge (Null Star particle) may leave.
     Charge {
         cast: usize,
@@ -772,13 +765,8 @@ pub struct Run<'a> {
     /// (active casts, vulnerability marks).
     builds: HashMap<BuildKey, Rc<Build>>,
     me: Me,
-    /// The companion's rounds left (None until its first attack).
-    pet_mag: Option<f64>,
-    pet_cache: HashMap<PetKey, Rc<Profile>>,
-    /// Per precept: when it can be used next, and (buffs) when it ends.
-    precept_ready: Vec<f64>,
-    precept_until: Vec<f64>,
-    precept_covered: Vec<f64>,
+    /// The companion's state (`fight/companion.rs`).
+    pet: companion::PetState,
     /// Who the damage being dealt now comes from.
     src: Src,
     /// While a hologram's hit is worked out: its damage share.
@@ -797,25 +785,13 @@ pub struct Run<'a> {
 /// (weapon, combo steps, active casts, marks, precepts, extra buffs, a weapon hit).
 type BuildKey = (usize, u32, u64, u64, u64, u64, bool);
 
-/// What a companion hit's damage depends on.
-#[derive(Hash, PartialEq, Eq)]
-struct PetKey {
-    template: usize,
-    armor: u64,
-    statuses: [u32; 7],
-    other: u32,
-    abilities: u64,
-    marks: u64,
-    strip: u64,
-    /// The precept attack's damage multiplier (1 for a normal attack).
-    mult: u64,
-}
-
 /// Damage source name of Breach Surge-style sparks (sparks make no sparks).
 const SPARK: &str = "spark";
 
+mod companion;
 mod fields;
 mod powers;
+pub use companion::{RunCompanion, SimCompanion};
 use fields::FieldState;
 mod realism;
 mod survive;
@@ -902,11 +878,7 @@ impl<'a> Run<'a> {
             fs: FrameState::default(),
             builds: HashMap::new(),
             me: Me::default(),
-            pet_mag: None,
-            pet_cache: HashMap::new(),
-            precept_ready: vec![0.0; s.companion.as_ref().map_or(0, |c| c.precepts.len())],
-            precept_until: vec![0.0; s.companion.as_ref().map_or(0, |c| c.precepts.len())],
-            precept_covered: vec![0.0; s.companion.as_ref().map_or(0, |c| c.precepts.len())],
+            pet: companion::PetState::new(s),
             src: Src::Weapon,
             clone_share: None,
             spreading: false,
@@ -1463,13 +1435,9 @@ impl<'a> Run<'a> {
                 }
             }
         }
-        if let Some(c) = &s.companion {
-            for (i, p) in c.precepts.iter().enumerate().take(64) {
-                if key.4 & (1 << i) != 0 {
-                    if let wf_engine::precept::PreceptEffect::PlayerBuff { buff, .. } = &p.effect {
-                        b.buffs.push(buff.clone());
-                    }
-                }
+        for i in 0..64 {
+            if key.4 & (1 << i) != 0 {
+                b.buffs.extend(self.pet_buff(i));
             }
         }
         b.buffs.extend(extra);
@@ -1562,6 +1530,9 @@ impl<'a> Run<'a> {
         self.out.time_to_kill.entry(name.clone()).or_default().push(ttk);
         self.trace(|| format!("kill {name} ({ttk:.3} s after spawn)"));
         let (src, lw) = (self.units[u].last_src, self.units[u].last_weapon);
+        if src == Src::Companion {
+            self.pet_kill();
+        }
         let killer = (src == Src::Weapon).then_some(lw);
         let slot = match src {
             Src::Weapon => Some(self.s.weapons[lw].slot.clone()),
@@ -1974,150 +1945,6 @@ impl<'a> Run<'a> {
                 }
             }
         }
-    }
-
-    // ------------------------------------------------------------ companion
-
-    /// The companion's damage on `u`: its own weapon and mods, the enemy's
-    /// state, and only the frame effects that act on enemies
-    /// (`companion.no_frame_buffs`).
-    fn pet_profile(&mut self, u: usize, mult: f64) -> Rc<Profile> {
-        let s = self.s;
-        let c = s.companion.as_ref().expect("a companion");
-        let target = self.target_of(u, Part::Body);
-        let st = &target.statuses;
-        let key = PetKey {
-            template: self.units[u].template,
-            armor: target.armor.to_bits(),
-            statuses: [st.viral, st.magnetic, st.corrosive, st.cold, st.puncture, st.tau, 0],
-            other: st.other_types,
-            abilities: self.active_mask(),
-            marks: self.vuln_mask(u),
-            strip: target.armor_strip.to_bits(),
-            mult: mult.to_bits(),
-        };
-        if let Some(p) = self.pet_cache.get(&key) {
-            return p.clone();
-        }
-        let mut build = c.build.clone();
-        let enemy_side = |b: &Buff| matches!(b.kind, BuffKind::Vulnerability { .. });
-        let mine = (*self.build_for(u)).clone();
-        build.buffs.extend(mine.buffs.into_iter().filter(enemy_side));
-        if mult != 1.0 {
-            build.buffs.push(Buff { label: "precept attack".into(), kind: BuffKind::Multiplier, value: mult });
-        }
-        let report = calculate(&c.weapon, &c.weapon.attacks[c.attack], &c.mods, &build, &target);
-        for id in &report.rules.used {
-            self.rules.add(id);
-        }
-        let p = Rc::new(Profile::from_report(&report));
-        self.pet_cache.insert(key, p.clone());
-        p
-    }
-
-    /// One companion attack on the enemy nearest the player, then the next.
-    fn companion_step(&mut self) {
-        let s = self.s;
-        let Some(c) = s.companion.as_ref() else { return };
-        for id in ["companion.attack_rate", "companion.targets", "companion.not_targeted", "companion.no_frame_buffs"] {
-            self.rules.add(id);
-        }
-        self.rules.add("companion.no_player_triggers");
-        let Some(u) = self.nearest_target() else {
-            self.push(self.t + 0.5, EvKind::Companion);
-            return;
-        };
-        // An attack precept that is ready makes this attack its special one.
-        let special = c.precepts.iter().enumerate().find_map(|(i, p)| match p.effect {
-            wf_engine::precept::PreceptEffect::Attack { mult, strip, cooldown } if self.precept_ready[i] <= self.t => {
-                Some((i, mult, strip, cooldown))
-            }
-            _ => None,
-        });
-        let p = self.pet_profile(u, special.map_or(1.0, |s| s.1));
-        let tm = &p.timing;
-        let magazine = tm.magazine.filter(|m| *m > 0.0);
-        if let Some(m) = magazine {
-            let left = *self.pet_mag.get_or_insert(m);
-            if left < tm.ammo_cost.max(1.0) {
-                self.pet_mag = Some(m);
-                let reload = tm.reload_time.unwrap_or(1.0);
-                self.trace(|| format!("{} reloads ({reload:.2} s)", c.name));
-                self.push(self.t + reload, EvKind::Companion);
-                return;
-            }
-            self.pet_mag = Some(left - tm.ammo_cost.max(1.0));
-        }
-        let share = if self.rules.alt(&s.build.assume, "companion.attack_rate") == Some("always") {
-            1.0
-        } else {
-            COMPANION_ATTACK_SHARE
-        };
-        let interval = if tm.fire_rate > 0.0 { 1.0 / tm.fire_rate } else { 1.0 } / share;
-        let pellets = self.out.pellets;
-        let before = self.out.total_damage;
-        let source = format!("companion: {}", c.weapon.name);
-        self.src = Src::Companion;
-        let o = self.hit(u, &p, 1.0, Part::Body, &source, false);
-        self.src = Src::Weapon;
-        if let Some((i, _, strip, cooldown)) = special {
-            self.rules.add(c.precepts[i].rule);
-            self.precept_ready[i] = self.t + cooldown;
-            *self.out.ability_events.entry(c.precepts[i].name.clone()).or_default() += 1;
-            if self.out.total_damage > before && self.units[u].sundered < strip {
-                self.units[u].sundered = strip;
-                let name = self.s.templates[self.units[u].template].scaled.name.clone();
-                self.trace(|| format!("{} sunders {name}'s armor by {:.0}%", c.precepts[i].name, strip * 100.0));
-            }
-        }
-        self.out.pellets = pellets;
-        self.out.companion_damage += self.out.total_damage - before;
-        self.out.companion_attacks += 1;
-        // The Prismatic Gem reacts to companion attacks too.
-        if self.units[u].alive {
-            self.beam(u, 1);
-        }
-        if self.rules.alt(&s.build.assume, "companion.no_player_triggers") == Some("status_triggers") {
-            let mut seen: Vec<DamageType> = Vec::new();
-            for dt in o.procs {
-                if !seen.contains(&dt) {
-                    self.fire_trigger_by(Trigger::Status(dt.clone()), None);
-                    seen.push(dt);
-                }
-            }
-        }
-        self.push(self.t + interval, EvKind::Companion);
-    }
-
-    /// Bit i set while companion precept i's buff is on.
-    fn precept_mask(&self) -> u64 {
-        let mut m = 0u64;
-        for (i, &u) in self.precept_until.iter().enumerate().take(64) {
-            if u > self.t {
-                m |= 1 << i;
-            }
-        }
-        m
-    }
-
-    /// A buffing precept goes off when an enemy is there, then waits out
-    /// its duration and cooldown (`precept.cats_eye`).
-    fn precept_buff(&mut self, i: usize) {
-        let s = self.s;
-        let Some(c) = s.companion.as_ref() else { return };
-        let p = &c.precepts[i];
-        let wf_engine::precept::PreceptEffect::PlayerBuff { duration, cooldown, .. } = p.effect else { return };
-        if self.nearest_target().is_none() {
-            self.push(self.t + 0.5, EvKind::Precept(i));
-            return;
-        }
-        self.rules.add(p.rule);
-        self.rules.add("precept.player_only");
-        self.precept_until[i] = self.t + duration;
-        self.precept_covered[i] += duration;
-        *self.out.ability_events.entry(p.name.clone()).or_default() += 1;
-        self.trace(|| format!("{} on for {duration:.0} s", p.name));
-        self.push(self.t + duration + cooldown, EvKind::Precept(i));
     }
 
     fn incarnon_max(&self) -> f64 {
@@ -2805,14 +2632,7 @@ impl<'a> Run<'a> {
         self.wi = 0;
         self.precast();
         self.push(0.0, EvKind::Player);
-        if let Some(c) = &self.s.companion {
-            self.push(0.0, EvKind::Companion);
-            for (i, p) in c.precepts.iter().enumerate() {
-                if matches!(p.effect, wf_engine::precept::PreceptEffect::PlayerBuff { .. }) {
-                    self.push(0.0, EvKind::Precept(i));
-                }
-            }
-        }
+        self.pet_start();
         self.push(self.s.scenario.duration, EvKind::End);
         if self.s.frame.as_ref().is_some_and(|f| f.resolved.outcomes.iter().any(|o| o.drain.is_some()))
             || self.has_heat_drain()
@@ -2841,7 +2661,8 @@ impl<'a> Run<'a> {
                 EvKind::Spark { from, cast, amount } => self.spark(from, cast, amount),
                 EvKind::EnemyAttack(u) => self.enemy_attack(u),
                 EvKind::Companion => self.companion_step(),
-                EvKind::Precept(i) => self.precept_buff(i),
+                EvKind::Precept(i) => self.precept_event(i),
+                EvKind::Pet(e) => self.pet_event(e),
                 EvKind::Charge { cast, effect, generation } => self.charge(cast, effect, generation),
                 EvKind::Infect { cast, generation } => self.infect_tick(cast, generation),
                 EvKind::Incoming(e) => self.ai_event(e),
@@ -2914,15 +2735,8 @@ impl<'a> Run<'a> {
                 o.casts.insert(oc.ability.clone(), fs.casts[i]);
             }
         }
-        if let Some(c) = &self.s.companion {
-            for (i, p) in c.precepts.iter().enumerate() {
-                if matches!(p.effect, wf_engine::precept::PreceptEffect::PlayerBuff { .. }) && end > 0.0 {
-                    let on = self.precept_covered[i] - (self.precept_until[i] - end).max(0.0);
-                    o.buff_uptime.insert(p.name.clone(), (on / end).clamp(0.0, 1.0));
-                }
-            }
-        }
-        o.rules = self.rules.ids().collect();
+        self.pet_finish(end);
+        self.out.rules = self.rules.ids().collect();
         self.out
     }
 
