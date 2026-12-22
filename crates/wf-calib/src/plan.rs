@@ -368,6 +368,15 @@ fn describe(key: &str, sc: &Scenario) -> String {
         return format!("Seconds from the first shot until the {unit} dies");
     }
     let words = key.trim_start_matches("fight.").replace('.', " / ").replace('_', " ");
+    if key.contains("_10s") {
+        return format!(
+            "{} (a rate per 10 s, averaged over the fight)",
+            words.replace(" per 10s", "").replace(" 10s", "")
+        );
+    }
+    if key.contains("share") || key.contains("per_hit") {
+        return format!("{words} (averaged over the fight)");
+    }
     if is_time(key) {
         format!("Seconds: {words}")
     } else {
