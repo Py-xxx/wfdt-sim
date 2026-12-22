@@ -473,3 +473,43 @@ fn magnetic_drains_and_overguard_is_immune() {
     let r = sim(&player(vec![], og), &scenario(1, 15.0, false, 10.0), &f, steady(), 1);
     assert!(incoming(&r).procs.is_empty(), "{:?}", incoming(&r).procs);
 }
+
+/// A player whose gun does 10 a shot at 2 shots a second, hit by a weak
+/// steady enemy (1 a hit, once a second) whose every hit procs `kind`.
+fn shooter_under(kind: DamageType) -> SimReport {
+    let f = foe("Ranged", &[(kind, 1.0)], 1.0, None);
+    let mut r = player(vec![], vec![]);
+    r.weapon = gun(10.0, 2.0, 1e6, 1.0);
+    let realism = Realism { accuracy: 0.8, headshot_rate: 0.0, retarget_delay: 0.0, downtime: 0.0, ..steady() };
+    sim(&r, &scenario(1, 10.0, false, 30.0), &f, realism, 20)
+}
+
+/// player_status.cold: each stack cuts fire rate 10%, up to 4 stacks, so
+/// once stacked the gun fires at 60%.
+#[test]
+fn cold_slows_the_players_fire() {
+    let plain = shooter_under(Impact);
+    let cold = shooter_under(Cold);
+    let (a, b) = (plain.ammo.shots.median, cold.ammo.shots.median);
+    assert!(b < 0.75 * a && b > 0.5 * a, "shots {a} vs {b}");
+    assert!(cold.rules.used.contains(&"player_status.cold"));
+}
+
+/// player_status.puncture: what the player deals is cut to 70% while it
+/// lasts; the "literal" reading cuts it to 30%.
+#[test]
+fn puncture_weakens_the_player() {
+    let plain = shooter_under(Impact).total_damage.median;
+    let punct = shooter_under(Puncture);
+    let ratio = punct.total_damage.median / plain;
+    assert!((0.65..0.8).contains(&ratio), "damage ratio {ratio}");
+    assert!(punct.rules.used.contains(&"player_status.puncture"));
+}
+
+/// player_status.radiation: gun shots hit half as often while it lasts.
+#[test]
+fn radiation_spoils_the_players_aim() {
+    let plain = shooter_under(Impact).accuracy.median;
+    let rad = shooter_under(Radiation).accuracy.median;
+    assert!(rad < 0.6 * plain && rad > 0.4 * plain, "accuracy {plain} vs {rad}");
+}

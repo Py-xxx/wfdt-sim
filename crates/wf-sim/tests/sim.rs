@@ -1969,3 +1969,21 @@ fn gun_fire_rate_and_attack_speed_buffs_pick_their_weapons() {
     assert!(close(with_buff(BuffKind::GunFireRate), 2.0 * plain.total_damage.median, 0.02));
     assert!(close(with_buff(BuffKind::AttackSpeed), plain.total_damage.median, 1e-9));
 }
+
+/// mods.heavy_triggers: "On Heavy Attack Hit" and "On Heavy Attack Kill"
+/// (Dispatch Overdrive, Exodia Brave) fire only on heavy attacks.
+#[test]
+fn heavy_attack_triggers_fire_on_heavies_only() {
+    let mods: &[(&str, &[&str])] = &[
+        ("Heavy Hit Mod", &["On Heavy Attack Hit:\r\n+30% Damage for 10s."]),
+        ("Heavy Kill Mod", &["On Heavy Attack Kill:\r\n+30% Attack Speed for 10s."]),
+    ];
+    let foe = [enemy("Tank", 400.0, 0.0)];
+    let heavy = sim_with(&heavy_weapon(100.0, "Hammer", None, mods), &heavy_at(0), &room(3, 10.0), &foe);
+    assert!(heavy.buff_uptime["Heavy Hit Mod"].median > 0.0);
+    assert!(heavy.buff_uptime["Heavy Kill Mod"].median > 0.0);
+    assert!(heavy.rules.used.contains(&"mods.heavy_triggers"));
+    let light = sim_with(&heavy_weapon(100.0, "Hammer", None, mods), &build(), &room(3, 10.0), &foe);
+    assert_eq!(light.buff_uptime["Heavy Hit Mod"].median, 0.0);
+    assert_eq!(light.buff_uptime["Heavy Kill Mod"].median, 0.0);
+}

@@ -184,7 +184,7 @@ pub fn optimize_loadout(
     )];
     if req.companion_search.is_some() {
         notes.push(
-            "companion mods searched greedily by simulation (only mods the fight acts on; mod capacity not checked); a companion mod moves the objective by about as much as the noise of companion_search.runs runs, so raise them for a firmer pick; Warframe mods are tried as given"
+            "companion mods searched greedily by simulation (only mods the fight acts on, kept within capacity: 60 at rank 30 with a Reactor or Catalyst, Forma as needed unless companion_search.max_forma); a companion mod moves the objective by about as much as the noise of companion_search.runs runs, so raise them for a firmer pick; Warframe mods are tried as given"
                 .into(),
         );
     } else {

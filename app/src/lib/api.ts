@@ -48,6 +48,26 @@ export interface RunRow {
   scenario: Json;
 }
 
+/** What plan_test takes: a rule, a build (saved name or JSON), or both. */
+export interface PlanReq {
+  rule?: string | null;
+  build?: Json | null;
+  target?: Json | null;
+  /** A fight to simulate: the plan can then read `fight.*` numbers. */
+  scenario?: Json | null;
+  /** Observable keys or prefixes, e.g. "fight.incoming.". */
+  observe?: string[] | null;
+  /** How the player plays in that fight (preset name or object). */
+  realism?: Json | null;
+}
+
+/** A realism value measured in the Simulacrum (wf_calib::measured). */
+export interface MeasuredValue {
+  value: Json;
+  note: string;
+  test?: number;
+}
+
 export const api = {
   status: () => invoke<Json>("status"),
   jobs: (limit = 100) => invoke<JobRow[]>("jobs", { limit }),
@@ -70,11 +90,22 @@ export const api = {
   resetRule: (id: string) => invoke<Json>("reset_rule", { id }),
   tests: () => invoke<Json>("tests"),
   test: (id: number) => invoke<Json>("test", { id }),
-  planTest: (rule: string | null, build: Json | null, target: Json | null = null) =>
-    invoke<Json>("plan_test", { rule, build, target }),
+  planTest: (req: PlanReq) =>
+    invoke<Json>("plan_test", {
+      rule: req.rule ?? null,
+      build: req.build ?? null,
+      target: req.target ?? null,
+      scenario: req.scenario ?? null,
+      observe: req.observe ?? null,
+      realism: req.realism ?? null,
+    }),
   planIncomingTest: (build: Json, enemy: string, level: number) =>
     invoke<Json>("plan_incoming_test", { build, enemy, level }),
   recordTest: (test: number, observations: Json[]) => invoke<Json>("record_test", { test, observations }),
+  measured: () => invoke<Record<string, MeasuredValue>>("measured"),
+  setMeasured: (field: string, value: Json, note: string, test: number | null = null) =>
+    invoke<Json>("measured_values", { field, value, note, test, remove: false }),
+  removeMeasured: (field: string) => invoke<Json>("measured_values", { field, remove: true }),
   data: () => invoke<Json>("data"),
   conflicts: (kind: string | null, field: string | null, limit = 200) =>
     invoke<Json>("conflicts", { kind, field, limit }),

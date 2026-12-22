@@ -186,6 +186,7 @@ const ABILITIES: &str = "https://wiki.warframe.com/w/Abilities?oldid=2825540";
 const ONE_HANDED: &str = "https://wiki.warframe.com/w/One-Handed_Action?oldid=2744392";
 const ENERGY: &str = "https://wiki.warframe.com/w/Energy_Capacity?oldid=2814475";
 const SIMULACRUM: &str = "https://wiki.warframe.com/w/Simulacrum?oldid=2821896";
+const REACTOR: &str = "https://wiki.warframe.com/w/Orokin_Reactor?oldid=2825406";
 const NONE: &str = "";
 
 macro_rules! rule {
@@ -217,6 +218,11 @@ pub static RULES: &[Rule] = &[
         "A mod costs its base drain + rank; in a slot of its polarity half that, rounded up; in a slot of another polarity 25% more, rounded up."),
     rule!("capacity.catalyst", WikiStated, CATALYST,
         "A weapon at rank 30 with an Orokin Catalyst has 60 mod capacity."),
+    rule!("mods.heavy_triggers", Assumed, NONE,
+        "On Heavy Attack Hit effects fire on each enemy a heavy attack hits; On Heavy Attack Kill fires when a heavy attack's own hit kills (not its status ticks afterwards).",
+        "The mod texts (Dispatch Overdrive, Exodia Brave) do not say whether status kills after a heavy count."),
+    rule!("capacity.reactor", WikiStated, REACTOR,
+        "A Warframe or companion at rank 30 with an Orokin Reactor has 60 mod capacity."),
     rule!("opt.polarity_slots", Assumed, NONE,
         "The optimizer treats a weapon's innate polarities as slots it can put any mod in, and counts a Forma for each slot it changes.",
         "The data lists innate polarities without their slot positions, and mod order decides elements; a build may need a Forma more to keep both."),
@@ -609,9 +615,17 @@ pub static RULES: &[Rule] = &[
         "The Magnetic page says 3 s and 90 energy in all since a patch; the Status Effect page says 4 s and 20 energy a second."),
     rule!("player_status.no_effect", WikiStated, IMPACT,
         "Impact procs do nothing to players (no stagger); Electricity on the player only hurts allies within 3 m (Status Effect page)."),
+    rule!("player_status.puncture", Assumed, STATUS,
+        "Puncture on the player: everything the player deals is cut by 30% (x0.7) for 10 s; a new proc refreshes it.",
+        "The Status Effect page says \"reduces any damage dealt to 30%\"; read as by 30%, the way the enemy line words it (\"by 40%\"). The alternative \"literal\" reads it as x0.3."),
+    rule!("player_status.cold", WikiStated, STATUS,
+        "Cold on the player: fire rate and attack speed -10% per stack, up to 4 stacks, each lasting 6 s on its own (movement slow not simulated)."),
+    rule!("player_status.radiation", Assumed, STATUS,
+        "Radiation on the player: gun shots hit half as often for 4 s (melee unaffected); solo, the ally-damage part does nothing.",
+        "The page says it reduces firing accuracy but gives no amount; 50% is a guess."),
     rule!("player_status.not_simulated", Assumed, STATUS,
-        "Puncture (player deals less damage), Cold (player slowed), Radiation (player accuracy) and Blast procs on the player are counted but have no effect here.",
-        "Their effects change the player's own damage and timing, which the fight does not tie to enemy procs yet."),
+        "Blast procs on the player (the Status Effect page lists no player effect for Blast) and procs with no stated player effect (Bind, Marrow, Rend, Void, Tau) are counted but do nothing.",
+        "Some sources describe a knockdown from Blast on players; the page does not."),
     // Weapon timing
     rule!("timing.fire_rate", WikiStated, FIRE,
         "Modded fire rate = base × (1 + fire rate bonus); shots are 1 / fire rate apart."),
@@ -1116,6 +1130,11 @@ pub static ALTERNATIVES: &[Alternative] = &[
         "An Electricity proc keeps ticking where its host died, like a Gas cloud."
     ),
     alt!("companion.attack_rate", "always", "The companion attacks at its weapon's full fire rate the whole fight."),
+    alt!(
+        "player_status.puncture",
+        "literal",
+        "Puncture on the player cuts what the player deals to 30% (x0.3) for 10 s."
+    ),
     alt!("companion.retarget", "instant", "The companion switches targets instantly and is always within reach."),
     alt!("companion.aggro", "never", "Enemies attack only the player; the companion is never incapacitated."),
     alt!(

@@ -6,13 +6,17 @@
 //! dozen candidates of the step before are tried again.
 //!
 //! Only mods the fight acts on are candidates (`precept::support` says
-//! Modelled); mod capacity is not checked.
+//! Modelled). Every step keeps the mods within capacity (`capacity.reactor`:
+//! 60 at rank 30 with an Orokin Reactor or Catalyst), placing them in the
+//! companion's (or its weapon's) innate polarities, Forma allowed up to
+//! `max_forma`.
 
+use crate::capacity::{self, Cost, Fit};
 use crate::pool;
 use crate::{measure, Objective, OptCatalog};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use wf_core::{Companion, Mod};
 use wf_engine::precept::{support, Support};
 use wf_engine::{resolve, Build, BuildMod, CompanionBuild};
@@ -32,6 +36,9 @@ fn d80() -> usize {
 }
 fn d20() -> u32 {
     20
+}
+fn d60() -> i32 {
+    60
 }
 
 /// What to search on each companion, and how much.
@@ -56,12 +63,52 @@ pub struct CompanionSearch {
     /// request's `runs`).
     #[serde(default = "d20")]
     pub runs: u32,
+    /// Mod capacity of the companion and of its weapon (60: rank 30 with a
+    /// Reactor or Catalyst).
+    #[serde(default = "d60")]
+    pub capacity: i32,
+    /// Most Forma per companion and per weapon; `None`: as many as needed.
+    #[serde(default)]
+    pub max_forma: Option<u32>,
 }
 
 impl Default for CompanionSearch {
     fn default() -> Self {
-        CompanionSearch { precepts: true, weapon_mods: true, precept_slots: 10, weapon_slots: 8, budget: 80, runs: 20 }
+        CompanionSearch {
+            precepts: true,
+            weapon_mods: true,
+            precept_slots: 10,
+            weapon_slots: 8,
+            budget: 80,
+            runs: 20,
+            capacity: 60,
+            max_forma: None,
+        }
     }
+}
+
+/// A mod's drain at max rank (`capacity.polarity`).
+fn cost_of(m: &Mod) -> Cost {
+    Cost::new(m.base_drain.value + m.ranks.len().saturating_sub(1) as i32, &m.polarity.value)
+}
+
+/// How `mods` fit `slots` slots with these innate polarities, if they fit.
+/// A mod with no known cost counts as free.
+fn fit_mods(
+    mods: &[BuildMod],
+    costs: &BTreeMap<String, Cost>,
+    innate: &[wf_core::Polarity],
+    slots: usize,
+    search: &CompanionSearch,
+) -> Option<Fit> {
+    let c: Vec<Cost> = mods
+        .iter()
+        .filter_map(|m| match m {
+            BuildMod::Named { name, .. } => costs.get(&name.to_ascii_lowercase()).copied(),
+            BuildMod::Custom { .. } => None,
+        })
+        .collect();
+    capacity::fit(&c, None, innate, None, slots.max(mods.len()), search.capacity, search.max_forma)
 }
 
 const COMPANION_MOD_TYPES: [&str; 4] = ["SENTINEL", "KUBROW", "KAVAT", "HELMINTH CHARGER"];
@@ -127,6 +174,11 @@ pub struct CompanionSearchResult {
     /// Candidates considered: companion mods, weapon mods.
     pub candidates: (usize, usize),
     pub stopped: String,
+    /// How the companion mods and the weapon mods fit their capacity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit: Option<Fit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weapon_fit: Option<Fit>,
 }
 
 #[derive(Clone)]
@@ -164,6 +216,12 @@ pub fn search_companion(
     };
     let resolved = resolve(catalog, base)?;
     let rc = resolved.companion.as_ref().ok_or("the companion did not resolve")?;
+    let mut costs: BTreeMap<String, Cost> = BTreeMap::new();
+    for m in COMPANION_MOD_TYPES.iter().chain(WEAPON_MOD_TYPES.iter()).flat_map(|t| catalog.mods_of_type(t)) {
+        costs.entry(m.name.to_ascii_lowercase()).or_insert_with(|| cost_of(&m));
+    }
+    let pet_pol = rc.companion.polarities.clone();
+    let weapon_pol = rc.weapon.polarities.value.clone();
     let precepts: Vec<String> = if search.precepts {
         let all = COMPANION_MOD_TYPES.iter().flat_map(|t| catalog.mods_of_type(t)).collect::<Vec<_>>();
         one_per_name(all, exclude)
@@ -213,12 +271,25 @@ pub fn search_companion(
         if cb.mods.len() < search.weapon_slots {
             cands.extend(weapon.iter().filter(|n| !have_w.contains(&family(n))).cloned().map(Cand::Weapon));
         }
+        // Only candidates that still fit the capacity.
+        cands.retain(|c| match c {
+            Cand::Precept(n) => {
+                let mut m = cb.precepts.clone();
+                m.push(BuildMod::Named { name: n.clone(), rank: None });
+                fit_mods(&m, &costs, &pet_pol, search.precept_slots, search).is_some()
+            }
+            Cand::Weapon(n) => {
+                let mut m = cb.mods.clone();
+                m.push(BuildMod::Named { name: n.clone(), rank: None });
+                fit_mods(&m, &costs, &weapon_pol, search.weapon_slots, search).is_some()
+            }
+        });
         // After the first step only the best few of the last step stay in.
         if let Some(keep) = &shortlist {
             cands.retain(|c| keep.contains(&c.name()));
         }
         if cands.is_empty() {
-            break "slots full or no candidates left".to_string();
+            break "slots or capacity full, or no candidates left".to_string();
         }
         let left = search.budget.saturating_sub(used);
         if left == 0 {
@@ -269,6 +340,8 @@ pub fn search_companion(
             Cand::Weapon(n) => format!("{n} (weapon)"),
         });
     };
+    let fit = fit_mods(&cb.precepts, &costs, &pet_pol, search.precept_slots, search);
+    let weapon_fit = fit_mods(&cb.mods, &costs, &weapon_pol, search.weapon_slots, search);
     Ok(CompanionSearchResult {
         companion: rc.companion.name.clone(),
         build: cb,
@@ -276,5 +349,34 @@ pub fn search_companion(
         simulations: used,
         candidates,
         stopped,
+        fit,
+        weapon_fit,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wf_core::Polarity;
+
+    fn named(n: &str) -> BuildMod {
+        BuildMod::Named { name: n.into(), rank: None }
+    }
+
+    /// capacity.reactor: five 14-drain mods (70) don't fit 60 without
+    /// Forma; four do, and two matching innate polarities make room (7 + 7 + 42).
+    #[test]
+    fn companion_mods_stay_within_capacity() {
+        let costs: BTreeMap<String, Cost> =
+            (1..=5).map(|i| (format!("m{i}"), Cost::new(14, &Polarity::Vazarin))).collect();
+        let no_forma = CompanionSearch { max_forma: Some(0), ..Default::default() };
+        let four: Vec<BuildMod> = (1..=4).map(|i| named(&format!("m{i}"))).collect();
+        let five: Vec<BuildMod> = (1..=5).map(|i| named(&format!("m{i}"))).collect();
+        assert_eq!(fit_mods(&four, &costs, &[], 10, &no_forma).map(|f| f.drain), Some(56));
+        assert!(fit_mods(&five, &costs, &[], 10, &no_forma).is_none());
+        assert!(fit_mods(&five, &costs, &[Polarity::Vazarin], 10, &no_forma).is_none()); // 7 + 56 = 63
+        assert!(fit_mods(&five, &costs, &[Polarity::Vazarin, Polarity::Vazarin], 10, &no_forma).is_some());
+        // With Forma allowed the search may polarize slots.
+        assert!(fit_mods(&five, &costs, &[], 10, &CompanionSearch::default()).is_some_and(|f| f.forma > 0));
+    }
 }

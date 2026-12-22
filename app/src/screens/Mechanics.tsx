@@ -126,7 +126,7 @@ function RuleDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
   const plan = async () => {
     setPlanning(true);
     try {
-      const p = await api.planTest(id, null);
+      const p = await api.planTest({ rule: id });
       toast.success(`Test #${p.test} planned`);
       go({ screen: "tests", id: p.test });
     } catch (e) {

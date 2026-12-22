@@ -369,16 +369,31 @@ async fn test(app: tauri::State<'_, App>, id: i64) -> Out {
     read(app, move |s, _| ledger::test(s, id)).await
 }
 
-/// Plans a Simulacrum test for a rule (built-in setup) or a build. Runs no fights.
+/// Plans a Simulacrum test for a rule (built-in setup) or a build. With a
+/// scenario the plan simulates the fight and can read `fight.*` numbers
+/// (`observe`: keys or prefixes) at the given realism. Runs no fights for a
+/// hit-only plan.
 #[tauri::command]
 async fn plan_test(
     app: tauri::State<'_, App>,
     rule: Option<String>,
     build: Option<Value>,
     target: Option<Value>,
+    scenario: Option<Value>,
+    observe: Option<Vec<String>>,
+    realism: Option<Value>,
 ) -> Out {
     write(app, move |w, s, _| {
-        wf_mcp::calib::plan_test(w, s, wf_mcp::calib::PlanRequest { rule, build, target, ..Default::default() })
+        let observe = observe.unwrap_or_default().into_iter().map(|o| o.trim().to_string()).filter(|o| !o.is_empty());
+        let req = wf_mcp::calib::PlanRequest {
+            rule: rule.filter(|r| !r.trim().is_empty()),
+            build,
+            target,
+            scenario: scenario.filter(|v| !v.is_null()),
+            observe: observe.collect(),
+            realism: realism.filter(|v| !v.is_null()),
+        };
+        wf_mcp::calib::plan_test(w, s, req)
     })
     .await
 }
@@ -393,6 +408,33 @@ async fn plan_incoming_test(app: tauri::State<'_, App>, build: Value, enemy: Str
 #[tauri::command]
 async fn record_test(app: tauri::State<'_, App>, test: i64, observations: Value) -> Out {
     write(app, move |w, s, _| wf_mcp::calib::record_test(w, s, test, observations)).await
+}
+
+/// Realism values measured in the Simulacrum, by field.
+#[tauri::command]
+async fn measured(app: tauri::State<'_, App>) -> Out {
+    read(app, |s, _| {
+        let all = wf_calib::measured::all(s).map_err(tools::err)?;
+        serde_json::to_value(all).map_err(tools::err)
+    })
+    .await
+}
+
+/// Stores (value and note) or forgets (`remove`) one measured realism value,
+/// through the same code as the MCP `measured_values` tool.
+#[tauri::command]
+async fn measured_values(
+    app: tauri::State<'_, App>,
+    field: String,
+    value: Option<Value>,
+    note: Option<String>,
+    test: Option<i64>,
+    remove: Option<bool>,
+) -> Out {
+    write(app, move |w, s, _| {
+        wf_mcp::calib::measured_values(w, s, Some(field), value, note, test, remove.unwrap_or(false))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -487,6 +529,8 @@ pub fn run() {
             plan_test,
             plan_incoming_test,
             record_test,
+            measured,
+            measured_values,
             data,
             conflicts,
             settings,

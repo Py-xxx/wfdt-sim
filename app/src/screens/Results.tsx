@@ -5,6 +5,7 @@ import { Area, AreaChart, Bar as RBar, BarChart, CartesianGrid, XAxis, YAxis } f
 import { api, usePoll, type Json, type RunRow, type Spread } from "@/lib/api";
 import { useNav } from "@/lib/nav";
 import { Bar, Empty, ErrorBox, PageHeader, RuleBadge, Section, SpreadText, Stat, Tag } from "@/components/bits";
+import { Abilities, Companion, Incoming } from "@/components/fight";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -167,6 +168,13 @@ function Report({ v }: { v: Json }) {
           <Distributions histograms={r.histograms ?? {}} />
         </div>
         {s && <Survival s={s} />}
+        {r.incoming && <Incoming inc={r.incoming} />}
+        {(r.companion || r.frame?.abilities) && (
+          <div className={cn("grid grid-cols-1 gap-3", r.companion && r.frame?.abilities && "xl:grid-cols-2")}>
+            {r.companion && <Companion c={r.companion} name={v.input?.build?.companion?.name} />}
+            {r.frame?.abilities && <Abilities abilities={r.frame.abilities} />}
+          </div>
+        )}
         {(r.weapons || r.combo || r.enemies_per_swing || r.heavy) && <Loadout r={r} build={v.input?.build} />}
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           <DamageSources sources={r.damage_by_source ?? {}} total={r.total_damage?.median ?? 0} />

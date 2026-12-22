@@ -201,6 +201,13 @@ pub struct PlayerStatus {
     /// already taken) and the proc ends then.
     heat_start: f64,
     heat_end: f64,
+    /// Puncture (`player_status.puncture`) and Radiation
+    /// (`player_status.radiation`) end then; Cold stacks
+    /// (`player_status.cold`) each end on their own.
+    puncture_until: f64,
+    puncture_keep: f64,
+    radiation_until: f64,
+    cold_until: [f64; 4],
 }
 
 /// Heat's armor strip by step (`player_status.heat_strip`).
@@ -224,6 +231,29 @@ impl PlayerStatus {
         let heat = HEAT_STRIP[self.heat_steps(t)];
         let corr = if t < self.corrosive_until { 0.26 } else { 0.0 };
         (1.0 - heat - corr).max(0.0)
+    }
+
+    /// Share of the player's damage kept under Puncture.
+    pub fn damage_keep(&self, t: f64) -> f64 {
+        if t < self.puncture_until {
+            self.puncture_keep
+        } else {
+            1.0
+        }
+    }
+
+    /// Share of fire rate and attack speed kept under Cold stacks.
+    pub fn speed_keep(&self, t: f64) -> f64 {
+        1.0 - 0.1 * self.cold_until.iter().filter(|u| t < **u).count() as f64
+    }
+
+    /// Share of gun hit chance kept under Radiation.
+    pub fn accuracy_keep(&self, t: f64) -> f64 {
+        if t < self.radiation_until {
+            0.5
+        } else {
+            1.0
+        }
     }
 
     pub fn mods(&self, t: f64) -> HitMods {
@@ -511,6 +541,24 @@ impl<'a> Run<'a> {
                 self.me_update();
                 self.me.regen_at = self.me.regen_at.max(t + 3.0);
                 self.magnetic_drain(generation);
+            }
+            DamageType::Puncture => {
+                self.rules.add("player_status.puncture");
+                let literal = self.rules.alt(&self.s.build.assume, "player_status.puncture") == Some("literal");
+                let ps = &mut self.pst;
+                ps.puncture_until = t + 10.0;
+                ps.puncture_keep = if literal { 0.3 } else { 0.7 };
+            }
+            DamageType::Cold => {
+                self.rules.add("player_status.cold");
+                let ps = &mut self.pst;
+                // A new stack takes a free slot, else replaces the one ending soonest.
+                let i = (0..4).min_by(|&a, &b| ps.cold_until[a].total_cmp(&ps.cold_until[b])).unwrap_or(0);
+                ps.cold_until[i] = t + 6.0;
+            }
+            DamageType::Radiation => {
+                self.rules.add("player_status.radiation");
+                self.pst.radiation_until = t + 4.0;
             }
             DamageType::Impact | DamageType::Electricity => self.rules.add("player_status.no_effect"),
             _ => self.rules.add("player_status.not_simulated"),

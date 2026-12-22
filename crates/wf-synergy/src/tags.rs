@@ -71,7 +71,10 @@ pub fn trigger_tag(trigger: &str) -> Option<String> {
     .find(|(w, _)| s.split(|c: char| !c.is_ascii_alphabetic()).any(|x| x == *w))
     .map(|(_, f)| format!(":{f}"))
     .unwrap_or_default();
-    if s.contains("finisher") || s.contains("mercy") || s.contains("heavy attack") {
+    if s.contains("heavy attack") {
+        return Some(if s.contains("kill") { "heavy_kill" } else { "heavy_hit" }.into());
+    }
+    if s.contains("finisher") || s.contains("mercy") {
         return Some(format!("trigger:{s}"));
     }
     if s.contains("headshot kill") || s.contains("weak point kill") {
@@ -141,6 +144,14 @@ fn stat_uses(t: &mut Tagged, s: &StatMod) {
 
 /// Adds hand-tagged links and tag hinders.
 pub fn finish(t: &mut Tagged) {
+    if t.uses.iter().any(|u| {
+        u.as_str().starts_with("trigger:") && (u.as_str().contains("finisher") || u.as_str().contains("mercy"))
+    }) {
+        let n = "finisher and mercy kills are not simulated: this part links to nothing in a fight";
+        if !t.not_simulated.iter().any(|x| x == n) {
+            t.not_simulated.push(n.into());
+        }
+    }
     if let Some(h) = hand::find(&t.part.name) {
         h.produces.iter().for_each(|x| t.produce(*x));
         h.uses.iter().for_each(|x| t.use_(*x));
@@ -208,6 +219,11 @@ pub fn of_weapon(part: Part, weapon: &Weapon, attack: usize, mods: &[ResolvedMod
     }
     if mod_slot(weapon) == WeaponSlot::Primary {
         t.produce("primary_crit");
+    }
+    // Heavy attacks only happen when the build does them (`heavy_at`).
+    if mod_slot(weapon) == WeaponSlot::Melee && build.heavy_at.is_some() {
+        t.produce("heavy_hit");
+        t.produce("heavy_kill");
     }
     t.fits = weapon_fits(weapon);
     t.use_("buff:*");
@@ -502,6 +518,8 @@ mod tests {
         assert_eq!(t("On Weapon Impact Status Effect").as_deref(), Some("proc:impact"));
         assert_eq!(t("On Status Effect").as_deref(), Some("proc:*"));
         assert_eq!(t("On Finisher Kill").as_deref(), Some("trigger:on finisher kill"));
+        assert_eq!(t("On Heavy Attack Hit").as_deref(), Some("heavy_hit"));
+        assert_eq!(t("On Heavy Attack Kill").as_deref(), Some("heavy_kill"));
         assert_eq!(t("When Aiming"), None);
     }
 }

@@ -9,6 +9,9 @@ rules show up in reports as "ass-umed": every number either has a source or says
 
 ## Use
 
+Installing on Windows and a full walkthrough of the app, Claude tools and Simulacrum
+tests: see [GUIDE.md](GUIDE.md).
+
 ```bash
 cargo build --release
 ./target/release/thicc sync          # import game data into data/wfsim.db
@@ -190,8 +193,8 @@ weapon builds with each companion and Warframe, and also without the companion:
 Add `"companion_search": {}` to also search each companion's mods and weapon mods: one mod
 at a time, keeping the one that improves the simulated loadout most, within a budget of 80
 simulations of 20 runs (`budget`, `runs`, `precept_slots`, `weapon_slots`, and `precepts` /
-`weapon_mods` to search only one side). Only mods the fight acts on are candidates; mod
-capacity is not checked.
+`weapon_mods` to search only one side). Only mods the fight acts on are candidates, and the
+mods stay within capacity (`capacity`, default 60; `max_forma`).
 
 ## Synergies
 

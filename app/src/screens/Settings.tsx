@@ -1,7 +1,7 @@
 // How you play and what you fight by default. Claude's tools use these when
 // a request leaves the value out, and say so in the result (from_settings).
 import { useEffect, useMemo, useState } from "react";
-import { api, usePoll, type Json } from "@/lib/api";
+import { api, usePoll, type Json, type MeasuredValue } from "@/lib/api";
 import { ErrorBox, PageHeader, RuleBadge, Section, Tag } from "@/components/bits";
 import { Chip, ConfirmButton, Row } from "@/components/kit";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -12,7 +12,8 @@ import { when } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
-const FIELDS: { key: string; label: string; unit?: "share" | "s" | "/s" | "bool" | "°" }[] = [
+type Unit = "share" | "s" | "/s" | "bool" | "°";
+const FIELDS: { key: string; label: string; unit?: Unit; help?: string }[] = [
   { key: "accuracy", label: "Shots that hit (≤ 15 m)", unit: "share" },
   { key: "headshot_rate", label: "Hits on the head", unit: "share" },
   { key: "retarget_delay", label: "Kill to next first shot", unit: "s" },
@@ -21,12 +22,33 @@ const FIELDS: { key: string; label: string; unit?: "share" | "s" | "/s" | "bool"
   { key: "manual_reload", label: "Reload before empty", unit: "bool" },
   { key: "ammo_pickup_chance", label: "Kills that give ammo you pick up", unit: "share" },
   { key: "aiming", label: "Aiming down sights", unit: "bool" },
-  { key: "energy_per_s", label: "Energy income", unit: "/s" },
+  {
+    key: "energy_per_s",
+    label: "Outside energy income",
+    unit: "/s",
+    help:
+      "Energy from orbs, Zenurik, pads and allies. Off (0) in casual and good, as in the Simulacrum, which drops no " +
+      "orbs. Set about 3/s to compare with real missions; mods like Energy Siphon add on top.",
+  },
   { key: "growth_hit_rate", label: "Shots that hit a crystal growth", unit: "share" },
-  { key: "player_movement", label: "Time you spend moving fast (spoils enemy aim)", unit: "share" },
-  { key: "enemy_ai", label: "Enemy AI (bursts, cover, aim by range)", unit: "bool" },
-  { key: "incoming_hit_rate", label: "Scale on enemy hit chance", unit: "share" },
-  { key: "enemy_fire_share", label: "Enemy bursts that go ahead", unit: "share" },
+  {
+    key: "player_movement",
+    label: "Time you spend moving fast",
+    unit: "share",
+    help:
+      "Share of the time you sprint, slide, jump or wall-run, which spoils enemy aim. 0 for standing-still " +
+      "Simulacrum tests.",
+  },
+  {
+    key: "enemy_ai",
+    label: "Enemy AI",
+    unit: "bool",
+    help:
+      "On: enemies fire in bursts, pause, take cover, move and aim by range. Off: steady fire at the weapon's " +
+      "rate and no movement (\"frozen\" in the test guide), for checking defences. Leave on to compare with the game.",
+  },
+  { key: "incoming_hit_rate", label: "Scale on enemy hit chance", unit: "share", help: "With AI on: 100% is the aim model as is." },
+  { key: "enemy_fire_share", label: "Enemy bursts that go ahead", unit: "share", help: "With AI on: 100% means every burst." },
   { key: "melee_arc", label: "Melee swing arc", unit: "°" },
 ];
 const PRESETS = ["casual", "good", "perfect"] as const;
@@ -36,6 +58,7 @@ const show = (v: Json, unit?: string) =>
 
 export function Settings() {
   const d = usePoll(api.settings, 0);
+  const m = usePoll(api.measured, 0);
   const v = d.data;
   const save = async (key: string, value: Json, msg: string) => {
     try {
@@ -56,7 +79,8 @@ export function Settings() {
           <ErrorBox error={d.error} />
           {v && (
             <>
-              <RealismCard v={v} save={save} />
+              <RealismCard v={v} save={save} measured={m.data} />
+              <MeasuredCard measured={m.data} error={m.error} reload={m.reload} />
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <SurvivalCard v={v} save={save} />
                 <ArtCard v={v} reload={d.reload} />
@@ -72,7 +96,7 @@ export function Settings() {
 
 type Save = (key: string, value: Json, msg: string) => Promise<void>;
 
-function RealismCard({ v, save }: { v: Json; save: Save }) {
+function RealismCard({ v, save, measured }: { v: Json; save: Save; measured: Record<string, MeasuredValue> | null }) {
   const stored = v.realism;
   const initial = useMemo(() => {
     if (stored == null) return { preset: "good", over: {} as Record<string, Json> };
@@ -112,7 +136,8 @@ function RealismCard({ v, save }: { v: Json; save: Save }) {
           </Chip>
         ))}
         <span className="ml-2 text-[12px] text-faint">
-          The presets are estimates (assumed) until Simulacrum tests measure them. Change any value on its own.
+          The presets are estimates (assumed) until Simulacrum tests measure them. Change any value on its own. A
+          measured value replaces the preset's estimate unless you set the field here.
         </span>
       </div>
       <table className="w-full text-[13px]">
@@ -134,8 +159,16 @@ function RealismCard({ v, save }: { v: Json; save: Save }) {
             return (
               <tr key={f.key} className="border-t border-sidebar-border">
                 <td className="py-1.5 pr-3">
-                  <div>{f.label}</div>
+                  <div className="flex items-center gap-2">
+                    {f.label}
+                    {measured?.[f.key] && (
+                      <span title={measured[f.key].note}>
+                        <Tag tone="measured">measured {show(measured[f.key].value, f.unit)}</Tag>
+                      </span>
+                    )}
+                  </div>
                   <div className="num text-[10.5px] text-faint">{f.key}</div>
+                  {f.help && <div className="max-w-md text-[11.5px] leading-snug text-muted-foreground">{f.help}</div>}
                 </td>
                 {PRESETS.map((p) => (
                   <td key={p} className={cn("num py-1.5 pr-3", p === preset ? "text-heading" : "text-faint")}>
@@ -340,4 +373,145 @@ function scenarioLine(s: Json): string {
   const parts = [s.kind ?? "single_target", s.level != null ? `level ${s.level}` : null, s.steel_path ? "Steel Path" : null];
   if (Array.isArray(s.enemies)) parts.push(s.enemies.map((e: Json) => `${e.count ?? 1}× ${e.unit}`).join(", "));
   return parts.filter(Boolean).join(" · ");
+}
+
+/** Realism values measured in the Simulacrum: every fight uses them in place of the preset's estimate. */
+function MeasuredCard({ measured, error, reload }: {
+  measured: Record<string, MeasuredValue> | null;
+  error: string | null;
+  reload: () => void;
+}) {
+  const rows = Object.entries(measured ?? {});
+  const [field, setField] = useState(FIELDS[FIELDS.length - 1].key);
+  const [val, setVal] = useState<Json>("");
+  const [note, setNote] = useState("");
+  const [test, setTest] = useState("");
+  const [busy, setBusy] = useState(false);
+  const f = FIELDS.find((x) => x.key === field);
+  const unitText = f?.unit === "share" ? "%" : f?.unit === "s" ? "s" : f?.unit === "°" ? "°" : f?.unit === "/s" ? "/s" : "";
+
+  const edit = (k: string, m: MeasuredValue) => {
+    const u = FIELDS.find((x) => x.key === k)?.unit;
+    setField(k);
+    setVal(typeof m.value === "number" && u === "share" ? String(Math.round(m.value * 1000) / 10) : m.value);
+    setNote(m.note);
+    setTest(m.test != null ? String(m.test) : "");
+  };
+
+  const store = async () => {
+    let value: Json = val;
+    if (f?.unit !== "bool") {
+      const n = Number(String(val).trim());
+      if (String(val).trim() === "" || Number.isNaN(n)) return toast.error(`${field}: give a number`);
+      value = f?.unit === "share" ? n / 100 : n;
+    } else {
+      value = val === true;
+    }
+    if (!note.trim()) return toast.error("Give a note: what was measured, the game patch, and how many tries");
+    const t = test.trim() ? Number(test) : null;
+    if (t != null && Number.isNaN(t)) return toast.error("The test id is a number");
+    setBusy(true);
+    try {
+      await api.setMeasured(field, value, note.trim(), t);
+      toast.success(`Measured ${field} stored`);
+      setNote("");
+      setTest("");
+      reload();
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section
+      title="Measured values"
+      right={<span className="text-[12px] text-faint">from Simulacrum tests · the MCP tools and the CLI use them too</span>}
+    >
+      <ErrorBox error={error} />
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_420px]">
+        <div className="flex flex-col">
+          {rows.length === 0 && (
+            <span className="text-[13px] text-faint">
+              None yet. Every realism field still uses its preset's estimate (assumed).
+            </span>
+          )}
+          {rows.map(([k, m]) => {
+            const u = FIELDS.find((x) => x.key === k);
+            return (
+              <div key={k} className="flex items-start gap-3 border-b border-sidebar-border py-2 last:border-0">
+                <button onClick={() => edit(k, m)} className="min-w-0 flex-1 cursor-pointer text-left">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-heading">{u?.label ?? k}</span>
+                    <span className="num text-[15px] text-[#86dda9]">{show(m.value, u?.unit)}</span>
+                    {m.test != null && <span className="num text-[11px] text-faint">test #{m.test}</span>}
+                  </div>
+                  <div className="num text-[10.5px] text-faint">{k}</div>
+                  <div className="text-[12px] text-muted-foreground">{m.note}</div>
+                </button>
+                <ConfirmButton
+                  label="Remove"
+                  title={`Forget the measured ${k}?`}
+                  body="Fights go back to the preset's estimate for this field. The test that measured it stays recorded."
+                  confirm="Remove"
+                  onConfirm={async () => {
+                    await api.removeMeasured(k);
+                    toast.success(`${k} back to the preset's estimate`);
+                    reload();
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <select
+              className="chs h-9 flex-1 border border-input bg-card px-2 text-[13px]"
+              value={field}
+              onChange={(e) => {
+                setField(e.target.value);
+                setVal(FIELDS.find((x) => x.key === e.target.value)?.unit === "bool" ? false : "");
+              }}
+            >
+              {FIELDS.map((x) => (
+                <option key={x.key} value={x.key}>
+                  {x.label} ({x.key})
+                </option>
+              ))}
+            </select>
+            {f?.unit === "bool" ? (
+              <button
+                onClick={() => setVal(val !== true)}
+                className={cn(
+                  "chs cap h-9 w-20 cursor-pointer border text-[12px] font-semibold",
+                  val === true ? "border-primary/60 text-primary" : "border-input text-muted-foreground",
+                )}
+              >
+                {val === true ? "yes" : "no"}
+              </button>
+            ) : (
+              <>
+                <Input className="num h-9 w-24" value={String(val ?? "")} onChange={(e) => setVal(e.target.value)} />
+                <span className="w-6 text-[12px] text-faint">{unitText}</span>
+              </>
+            )}
+          </div>
+          <Textarea
+            className="min-h-16 text-[12.5px]"
+            placeholder="What was measured, the game patch, how many tries (e.g. Nikana Prime, 10 swings, 12 frozen Lancers, patch 40.1)"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <div className="flex items-center gap-2">
+            <Input className="num h-9 w-32" placeholder="test # (optional)" value={test} onChange={(e) => setTest(e.target.value)} />
+            <Button size="sm" disabled={busy} onClick={store}>
+              {measured?.[field] ? "Update value" : "Store value"}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Section>
+  );
 }

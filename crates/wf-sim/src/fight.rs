@@ -118,6 +118,10 @@ pub enum Trigger {
     SlotKill(String),
     /// A gun swap ends (Vigorous Swap).
     Equip,
+    /// A heavy attack's hit (`mods.heavy_triggers`).
+    HeavyHit,
+    /// A kill whose killing blow was a heavy attack.
+    HeavyKill,
 }
 
 impl Trigger {
@@ -134,6 +138,8 @@ impl Trigger {
             "on primary kill" => Trigger::SlotKill("primary".into()),
             "on secondary kill" => Trigger::SlotKill("secondary".into()),
             "on equip" => Trigger::Equip,
+            "on heavy attack" | "on heavy attack hit" => Trigger::HeavyHit,
+            "on heavy attack kill" => Trigger::HeavyKill,
             _ if s.starts_with("on weak point hits") => Trigger::HeadHit,
             _ => {
                 // "On Heat Status Effect", "On Heat Proc"
@@ -1105,6 +1111,9 @@ impl<'a> Run<'a> {
             if trig == Trigger::Equip {
                 self.rules.add("mods.on_equip");
             }
+            if matches!(trig, Trigger::HeavyHit | Trigger::HeavyKill) {
+                self.rules.add("mods.heavy_triggers");
+            }
             self.rules.add("mods.sim_triggers");
             match &trig {
                 Trigger::Crit => self.rules.add("arcane.on_crit"),
@@ -1551,6 +1560,9 @@ impl<'a> Run<'a> {
         if let Some(slot) = slot {
             self.fire_trigger_by(Trigger::SlotKill(slot), killer);
         }
+        if killer.is_some() && self.heavy_steps.is_some() {
+            self.fire_trigger_by(Trigger::HeavyKill, killer);
+        }
         if self.me.on {
             self.defense_kill();
         }
@@ -1905,6 +1917,9 @@ impl<'a> Run<'a> {
             }
             self.beam(l.unit, 0);
             self.fire_trigger(Trigger::Hit);
+            if l.heavy.is_some() {
+                self.fire_trigger(Trigger::HeavyHit);
+            }
             if l.part == Part::Head {
                 self.fire_trigger(Trigger::HeadHit);
             }
@@ -2110,6 +2125,11 @@ impl<'a> Run<'a> {
             }
             fr *= exalted::peacemaker_fire_rate_share(t - self.player.fire_since);
         }
+        let cold = self.pst.speed_keep(t);
+        if cold < 1.0 {
+            self.rules.add("player_status.cold");
+            fr *= cold;
+        }
         let cost = if tm.ammo_cost > 0.0 { tm.ammo_cost } else { 1.0 };
         let incarnon_form = self.w().normal_attack.is_some() && self.player.incarnon_form;
         if !incarnon_form && tm.magazine.is_some() && self.player.mag + 1e-9 < cost {
@@ -2278,7 +2298,11 @@ impl<'a> Run<'a> {
         let d = dist(tp, (0.0, 0.0));
         self.rules.add("realism.accuracy_range");
         self.rules.add("realism.presets");
-        if !self.rng.chance(self.s.realism.hit_chance(d)) {
+        let rad = if self.w().melee() { 1.0 } else { self.pst.accuracy_keep(t_fire) };
+        if rad < 1.0 {
+            self.rules.add("player_status.radiation");
+        }
+        if !self.rng.chance(self.s.realism.hit_chance(d) * rad) {
             self.out.misses += 1;
             self.trace(|| "miss".into());
             self.t = saved;
@@ -2362,7 +2386,7 @@ impl<'a> Run<'a> {
             }
             let travel = tm.projectile_speed.filter(|v| *v > 0.0).map(|v| dd / v).unwrap_or(0.0);
             let weapon = self.wi;
-            let share = share * heavy_steps.map_or(1.0, |c| 1.0 + f64::from(c));
+            let share = share * heavy_steps.map_or(1.0, |c| 1.0 + f64::from(c)) * self.pst.damage_keep(t_fire);
             let heavy = heavy_steps;
             self.push(
                 t_fire + travel,
@@ -3364,6 +3388,8 @@ mod tests {
         assert_eq!(Trigger::parse("On Kill"), Some(Trigger::Kill));
         assert_eq!(Trigger::parse("On Weak Point hits with Primary Fire"), Some(Trigger::HeadHit));
         assert_eq!(Trigger::parse("On Melee Kill"), Some(Trigger::SlotKill("melee".into())));
+        assert_eq!(Trigger::parse("On Heavy Attack Hit"), Some(Trigger::HeavyHit));
+        assert_eq!(Trigger::parse("On Heavy Attack Kill"), Some(Trigger::HeavyKill));
         assert_eq!(Trigger::parse("On Equip"), Some(Trigger::Equip));
         assert_eq!(Trigger::parse("On Ability Cast"), None);
     }
