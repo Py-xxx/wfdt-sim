@@ -1638,3 +1638,129 @@ fn slams_and_unknown_follow_through_do_not_sweep() {
         assert!(!r.rules.used.contains(&"melee.follow_through"));
     }
 }
+
+/// A melee test weapon with a heavy attack: 5× its light damage, 0.5 s
+/// wind-up, of the given weapon type.
+fn heavy_weapon(damage: f64, class: &str, follow_through: Option<f64>, mods: &[(&str, &[&str])]) -> Resolved {
+    let mut res = sweeper(damage, follow_through, 2.5, mods);
+    res.weapon.extra.insert("export.heavyAttackDamage".into(), serde_json::json!(damage * 5.0));
+    res.weapon.extra.insert("export.windUp".into(), serde_json::json!(0.5));
+    res.weapon.class = Some(s(class.to_string()));
+    res
+}
+
+fn heavy_at(at: u32) -> Build {
+    serde_json::from_str(&format!(r#"{{"weapon": "Test Weapon", "heavy_at": {at}}}"#)).unwrap()
+}
+
+/// Melee@2836826, Heavy Attack: damage × Heavy Attack Multiplier × combo
+/// multiplier; "Increasing melee attack speed does not reduce the wind-up
+/// time; rather, it reduces the interval between Heavy Attacks"; heavy
+/// hits add no combo. Heavy every attack from 0 combo: 500 a hit at 1x.
+/// Presses every wind-up + one light swing.
+#[test]
+fn heavy_attacks_wind_up_and_multiply() {
+    let foe = [enemy("Tank", 1e9, 0.0)];
+    let count = |mods: &[(&str, &[&str])]| {
+        let r = sim_with(&heavy_weapon(100.0, "Hammer", None, mods), &heavy_at(0), &room(1, 10.0), &foe);
+        let h = r.heavy.clone().expect("heavy report");
+        assert!(
+            close(r.total_damage.median, h.count.median * 500.0, 1e-9),
+            "{} vs {}",
+            r.total_damage.median,
+            h.count.median
+        );
+        assert_eq!(h.multiplier_avg.median, 1.0);
+        assert!(close(h.damage_share.median, 1.0, 1e-9));
+        assert!(r.combo.as_ref().is_none_or(|c| c.peak.median == 0.0), "heavy hits add no combo");
+        for id in ["melee.heavy_attack", "melee.heavy_wind_up", "melee.heavy_no_combo", "melee.heavy_recovery"] {
+            assert!(r.rules.used.contains(&id), "{id}");
+        }
+        h.count.median
+    };
+    // Strikes at 0.5, 2.0, ... 9.5: interval 0.5 + 1 s.
+    assert_eq!(count(&[]), 7.0);
+    // Attack speed shortens the swing after it, not the wind-up: 0.5 + 0.5.
+    assert_eq!(count(&[("Fury", &["+100% Attack Speed"])]), 10.0);
+    // Wind Up Speed halves the wind-up: 0.25 + 1 s.
+    assert_eq!(count(&[("Amalgam", &["+100% Heavy Attack Wind Up Speed"])]), 8.0);
+}
+
+/// Melee Combo@2834845: a heavy attack consumes the combo; Heavy Attack
+/// Efficiency keeps that share. Ten enemies on one spot (Follow Through 1):
+/// 10 points a swing, heavy at 40 (3x).
+#[test]
+fn heavy_attacks_spend_combo_and_efficiency_keeps_some() {
+    let foe = [enemy("Tank", 1e9, 0.0)];
+    let run = |mods: &[(&str, &[&str])]| {
+        let res = heavy_weapon(100.0, "Hammer", Some(1.0), mods);
+        sim_with(&res, &heavy_at(40), &room(10, 30.0), &foe)
+    };
+    let plain = run(&[]);
+    let kept = run(&[("Reflex Coil", &["+50% Heavy Attack Efficiency"])]);
+    let (hp, hk) = (plain.heavy.unwrap(), kept.heavy.unwrap());
+    assert_eq!(hp.multiplier_avg.median, 3.0);
+    assert_eq!(hk.multiplier_avg.median, 3.0);
+    assert!(hk.count.median > hp.count.median, "{} vs {}", hk.count.median, hp.count.median);
+    assert!(kept.rules.used.contains(&"melee.heavy_efficiency"));
+    // Light swings still count: they hit 10 at a time.
+    assert_eq!(plain.enemies_per_swing.unwrap().median, 10.0);
+}
+
+/// Melee Combo@2834845, Initial Combo: a minimum combo, spent by heavy
+/// attacks and regrown at 40 points a second. +120: the first heavy at 7x,
+/// then 1.5 s of regrowth (60 points, 4x) before each of the other six.
+#[test]
+fn initial_combo_floor_regrows_after_heavy_attacks() {
+    let foe = [enemy("Tank", 1e9, 0.0)];
+    let res = heavy_weapon(100.0, "Hammer", None, &[("Corrupt", &["+120 Initial Combo"])]);
+    let r = sim_with(&res, &heavy_at(0), &room(1, 10.0), &foe);
+    let h = r.heavy.unwrap();
+    assert_eq!(h.count.median, 7.0);
+    assert!(close(h.multiplier_avg.median, 31.0 / 7.0, 1e-9), "{}", h.multiplier_avg.median);
+    assert!(close(r.total_damage.median, 500.0 * 31.0, 1e-9), "{}", r.total_damage.median);
+    assert!(r.rules.used.contains(&"melee.initial_combo"));
+}
+
+/// Melee@2836826: True Steel's crit chance counts twice on heavy attacks
+/// (25% × (1 + 2 × 150%) = 100%: every heavy crits for 2×), and a Nikana's
+/// heavy attack forces Slash while a Hammer's does not.
+#[test]
+fn heavy_attacks_double_true_steel_and_force_slash() {
+    let foe = [enemy("Tank", 1e9, 0.0)];
+    let mut res =
+        heavy_weapon(100.0, "Hammer", None, &[("True Steel", &["+150% Critical Chance (x2 for Heavy Attacks)"])]);
+    let att = &mut res.weapon.attacks[0];
+    att.crit_chance = Some(s(0.25));
+    let r = sim_with(&res, &heavy_at(0), &room(1, 10.0), &foe);
+    // 1e-3: the 2x crit multiplier's 12-bit rounding (`crit.base_quantization`).
+    assert!(close(r.total_damage.median, 7.0 * 1000.0, 1e-3), "{}", r.total_damage.median);
+    assert!(r.rules.used.contains(&"melee.heavy_crit_twice"));
+    assert_eq!(source(&r, "Slash"), 0.0);
+    let nikana = sim_with(&heavy_weapon(100.0, "Nikana", None, &[]), &heavy_at(0), &room(1, 10.0), &foe);
+    assert!(source(&nikana, "Slash") > 0.0, "{:?} {:?}", nikana.damage_by_source, nikana.rules.used);
+    assert!(nikana.rules.used.contains(&"melee.heavy_forced_slash"));
+}
+
+/// Without `heavy_at` nothing changes: light attacks only.
+#[test]
+fn no_heavy_attacks_unless_asked() {
+    let foe = [enemy("Tank", 1e9, 0.0)];
+    let r = sim_with(&heavy_weapon(100.0, "Nikana", None, &[]), &build(), &room(1, 10.0), &foe);
+    assert!(r.heavy.is_none());
+    assert!(!r.rules.used.contains(&"melee.heavy_attack"));
+}
+
+/// Killing Blow's "+X% Melee Damage on Heavy Attack" counts for heavy
+/// attacks only (`melee.heavy_only_lines`).
+#[test]
+fn heavy_only_lines_skip_light_attacks() {
+    let foe = [enemy("Tank", 1e9, 0.0)];
+    let kb: &[(&str, &[&str])] = &[("Killing Blow", &["+100% Melee Damage on Heavy Attack"])];
+    let light =
+        |m: &[(&str, &[&str])]| sim_with(&heavy_weapon(100.0, "Hammer", None, m), &build(), &room(1, 10.0), &foe);
+    assert_eq!(light(kb).total_damage.median, light(&[]).total_damage.median);
+    let heavy = sim_with(&heavy_weapon(100.0, "Hammer", None, kb), &heavy_at(0), &room(1, 10.0), &foe);
+    assert!(close(heavy.total_damage.median, 7.0 * 1000.0, 1e-9), "{}", heavy.total_damage.median);
+    assert!(heavy.rules.used.contains(&"melee.heavy_only_lines"));
+}

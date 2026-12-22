@@ -68,6 +68,10 @@ pub struct Build {
     /// fired weapon first).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<Vec<RotationStep>>,
+    /// Melee: do a heavy attack whenever the combo count is at least this
+    /// (0: every attack). `None`: light attacks only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heavy_at: Option<u32>,
 }
 
 /// One step of a rotation: `{"weapon": "melee", "within": 6}`.

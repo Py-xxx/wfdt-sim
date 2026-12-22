@@ -141,6 +141,10 @@ impl Ctx<'_> {
 /// Mods the Condition Overload (Mechanic) page lists as its sources.
 const CO_LISTED: [&str; 4] = ["Condition Overload", "Galvanized Aptitude", "Galvanized Shot", "Galvanized Savvy"];
 
+/// The name the simulator gives a melee weapon's heavy attack; lines worded
+/// "on Heavy Attack" count only for it (`melee.heavy_only_lines`).
+pub const HEAVY_ATTACK: &str = "Heavy Attack";
+
 fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
     let mut t = Totals { chance_multiplier: 1.0, crit_damage_multiplier: 1.0, ..Totals::default() };
     for m in mods {
@@ -153,6 +157,13 @@ fn collect(ctx: &mut Ctx, mods: &[ResolvedMod]) -> Totals {
             if let Some(kind) = &cond.applies_to {
                 if !resolve::weapon_is(ctx.weapon, kind) {
                     t.inactive.push(format!("{}: {} (only {kind} weapons)", m.name, s.raw));
+                    continue;
+                }
+            }
+            if cond.heavy_only {
+                ctx.rules.add("melee.heavy_only_lines");
+                if ctx.attack.name != HEAVY_ATTACK {
+                    t.inactive.push(format!("{}: {} (heavy attacks only)", m.name, s.raw));
                     continue;
                 }
             }
@@ -326,6 +337,10 @@ fn apply_stat(ctx: &mut Ctx, t: &mut Totals, stat: &Stat, v: f64, _source: &str)
         Stat::WeakPointCritChance => t.weak_point_crit += v,
         Stat::FireRate if *ctx.weapon.slot != WeaponSlot::Melee => {
             ctx.rules.add("timing.fire_rate");
+            t.fire_rate += v
+        }
+        Stat::AttackSpeed if *ctx.weapon.slot == WeaponSlot::Melee => {
+            ctx.rules.add("melee.attack_speed");
             t.fire_rate += v
         }
         Stat::ReloadSpeed => {

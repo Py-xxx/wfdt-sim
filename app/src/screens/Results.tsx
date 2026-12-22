@@ -167,7 +167,7 @@ function Report({ v }: { v: Json }) {
           <Distributions histograms={r.histograms ?? {}} />
         </div>
         {s && <Survival s={s} />}
-        {(r.weapons || r.combo || r.enemies_per_swing) && <Loadout r={r} build={v.input?.build} />}
+        {(r.weapons || r.combo || r.enemies_per_swing || r.heavy) && <Loadout r={r} build={v.input?.build} />}
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           <DamageSources sources={r.damage_by_source ?? {}} total={r.total_damage?.median ?? 0} />
           <Uptimes uptime={r.buff_uptime ?? {}} stacks={r.buff_stacks ?? {}} />
@@ -324,6 +324,8 @@ function Loadout({ r, build }: { r: Json; build?: Json }) {
   const name = (role: string) => (role === "main" ? r.weapon : build?.loadout?.[role]?.weapon) ?? role;
   const c = r.combo;
   const eps = r.enemies_per_swing;
+  const h = r.heavy;
+  const heavyAt = build?.heavy_at ?? build?.loadout?.melee?.heavy_at;
   return (
     <Section title={by.length > 0 ? "Loadout · who did the work" : "Melee"}>
       {by.length > 0 && (
@@ -378,6 +380,17 @@ function Loadout({ r, build }: { r: Json; build?: Json }) {
             value={num(eps.median)}
             sub={`${range(eps)} · arc ${r.realism?.melee_arc ?? 180}°`}
           />
+        )}
+        {h && <Stat label="Heavy attacks" value={num(h.count.median)} sub={range(h.count)} />}
+        {h && (
+          <Stat
+            label="Heavy combo"
+            value={`×${num(h.multiplier_avg.median)}`}
+            sub={heavyAt != null ? `heavy at ${heavyAt} combo` : "average multiplier"}
+          />
+        )}
+        {h && (
+          <Stat label="Heavy share" value={pct(h.damage_share.median)} sub="of all damage, hits only" />
         )}
       </div>
     </Section>

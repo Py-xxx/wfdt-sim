@@ -95,6 +95,9 @@ pub struct SimReport {
     /// swung (`melee.sweep_arc`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enemies_per_swing: Option<Spread>,
+    /// Melee heavy attacks, when the build does them (`melee.heavy_attack`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heavy: Option<HeavyReport>,
     /// What enemies did to the player, when they attack.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub survival: Option<SurvivalReport>,
@@ -136,6 +139,17 @@ pub struct ComboReport {
     pub peak: Spread,
     /// The combo multiplier averaged over the fight.
     pub multiplier_avg: Spread,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct HeavyReport {
+    /// Heavy attacks per run.
+    pub count: Spread,
+    /// The combo multiplier they were made at, averaged.
+    pub multiplier_avg: Spread,
+    /// Share of all damage from their hits (forced Slash ticks count
+    /// under Slash).
+    pub damage_share: Spread,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -359,6 +373,13 @@ pub fn aggregate(
         combo: runs.iter().any(|r| r.combo_peak > 0).then(|| ComboReport {
             peak: s(&|r| f64::from(r.combo_peak)),
             multiplier_avg: s(&|r| r.combo_multiplier_avg),
+        }),
+        heavy: runs.iter().any(|r| r.heavies > 0).then(|| HeavyReport {
+            count: s(&|r| f64::from(r.heavies)),
+            multiplier_avg: Spread::of(
+                runs.iter().filter(|r| r.heavies > 0).map(|r| r.heavy_multiplier_sum / f64::from(r.heavies)),
+            ),
+            damage_share: s(&|r| if r.total_damage > 0.0 { r.heavy_damage / r.total_damage } else { 0.0 }),
         }),
         enemies_per_swing: runs.iter().any(|r| r.swings > 0).then(|| {
             Spread::of(runs.iter().filter(|r| r.swings > 0).map(|r| f64::from(r.swing_hits) / f64::from(r.swings)))

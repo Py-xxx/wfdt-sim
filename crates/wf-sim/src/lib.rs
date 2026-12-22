@@ -183,7 +183,8 @@ pub fn simulate_resolved(
             w.mods.extend(rf.weapon_lines.iter().cloned());
         }
     }
-    let combo_bonus = combo_bonus(&weapons, &any_mods, &mut notes);
+    let (combo_bonus, combo_pct) = combo_bonus(&weapons, &any_mods, &mut notes);
+    let initial_combo = initial_combo(&weapons, &mut notes);
     let rotation = rotation(build, &weapons, &mut rules)?;
 
     // Mods whose stacks the fight drives.
@@ -342,6 +343,8 @@ pub fn simulate_resolved(
         weapons,
         rotation,
         combo_bonus,
+        combo_pct,
+        initial_combo,
         build: build.clone(),
         templates: templates.clone(),
         scenario: scenario.clone(),
@@ -452,6 +455,16 @@ fn sim_weapon(
         0.0
     };
     let base_reach = extra_num(weapon, &["export.range", "wiki.MeleeRange"]).unwrap_or(2.5);
+    let mut weapon = weapon.clone();
+    let heavy = match build.heavy_at {
+        Some(at) if melee => sim_heavy(&mut weapon, attack, mods, at, notes),
+        Some(_) => {
+            notes.push(format!("{}: heavy_at is for melee weapons; ignored", weapon.name));
+            None
+        }
+        None => None,
+    };
+    let weapon = &weapon;
     fight::SimWeapon {
         role: role.to_string(),
         slot: slot.to_string(),
@@ -473,6 +486,7 @@ fn sim_weapon(
         },
         sweep_radius: extra_num(weapon, &["wiki.SweepRadius"]).unwrap_or(0.25),
         combo_base: extra_num(weapon, &["export.comboDuration", "wiki.ComboDur"]).unwrap_or(5.0),
+        heavy,
     }
 }
 
@@ -550,21 +564,145 @@ fn gather_weapons(
 /// included (`melee.combo_duration_any_slot`). Lines under a trigger are
 /// left out (Primary Dexterity lists its +7.5 s twice). Warframe arcanes
 /// (copied onto every weapon) count once.
-fn combo_bonus(weapons: &[fight::SimWeapon], shared: &[String], notes: &mut Vec<String>) -> f64 {
-    let mut total = 0.0;
+/// Returns flat seconds and the percent bonus (Corrupt Charge's -50%,
+/// `melee.combo_duration_percent`).
+fn combo_bonus(weapons: &[fight::SimWeapon], shared: &[String], notes: &mut Vec<String>) -> (f64, f64) {
+    let (mut total, mut pct) = (0.0, 0.0);
     for (i, w) in weapons.iter().enumerate() {
         for m in w.mods.iter().filter(|m| i == 0 || !shared.contains(&m.name)) {
             for st in &m.stats {
                 if st.stat == wf_core::Stat::ComboDuration && st.condition.is_none() {
-                    total += st.value;
+                    if st.percent {
+                        pct += st.value;
+                    } else {
+                        total += st.value;
+                    }
                 }
             }
         }
     }
-    if total != 0.0 && weapons.iter().any(|w| w.melee()) {
-        notes.push(format!("combo duration bonus: {total:+.1} s from all weapons"));
+    if weapons.iter().any(|w| w.melee()) {
+        if total != 0.0 {
+            notes.push(format!("combo duration bonus: {total:+.1} s from all weapons"));
+        }
+        if pct != 0.0 {
+            notes.push(format!("combo duration: {:+.0}%", pct * 100.0));
+        }
     }
-    total
+    (total, pct)
+}
+
+/// Sum of a melee weapon's unconditional lines for `stat`.
+fn melee_stat(mods: &[wf_engine::calc::ResolvedMod], stat: wf_core::Stat) -> f64 {
+    // + 0.0: an empty f64 sum is -0.0.
+    mods.iter()
+        .flat_map(|m| &m.stats)
+        .filter(|st| st.stat == stat && st.condition.is_none())
+        .map(|st| st.value)
+        .sum::<f64>()
+        + 0.0
+}
+
+/// The held melee weapon's Initial Combo (`melee.initial_combo`).
+fn initial_combo(weapons: &[fight::SimWeapon], notes: &mut Vec<String>) -> u32 {
+    let Some(w) = weapons.iter().find(|w| w.melee() && !w.carried) else { return 0 };
+    let n = melee_stat(&w.mods, wf_core::Stat::InitialCombo).max(0.0).floor() as u32;
+    if n > 0 {
+        notes.push(format!("{}: initial combo {n}", w.weapon.name));
+    }
+    n
+}
+
+/// Share of a heavy attack's damage with a forced Slash proc, by weapon
+/// type: the Bleed parts of the first heavy attack in the wiki's table
+/// (`melee.heavy_forced_slash`).
+fn heavy_slash_share(class: &str) -> f64 {
+    match class {
+        "Claws" | "Dual Daggers" | "Nikana" | "Rapier" | "Scythe" | "Tonfa" | "Two-Handed Nikana" | "Warfan"
+        | "Whip" => 1.0,
+        "Assault Saw" | "Dagger" => 0.5,
+        "Heavy Scythe" => 1.0 / 3.0,
+        "Machete" => 0.25,
+        "Dual Nikanas" => 1.0 / 6.0,
+        _ => 0.0,
+    }
+}
+
+/// The heavy attack of a melee weapon whose build does them: a copy of the
+/// light attack with every damage type scaled to the export's heavy attack
+/// damage (`melee.heavy_attack`), added to `weapon`'s attacks.
+fn sim_heavy(
+    weapon: &mut Weapon,
+    attack: usize,
+    mods: &[wf_engine::calc::ResolvedMod],
+    at: u32,
+    notes: &mut Vec<String>,
+) -> Option<fight::SimHeavy> {
+    let class = weapon.class.as_ref().map(|c| c.value.clone()).unwrap_or_default();
+    if class == "Glaive" {
+        notes.push(format!("{}: glaive heavy attacks (detonating a throw) are not modelled", weapon.name));
+        return None;
+    }
+    let heavy = extra_num(weapon, &["export.heavyAttackDamage", "wiki.HeavyAttack"]).filter(|v| *v > 0.0);
+    let light = weapon.attacks.get(attack)?;
+    let total = wf_core::weapon::total_damage(&light.damage.value);
+    let Some(heavy) = heavy.filter(|_| total > 0.0) else {
+        notes.push(format!("{}: no heavy attack damage in the data; light attacks only", weapon.name));
+        return None;
+    };
+    let mult = heavy / total;
+    let mut h = light.clone();
+    h.name = wf_engine::calc::HEAVY_ATTACK.into();
+    h.index = weapon.attacks.len() as u32;
+    h.parent = None;
+    for v in h.damage.value.values_mut() {
+        *v *= mult;
+    }
+    let slash_share = heavy_slash_share(&class);
+    if slash_share > 0.0 && !h.forced_procs.iter().any(|f| f == "Slash") {
+        h.forced_procs.push("Slash".into());
+    }
+    let index = weapon.attacks.len();
+    weapon.attacks.push(h);
+    let base_wind = extra_num(weapon, &["export.windUp", "wiki.WindUp"]).unwrap_or(0.5);
+    let speed = melee_stat(mods, wf_core::Stat::HeavyAttackWindUp);
+    let efficiency = melee_stat(mods, wf_core::Stat::HeavyAttackEfficiency).clamp(0.0, 0.9);
+    // Crit chance marked "x2 for Heavy Attacks" and Riven crit count twice.
+    let heavy_mods: Vec<wf_engine::calc::ResolvedMod> = mods
+        .iter()
+        .map(|m| {
+            let mut m = m.clone();
+            let riven = m.name.to_ascii_lowercase().contains("riven");
+            let twice: Vec<_> = m
+                .stats
+                .iter()
+                .filter(|st| {
+                    st.stat == wf_core::Stat::CritChance
+                        && (riven || st.raw.to_ascii_lowercase().contains("x2 for heavy attacks"))
+                })
+                .cloned()
+                .collect();
+            m.stats.extend(twice);
+            m
+        })
+        .collect();
+    notes.push(format!(
+        "{}: heavy attack {heavy:.0} ({mult:.1}x light), wind-up {:.2} s, efficiency {:.0}%, heavy at combo {at}",
+        weapon.name,
+        base_wind / (1.0 + speed).max(0.01),
+        efficiency * 100.0
+    ));
+    let crit_twice =
+        heavy_mods.iter().map(|m| m.stats.len()).sum::<usize>() > mods.iter().map(|m| m.stats.len()).sum::<usize>();
+    Some(fight::SimHeavy {
+        attack: index,
+        mods: heavy_mods,
+        crit_twice,
+        wind_up: base_wind / (1.0 + speed).max(0.01),
+        efficiency,
+        slash_share,
+        at,
+    })
 }
 
 /// The rotation, resolved to weapon indices; with one weapon held, none.

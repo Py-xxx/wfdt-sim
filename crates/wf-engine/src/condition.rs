@@ -25,6 +25,8 @@ pub struct Condition {
     /// Only for this weapon kind (`to Pistols`): primary, secondary, melee,
     /// or a class like rifle, shotgun, bow.
     pub applies_to: Option<String>,
+    /// Only on heavy attacks (Killing Blow's "on Heavy Attack").
+    pub heavy_only: bool,
 }
 
 impl Condition {
@@ -49,6 +51,9 @@ pub fn parse(stat: &StatMod) -> Condition {
     }
     if lower.contains("per status type") {
         c.per_status_type = true;
+    }
+    if lower.contains("on heavy attack") {
+        c.heavy_only = true;
     }
     if c.trigger.is_none() && (lower.starts_with("when aiming") || lower.contains(" when aiming")) {
         c.trigger = Some("When Aiming".into());

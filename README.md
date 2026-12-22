@@ -135,6 +135,17 @@ Melee). Range mods such as Primed Reach add metres. The arc is a realism setting
 `--player '{"preset": "good", "melee_arc": 360}'`. Slams and other AoE attacks don't
 use Follow Through. Reports give enemies per swing.
 
+Heavy attacks: give a melee build (or the loadout's melee) `"heavy_at": N` and it heavy
+attacks whenever the combo count is at least N (`0`: every attack, for Initial Combo
+builds). A heavy attack deals the export's heavy damage times the combo multiplier,
+lands after its wind-up (Wind Up Speed shortens it, attack speed doesn't), spends the
+combo (Heavy Attack Efficiency keeps a share, up to 90%) and adds none. Initial Combo
+(Corrupt Charge) is a floor that regrows at 40 a second. Weapon types whose heavy attack
+bleeds (Nikana, Scythe, ...) force Slash, True Steel's crit counts twice, and "on Heavy
+Attack" lines such as Killing Blow's count only for heavy attacks. Melee Attack Speed mods
+(Fury) now speed up swings. Reports show heavy attacks, their combo multiplier and their
+share of the damage.
+
 A loadout search tries the best
 weapon builds with each companion and Warframe, and also without the companion:
 

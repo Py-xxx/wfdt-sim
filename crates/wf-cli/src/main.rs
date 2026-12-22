@@ -1024,6 +1024,11 @@ fn print_sim(r: &SimReport) {
     if let Some(e) = &r.enemies_per_swing {
         println!("enemies per swing {}", spread(e));
     }
+    if let Some(h) = &r.heavy {
+        println!("heavy attacks     {}", spread(&h.count));
+        println!("heavy combo mult  {}", spread(&h.multiplier_avg));
+        println!("heavy dmg share   {}", spread(&h.damage_share));
+    }
     let casts = r.frame.as_ref().map(|f| f.casts.clone()).unwrap_or_default();
     for (k, v) in &r.buff_uptime {
         println!("uptime {:<10} {}", k, spread(v));

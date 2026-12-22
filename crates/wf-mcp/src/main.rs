@@ -316,6 +316,8 @@ struct ComputeHitArgs {
     /// weapons by "rotation" (first step whose conditions hold; default: melee within 10 m, else "weapon"), each
     /// keeping its magazine. Combo Duration from every weapon (arch-gun too) sets the melee combo timer;
     /// "On Melee Kill" arcanes on guns count melee kills; "for Secondary Weapons" effects reach the secondary.
+    /// A melee build (or the loadout's melee) with "heavy_at": N heavy-attacks whenever the combo count is at
+    /// least N (0: every attack; Initial Combo builds), spending the combo for its multiplier.
     build: Value,
     /// {"enemy": "Heavy Gunner", "level": 200, "steel_path": true, "statuses": {"viral": 10}}
     /// or a raw Target (faction, armor, statuses, location). Omit for no target.

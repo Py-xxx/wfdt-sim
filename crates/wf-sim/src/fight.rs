@@ -27,6 +27,8 @@ pub const DOWNTIME_PERIOD: f64 = 8.0;
 pub const INCARNON_TRANSFORM: f64 = 1.0;
 /// Speed the player closes in on a melee target at (`melee.reach`).
 pub const MELEE_CLOSING_SPEED: f64 = 10.0;
+/// Initial Combo regrows at this many points per second (`melee.initial_combo`).
+pub const INITIAL_COMBO_REGEN: f64 = 40.0;
 /// Seconds to swap between primary and secondary (`switch.time`).
 pub const GUN_SWAP: f64 = 0.3;
 /// Default distance for melee in a loadout without a rotation (`switch.rotation`).
@@ -181,6 +183,28 @@ pub struct SimWeapon {
     pub sweep_radius: f64,
     /// Melee: base combo duration (5 s, or the weapon's own).
     pub combo_base: f64,
+    /// Melee: its heavy attack, when the build does them.
+    pub heavy: Option<SimHeavy>,
+}
+
+/// A melee weapon's heavy attack (`melee.heavy_attack`).
+#[derive(Debug, Clone)]
+pub struct SimHeavy {
+    /// Index of the heavy attack added to the weapon's attacks.
+    pub attack: usize,
+    /// The weapon's mods with crit chance marked "x2 for Heavy Attacks"
+    /// (and Rivens') counted twice (`melee.heavy_crit_twice`).
+    pub mods: Vec<ResolvedMod>,
+    /// Some crit chance line counts twice.
+    pub crit_twice: bool,
+    /// Seconds from the press to the strike (`melee.heavy_wind_up`).
+    pub wind_up: f64,
+    /// Share of the combo kept (`melee.heavy_efficiency`).
+    pub efficiency: f64,
+    /// Share of the damage with a forced Slash proc (`melee.heavy_forced_slash`).
+    pub slash_share: f64,
+    /// Heavy when the combo count is at least this (0: always).
+    pub at: u32,
 }
 
 impl SimWeapon {
@@ -203,8 +227,12 @@ pub struct Setup {
     pub weapons: Vec<SimWeapon>,
     /// Which weapon to hold; empty with one weapon.
     pub rotation: Vec<Turn>,
-    /// Combo Duration bonuses from every weapon's mods and arcanes.
+    /// Combo Duration bonuses from every weapon's mods and arcanes: flat
+    /// seconds and percent (`melee.combo_duration_percent`).
     pub combo_bonus: f64,
+    pub combo_pct: f64,
+    /// The melee weapon's Initial Combo (`melee.initial_combo`).
+    pub initial_combo: u32,
     /// The build's own (its `assume`, its frame).
     pub build: Build,
     pub templates: Vec<Template>,
@@ -316,6 +344,11 @@ pub struct RunResult {
     /// Melee light-attack strikes that connected, and the enemies they hit.
     pub swings: u32,
     pub swing_hits: u32,
+    /// Melee heavy attacks made, the sum of their combo multipliers, and
+    /// the damage of their hits (status ticks count under the status).
+    pub heavies: u32,
+    pub heavy_multiplier_sum: f64,
+    pub heavy_damage: f64,
     pub trace: Vec<TraceLine>,
     #[serde(skip)]
     pub rules: Vec<&'static str>,
@@ -410,8 +443,12 @@ struct Landing {
     part: Part,
     falloff: f64,
     /// Share of the hit's damage this unit takes: Follow Through for the
-    /// second and later enemies of one melee strike, else 1.
+    /// second and later enemies of one melee strike, else 1; a heavy
+    /// attack's combo multiplier on top.
     share: f64,
+    /// A heavy attack: the combo steps it was made at (its profile sees
+    /// these, not the combo it left behind).
+    heavy: Option<u32>,
 }
 
 struct Ev {
@@ -692,6 +729,12 @@ pub struct Run<'a> {
     combo_until: f64,
     combo_area: f64,
     combo_t: f64,
+    /// The Initial Combo floor: its count when heavy attacks last spent it,
+    /// and when; it regrows at 40/s up to Initial Combo (`melee.initial_combo`).
+    floor_base: f64,
+    floor_t: f64,
+    /// While a heavy attack's hits land: the combo steps it was made at.
+    heavy_steps: Option<u32>,
     trackers: Vec<Tracker>,
     cache: HashMap<Key, Rc<Profile>>,
     rules: RulesUsed,
@@ -806,6 +849,9 @@ impl<'a> Run<'a> {
             combo_until: 0.0,
             combo_area: 0.0,
             combo_t: 0.0,
+            floor_base: f64::from(s.initial_combo),
+            floor_t: 0.0,
+            heavy_steps: None,
             trackers: vec![Tracker::default(); s.trackers.len()],
             cache: HashMap::new(),
             rules: RulesUsed::default(),
@@ -1138,11 +1184,28 @@ impl<'a> Run<'a> {
 
     /// Combo count now (0 once its timer ran out).
     fn combo_count(&self) -> u32 {
-        if self.t < self.combo_until {
-            self.combo
+        self.combo_at(self.t)
+    }
+
+    /// Combo count at time `t` (not before the last change): the hits'
+    /// count until its timer runs out, never below the Initial Combo floor.
+    fn combo_at(&self, t: f64) -> u32 {
+        let floor = self.combo_floor(t);
+        if t < self.combo_until {
+            self.combo.max(floor)
         } else {
-            0
+            floor
         }
+    }
+
+    /// The Initial Combo floor at `t` (`melee.initial_combo`).
+    fn combo_floor(&self, t: f64) -> u32 {
+        let init = self.s.initial_combo;
+        if init == 0 {
+            return 0;
+        }
+        let grown = self.floor_base + INITIAL_COMBO_REGEN * (t - self.floor_t).max(0.0);
+        (grown.floor() as u32).min(init)
     }
 
     /// Steps of +1x above 1x the combo multiplier has (`melee.combo`).
@@ -1151,12 +1214,19 @@ impl<'a> Run<'a> {
     }
 
     /// Adds the time since the last update to the combo's average.
+    /// The count is taken at the interval's start and, if the timer ran
+    /// out within it, again from then; the floor's regrowth inside one
+    /// interval is left out.
     fn combo_accum(&mut self) {
         let (from, now, until) = (self.combo_t, self.t, self.combo_until);
         if now > from {
-            let m = 1.0 + f64::from(Self::combo_steps(self.combo));
-            let lit = (now.min(until) - from).max(0.0);
-            self.combo_area += m * lit + (now - from - lit);
+            let m = |c: u32| 1.0 + f64::from(Self::combo_steps(c));
+            let m0 = m(self.combo_at(from));
+            if until > from && until < now {
+                self.combo_area += m0 * (until - from) + m(self.combo_at(until)) * (now - until);
+            } else {
+                self.combo_area += m0 * (now - from);
+            }
             self.combo_t = now;
         }
     }
@@ -1169,12 +1239,42 @@ impl<'a> Run<'a> {
         if self.s.combo_bonus != 0.0 {
             self.rules.add("melee.combo_duration_any_slot");
         }
-        if self.t >= self.combo_until {
-            self.combo = 0;
+        if self.s.combo_pct != 0.0 {
+            self.rules.add("melee.combo_duration_percent");
         }
-        self.combo += 1;
+        if self.s.initial_combo > 0 {
+            self.rules.add("melee.initial_combo");
+        }
+        self.combo = self.combo_count() + 1;
         self.out.combo_peak = self.out.combo_peak.max(self.combo);
-        self.combo_until = self.t + (self.w().combo_base + self.s.combo_bonus).max(0.1);
+        let dur = (self.w().combo_base + self.s.combo_bonus) * (1.0 + self.s.combo_pct);
+        self.combo_until = self.t + dur.max(0.1);
+    }
+
+    /// A heavy attack strikes now: returns the combo steps it is made at
+    /// and spends the combo, keeping the Efficiency share
+    /// (`melee.heavy_efficiency`); the Initial Combo floor regrows from
+    /// what is kept.
+    fn heavy_spend(&mut self, h: &SimHeavy) -> u32 {
+        self.combo_accum();
+        self.rules.add("melee.heavy_attack");
+        self.rules.add("melee.heavy_no_combo");
+        let count = self.combo_count();
+        self.out.combo_peak = self.out.combo_peak.max(count);
+        let kept = (f64::from(count) * h.efficiency).floor();
+        if h.efficiency > 0.0 {
+            self.rules.add("melee.heavy_efficiency");
+        }
+        if h.crit_twice {
+            self.rules.add("melee.heavy_crit_twice");
+        }
+        self.combo = kept as u32;
+        if self.s.initial_combo > 0 {
+            self.rules.add("melee.initial_combo");
+            self.floor_base = kept.min(f64::from(self.s.initial_combo));
+            self.floor_t = self.t;
+        }
+        Self::combo_steps(count)
     }
 
     /// The combo steps the weapon's damage sees: only melee weapons whose
@@ -1182,7 +1282,7 @@ impl<'a> Run<'a> {
     fn combo_key(&self) -> u32 {
         let w = self.w();
         if w.melee() && w.build.combo_multiplier.is_none() {
-            Self::combo_steps(self.combo_count())
+            self.heavy_steps.unwrap_or_else(|| Self::combo_steps(self.combo_count()))
         } else {
             0
         }
@@ -1251,7 +1351,11 @@ impl<'a> Run<'a> {
         if w.peacemaker {
             build.ramp_bursts = Some(self.ramp_bursts());
         }
-        let report = calculate(&w.weapon, &w.weapon.attacks[attack], &w.mods, &build, &target);
+        let mods = match &w.heavy {
+            Some(h) if h.attack == attack => &h.mods,
+            _ => &w.mods,
+        };
+        let report = calculate(&w.weapon, &w.weapon.attacks[attack], mods, &build, &target);
         for id in &report.rules.used {
             self.rules.add(id);
         }
@@ -1707,7 +1811,16 @@ impl<'a> Run<'a> {
                 }
             }
             for dt in p.forced.clone() {
-                self.proc(u, &dt, p, ti, k);
+                // A heavy attack's Slash is forced on its Bleed share only
+                // (`melee.heavy_forced_slash`).
+                let kf = match (&self.heavy_steps, &dt) {
+                    (Some(_), DamageType::Slash) => {
+                        self.rules.add("melee.heavy_forced_slash");
+                        k * self.w().heavy.as_ref().map_or(1.0, |h| h.slash_share)
+                    }
+                    _ => k,
+                };
+                self.proc(u, &dt, p, ti, kf);
                 outcome.procs.push(dt);
             }
             self.check_death(u, Some(part));
@@ -1725,14 +1838,20 @@ impl<'a> Run<'a> {
     fn land(&mut self, l: Landing) {
         self.wi = l.weapon;
         let alive = self.units[l.unit].alive;
-        if alive && self.w().melee() {
+        if alive && self.w().melee() && l.heavy.is_none() {
             self.combo_hit();
         }
         if alive {
+            self.heavy_steps = l.heavy;
             let p = self.profile(l.attack, l.unit, l.part);
             let main = l.attack == self.current_attack();
             let source = if main { "direct".to_string() } else { p.attack_name.clone() };
+            let before = self.out.total_damage;
             let outcome = self.hit_share(l.unit, &p, l.falloff, l.share, l.part, &source, main);
+            if l.heavy.is_some() {
+                self.out.heavy_damage += self.out.total_damage - before;
+            }
+            self.heavy_steps = None;
             self.after_hit(&outcome);
             if main {
                 self.burst_on_hit(l.unit);
@@ -2101,6 +2220,26 @@ impl<'a> Run<'a> {
             }
         }
 
+        // A heavy attack, when the build does them and the combo is high
+        // enough: it strikes after its wind-up, and the combo timer waits.
+        if let Some(h) = self.heavy_now() {
+            let wind = h.wind_up;
+            self.rules.add("melee.heavy_wind_up");
+            self.rules.add("melee.heavy_recovery");
+            self.rules.add("melee.heavy_first_only");
+            if t < self.combo_until {
+                self.combo_until += wind;
+            }
+            self.player.first_shot.get_or_insert(t);
+            self.player.last_shot = t;
+            let next = wind + 1.0 / fr;
+            self.player.fire_accum += next;
+            self.trace(|| format!("heavy attack, wind-up {wind:.2} s"));
+            self.fire(h.attack, tgt, t + wind, &tm);
+            self.push(t + next, EvKind::Player);
+            return;
+        }
+
         // Fire.
         let (fire_delay, mut next) = self.intervals(&tm, fr);
         if let (Some((w, _)), Some(f)) = (weapon_cast, &self.s.frame) {
@@ -2251,6 +2390,14 @@ impl<'a> Run<'a> {
         } else {
             Part::Body
         };
+        let heavy = self.w().heavy.as_ref().filter(|h| h.attack == attack);
+        let heavy_steps = heavy.map(|h| self.heavy_spend(h));
+        if let Some(steps) = heavy_steps {
+            let m = 1.0 + f64::from(steps);
+            self.out.heavies += 1;
+            self.out.heavy_multiplier_sum += m;
+            self.trace(|| format!("heavy attack lands at {m:.0}x combo"));
+        }
         let mut targets = vec![(tgt, part, d, 1.0)];
         // Punch through: bodies on the line behind the target.
         let pierce = (tm.punch_through / PUNCH_PER_BODY + 1e-9).floor() as usize;
@@ -2285,8 +2432,10 @@ impl<'a> Run<'a> {
                 self.rules.add("melee.follow_through");
                 self.rules.add("melee.hit_order");
             }
-            self.out.swings += 1;
-            self.out.swing_hits += targets.len() as u32;
+            if heavy_steps.is_none() {
+                self.out.swings += 1;
+                self.out.swing_hits += targets.len() as u32;
+            }
         }
         // Whipclaw's explosion reaches everyone near its target.
         if let Some((_, r)) = self.weapon_cast().filter(|(_, r)| *r > 0.0) {
@@ -2306,9 +2455,21 @@ impl<'a> Run<'a> {
             }
             let travel = tm.projectile_speed.filter(|v| *v > 0.0).map(|v| dd / v).unwrap_or(0.0);
             let weapon = self.wi;
-            self.push(t_fire + travel, EvKind::Land(Landing { weapon, attack, unit: u, part, falloff: k, share }));
+            let share = share * heavy_steps.map_or(1.0, |c| 1.0 + f64::from(c));
+            let heavy = heavy_steps;
+            self.push(
+                t_fire + travel,
+                EvKind::Land(Landing { weapon, attack, unit: u, part, falloff: k, share, heavy }),
+            );
         }
         self.t = saved;
+    }
+
+    /// The held weapon's heavy attack, if the build does one now.
+    fn heavy_now(&self) -> Option<&'a SimHeavy> {
+        let w = self.w();
+        let h = w.heavy.as_ref()?;
+        (w.melee() && self.weapon_cast().is_none() && self.combo_count() >= h.at).then_some(h)
     }
 
     /// Follow Through when this attack is a melee strike that sweeps
