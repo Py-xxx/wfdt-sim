@@ -85,6 +85,12 @@ pub struct SimReport {
     /// The companion's part, when the build has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub companion: Option<CompanionReport>,
+    /// Per weapon, when the build's loadout takes part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weapons: Option<WeaponsReport>,
+    /// The melee combo, when a melee weapon fights.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub combo: Option<ComboReport>,
     /// What enemies did to the player, when they attack.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub survival: Option<SurvivalReport>,
@@ -101,6 +107,31 @@ pub struct SimReport {
     pub check: PelletCheck,
     pub notes: Vec<String>,
     pub rules: RulesReport,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct WeaponsReport {
+    /// By role ("main", "primary", "secondary", "melee").
+    pub by_weapon: BTreeMap<String, WeaponReport>,
+    pub swaps: Spread,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct WeaponReport {
+    pub damage: Spread,
+    /// Share of all damage dealt (weapon hits and their status ticks).
+    pub share: Spread,
+    pub kills: Spread,
+    pub shots: Spread,
+    /// Share of the fight it was held.
+    pub held: Spread,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ComboReport {
+    pub peak: Spread,
+    /// The combo multiplier averaged over the fight.
+    pub multiplier_avg: Spread,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -300,6 +331,30 @@ pub fn aggregate(
             attacks: s(&|r| f64::from(r.companion_attacks)),
             damage: s(&|r| r.companion_damage),
             share: s(&|r| if r.total_damage > 0.0 { r.companion_damage / r.total_damage } else { 0.0 }),
+        }),
+        weapons: runs.iter().any(|r| !r.weapons.is_empty()).then(|| {
+            let roles: BTreeSet<String> = runs.iter().flat_map(|r| r.weapons.keys().cloned()).collect();
+            let get = |r: &RunResult, k: &str| r.weapons.get(k).cloned().unwrap_or_default();
+            WeaponsReport {
+                by_weapon: roles
+                    .into_iter()
+                    .map(|k| {
+                        let w = WeaponReport {
+                            damage: s(&|r| get(r, &k).damage),
+                            share: s(&|r| if r.total_damage > 0.0 { get(r, &k).damage / r.total_damage } else { 0.0 }),
+                            kills: s(&|r| f64::from(get(r, &k).kills)),
+                            shots: s(&|r| f64::from(get(r, &k).shots)),
+                            held: s(&|r| if r.end_time > 0.0 { get(r, &k).held / r.end_time } else { 0.0 }),
+                        };
+                        (k, w)
+                    })
+                    .collect(),
+                swaps: s(&|r| f64::from(r.swaps)),
+            }
+        }),
+        combo: runs.iter().any(|r| r.combo_peak > 0).then(|| ComboReport {
+            peak: s(&|r| f64::from(r.combo_peak)),
+            multiplier_avg: s(&|r| r.combo_multiplier_avg),
         }),
         frame: runs.iter().any(|r| !r.casts.is_empty()).then(|| {
             let names: BTreeSet<String> = runs.iter().flat_map(|r| r.casts.keys().cloned()).collect();

@@ -113,8 +113,19 @@ other weapons:
 The companion fights on its own (claws for beasts; robotic ones need `"weapon"`). Its
 procs land on enemies. Sharpened Claws strips armor for the player and Cat's Eye adds
 critical chance; precepts the engine can't read yet are listed as "not simulated". Hunter
-Synergy reads the primary (the fired one, or the loadout's). Only `"weapon"` fires: the
-loadout counts only through effects that read it. A loadout search tries the best
+Synergy reads the primary (the fired one, or the loadout's).
+
+In a simulation the loadout fights too. `"rotation"` says which weapon to hold: the first
+step whose conditions hold, e.g. `[{"weapon": "melee", "within": 6}, {"weapon":
+"secondary", "loaded": true}, {"weapon": "main"}]`; without one the player uses melee
+when an enemy is within 10 m and `"weapon"` otherwise. Swapping between guns takes 0.3 s
+(Holster), to or from melee is instant, and each weapon keeps its own magazine. The melee
+combo counts hits, with its timer from the weapon (5 s or its own) plus Combo Duration
+from every weapon, an arch-gun in `"loadout": {"archgun": ...}` included (Primary and
+Secondary Dexterity give +7.5 s each). "On Melee Kill" arcanes on guns gain stacks from
+melee kills and lose one stack at a time; "+45% Fire Rate for Secondary Weapons" on the
+melee reaches the secondary. Reports show damage, kills, shots and time held per weapon,
+swaps, and the combo's peak and average multiplier. A loadout search tries the best
 weapon builds with each companion and Warframe, and also without the companion:
 
 ```sh

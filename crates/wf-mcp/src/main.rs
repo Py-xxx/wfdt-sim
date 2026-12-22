@@ -309,9 +309,13 @@ struct ComputeHitArgs {
     /// {"ability": "Fractured Blast", "mode": "once"}]},
     /// "companion": {"name": "Adarza Kavat", "mods": ["Maul", "Bite", "Hunter Synergy"],
     /// "precepts": ["Cat's Eye", "Sharpened Claws"]} (robotic ones need "weapon"; beasts use their claws),
-    /// "loadout": {"primary": {"weapon": "Braton Prime", "mods": [...]}, "secondary": {...}, "melee": {...}}},
-    /// or a saved build's name. The frame sets Ability Strength (or give "ability_strength") and its casts' buffs.
-    /// "weapon" is the one that fires; the loadout's weapons count only through effects that read them.
+    /// "loadout": {"primary": {"weapon": "Braton Prime", "mods": [...]}, "secondary": {...}, "melee": {...},
+    /// "archgun": {...}}, "rotation": [{"weapon": "melee", "within": 6}, {"weapon": "secondary", "loaded": true},
+    /// {"weapon": "main"}]}, or a saved build's name. The frame sets Ability Strength (or give "ability_strength")
+    /// and its casts' buffs. The calculator hits with "weapon"; a simulation swaps between it and the loadout's
+    /// weapons by "rotation" (first step whose conditions hold; default: melee within 10 m, else "weapon"), each
+    /// keeping its magazine. Combo Duration from every weapon (arch-gun too) sets the melee combo timer;
+    /// "On Melee Kill" arcanes on guns count melee kills; "for Secondary Weapons" effects reach the secondary.
     build: Value,
     /// {"enemy": "Heavy Gunner", "level": 200, "steel_path": true, "statuses": {"viral": 10}}
     /// or a raw Target (faction, armor, statuses, location). Omit for no target.

@@ -1010,6 +1010,17 @@ fn print_sim(r: &SimReport) {
     if a.out_of_ammo_share > 0.0 {
         println!("out of ammo in {}% of runs", num(a.out_of_ammo_share * 100.0));
     }
+    if let Some(w) = &r.weapons {
+        for (k, v) in &w.by_weapon {
+            println!("weapon {k:<10} damage {}  share {}", spread(&v.damage), spread(&v.share));
+            println!("  kills {}  shots {}  held {}", spread(&v.kills), spread(&v.shots), spread(&v.held));
+        }
+        println!("swaps             {}", spread(&w.swaps));
+    }
+    if let Some(c) = &r.combo {
+        println!("combo peak        {}", spread(&c.peak));
+        println!("combo mult avg    {}", spread(&c.multiplier_avg));
+    }
     let casts = r.frame.as_ref().map(|f| f.casts.clone()).unwrap_or_default();
     for (k, v) in &r.buff_uptime {
         println!("uptime {:<10} {}", k, spread(v));

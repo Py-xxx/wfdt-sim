@@ -162,71 +162,88 @@ pub fn simulate_resolved(
         .collect();
 
     let weapon = resolved.weapon.clone();
-    let main_attack = resolved.attack_index;
-    let normal_attack = if build.incarnon {
-        let n = weapon.attacks.iter().position(|a| a.form == AttackForm::Normal);
-        if n.is_none() {
-            notes.push("no normal-form attack to fall back on; Incarnon form only".into());
-        }
-        n
-    } else {
-        None
-    };
-    let (children, link_notes) = links::children(&weapon);
+    let (mut weapons, any_mods) = gather_weapons(resolved, build, &mut notes, &mut rules)?;
     // Only links that matter for this fight: from an attack the player uses.
-    let used: Vec<usize> = [Some(main_attack), normal_attack].into_iter().flatten().collect();
-    for &p in &used {
-        for &c in children.get(&p).into_iter().flatten() {
-            if weapon.attacks[c].parent.is_none() {
-                rules.add("sim.aoe_parent_inferred");
-                let a = &weapon.attacks[c].name;
-                notes.extend(link_notes.iter().filter(|n| n.contains(&format!("\"{a}\" follows"))).cloned());
+    for w in &weapons {
+        let (_, link_notes) = links::children(&w.weapon);
+        let used: Vec<usize> = [Some(w.main_attack), w.normal_attack].into_iter().flatten().collect();
+        for &p in &used {
+            for &c in w.children.get(&p).into_iter().flatten() {
+                if w.weapon.attacks[c].parent.is_none() {
+                    rules.add("sim.aoe_parent_inferred");
+                    let a = &w.weapon.attacks[c].name;
+                    notes.extend(link_notes.iter().filter(|n| n.contains(&format!("\"{a}\" follows"))).cloned());
+                }
             }
         }
     }
+    if let (Some(rf), true) = (&resolved.frame, weapons.len() > 1) {
+        // On Equip lines (Vigorous Swap) act on guns.
+        for w in weapons.iter_mut().filter(|w| !w.melee() && !w.carried) {
+            w.mods.extend(rf.weapon_lines.iter().cloned());
+        }
+    }
+    let combo_bonus = combo_bonus(&weapons, &any_mods, &mut notes);
+    let rotation = rotation(build, &weapons, &mut rules)?;
 
     // Mods whose stacks the fight drives.
-    let mut trackers = Vec::new();
-    let mut aiming_mods = Vec::new();
-    for m in &resolved.mods {
-        let mut tracked = false;
-        for s in &m.stats {
-            let c = condition::parse(s);
-            let Some(trig) = c.trigger.as_deref() else {
-                continue;
-            };
-            if trig.eq_ignore_ascii_case("When Aiming") {
-                if !aiming_mods.contains(&m.name) {
-                    aiming_mods.push(m.name.clone());
+    let mut trackers: Vec<TrackerSpec> = Vec::new();
+    let frame_lines: Vec<String> =
+        resolved.frame.iter().flat_map(|rf| rf.weapon_lines.iter().map(|m| m.name.clone())).collect();
+    for (wi, w) in weapons.iter_mut().enumerate() {
+        if w.carried {
+            continue;
+        }
+        for m in &w.mods {
+            let any = any_mods.contains(&m.name) || frame_lines.contains(&m.name);
+            let mut tracked = false;
+            for st in &m.stats {
+                let c = condition::parse(st);
+                let Some(trig) = c.trigger.as_deref() else {
+                    continue;
+                };
+                if trig.eq_ignore_ascii_case("When Aiming") {
+                    if !w.aiming_mods.contains(&m.name) {
+                        w.aiming_mods.push(m.name.clone());
+                    }
+                    continue;
                 }
-                continue;
-            }
-            if tracked {
-                continue;
-            }
-            match Trigger::parse(trig) {
-                Some(t) => {
-                    tracked = true;
-                    trackers.push(TrackerSpec {
-                        mod_name: m.name.clone(),
-                        trigger: t,
-                        duration: c.duration,
-                        max_stacks: if c.reset_after_big_crits.is_some() {
-                            u32::MAX
-                        } else {
-                            c.max_stacks.unwrap_or(1)
-                        },
-                        chance: c.chance.unwrap_or(1.0),
-                        reset_after_big_crits: c.reset_after_big_crits,
-                    });
+                if tracked {
+                    continue;
                 }
-                None => {
-                    let fixed = build.stacks.iter().find(|(k, _)| k.eq_ignore_ascii_case(&m.name));
-                    notes.push(format!(
-                        "{}: trigger {trig:?} is not simulated; using {} fixed stack(s) from the build",
-                        m.name,
-                        fixed.map(|(_, v)| *v).unwrap_or(0.0)
-                    ));
+                match Trigger::parse(trig) {
+                    Some(t) => {
+                        tracked = true;
+                        if any {
+                            if let Some(spec) = trackers.iter_mut().find(|x| x.any_weapon && x.mod_name == m.name) {
+                                spec.owners.push(wi);
+                                continue;
+                            }
+                        }
+                        trackers.push(TrackerSpec {
+                            mod_name: m.name.clone(),
+                            trigger: t,
+                            duration: c.duration,
+                            max_stacks: if c.reset_after_big_crits.is_some() {
+                                u32::MAX
+                            } else {
+                                c.max_stacks.unwrap_or(1)
+                            },
+                            chance: c.chance.unwrap_or(1.0),
+                            reset_after_big_crits: c.reset_after_big_crits,
+                            owners: vec![wi],
+                            any_weapon: any,
+                            decay_one: DECAY_ONE.iter().any(|n| n.eq_ignore_ascii_case(&m.name)),
+                        });
+                    }
+                    None => {
+                        let fixed = w.build.stacks.iter().find(|(k, _)| k.eq_ignore_ascii_case(&m.name));
+                        notes.push(format!(
+                            "{}: trigger {trig:?} is not simulated; using {} fixed stack(s) from the build",
+                            m.name,
+                            fixed.map(|(_, v)| *v).unwrap_or(0.0)
+                        ));
+                    }
                 }
             }
         }
@@ -313,19 +330,23 @@ pub fn simulate_resolved(
         _ => None,
     };
 
+    // The frame's Ability Strength reaches every weapon's build.
+    if let Some(rf) = &resolved.frame {
+        for w in weapons.iter_mut().skip(1) {
+            w.build = wf_engine::frame::with_frame(&w.build, rf, |_| false);
+        }
+    }
+    weapons[0].build = build.clone();
+    let main_attack = weapons[0].main_attack;
     let setup = Setup {
-        weapon,
-        mods: resolved.mods.clone(),
+        weapons,
+        rotation,
+        combo_bonus,
         build: build.clone(),
         templates: templates.clone(),
         scenario: scenario.clone(),
         realism: opts.realism.clone(),
-        main_attack,
-        normal_attack,
-        children,
         trackers,
-        peacemaker: wf_engine::exalted::scaling(&resolved.weapon) == wf_engine::exalted::StrengthScaling::Peacemaker,
-        aiming_mods,
         frame,
         defense,
         companion: resolved.companion.as_ref().map(|rc| {
@@ -364,8 +385,8 @@ pub fn simulate_resolved(
     let mut report = report::aggregate(
         &results,
         (
-            setup.weapon.name.clone(),
-            setup.weapon.attacks[main_attack].name.clone(),
+            setup.weapons[0].weapon.name.clone(),
+            setup.weapons[0].weapon.attacks[main_attack].name.clone(),
             scenario.clone(),
             opts.realism.clone(),
             opts.seed,
@@ -381,6 +402,185 @@ pub fn simulate_resolved(
     let ids: std::collections::BTreeSet<&'static str> = report.rules.used.iter().copied().chain(rules.ids()).collect();
     report.rules = wf_engine::rules::report_for(ids, &setup.build.assume);
     Ok(report)
+}
+
+/// Mods whose stacks go one at a time (`mods.decay_one_stack`).
+const DECAY_ONE: [&str; 2] = ["Primary Dexterity", "Secondary Dexterity"];
+
+/// The weapon's slot for kill triggers and swap times.
+fn slot_name(w: &Weapon) -> &'static str {
+    match resolve::mod_slot(w) {
+        wf_core::WeaponSlot::Primary => "primary",
+        wf_core::WeaponSlot::Secondary => "secondary",
+        wf_core::WeaponSlot::Melee => "melee",
+        wf_core::WeaponSlot::ArchGun => "archgun",
+        _ => "other",
+    }
+}
+
+fn extra_num(w: &Weapon, keys: &[&str]) -> Option<f64> {
+    keys.iter().find_map(|k| w.extra.get(*k).and_then(|v| v.as_f64()))
+}
+
+fn sim_weapon(
+    role: &str,
+    weapon: &Weapon,
+    attack: usize,
+    mods: &[wf_engine::calc::ResolvedMod],
+    build: &Build,
+    notes: &mut Vec<String>,
+) -> fight::SimWeapon {
+    let normal_attack = if build.incarnon {
+        let n = weapon.attacks.iter().position(|a| a.form == AttackForm::Normal);
+        if n.is_none() {
+            notes.push(format!("{}: no normal-form attack to fall back on; Incarnon form only", weapon.name));
+        }
+        n
+    } else {
+        None
+    };
+    let slot = slot_name(weapon);
+    let melee = slot == "melee";
+    fight::SimWeapon {
+        role: role.to_string(),
+        slot: slot.to_string(),
+        weapon: weapon.clone(),
+        mods: mods.to_vec(),
+        build: build.clone(),
+        main_attack: attack,
+        normal_attack,
+        children: links::children(weapon).0,
+        peacemaker: wf_engine::exalted::scaling(weapon) == wf_engine::exalted::StrengthScaling::Peacemaker,
+        aiming_mods: Vec::new(),
+        carried: role == "archgun",
+        reach: if melee { extra_num(weapon, &["export.range", "wiki.MeleeRange"]).unwrap_or(2.5) } else { 0.0 },
+        combo_base: extra_num(weapon, &["export.comboDuration", "wiki.ComboDur"]).unwrap_or(5.0),
+    }
+}
+
+/// The build's own weapon, then the loadout's, with effects worded for
+/// another slot moved to that slot's weapon (`mods.other_slot`) and
+/// Warframe arcanes on every weapon. Also returns the names of mods that
+/// any weapon triggers (Warframe arcanes).
+fn gather_weapons(
+    resolved: &Resolved,
+    build: &Build,
+    notes: &mut Vec<String>,
+    rules: &mut RulesUsed,
+) -> Result<(Vec<fight::SimWeapon>, Vec<String>), String> {
+    let mut weapons = vec![sim_weapon("main", &resolved.weapon, resolved.attack_index, &resolved.mods, build, notes)];
+    let main_slot = weapons[0].slot.clone();
+    for lw in &resolved.loadout {
+        if lw.role == main_slot {
+            notes.push(format!(
+                "loadout {}: the build's own weapon takes that slot; {} is left out",
+                lw.role, lw.weapon.name
+            ));
+            continue;
+        }
+        weapons.push(sim_weapon(&lw.role, &lw.weapon, lw.attack_index, &lw.mods, &lw.build, notes));
+    }
+    let frame_arcanes: Vec<wf_engine::calc::ResolvedMod> = resolved.mods[resolved.mod_count..]
+        .iter()
+        .zip(&resolved.arcane_on)
+        .filter(|(_, on)| on.eq_ignore_ascii_case("warframe"))
+        .map(|(m, _)| m.clone())
+        .collect();
+    let any: Vec<String> = frame_arcanes.iter().map(|m| m.name.clone()).collect();
+    if weapons.len() == 1 {
+        return Ok((weapons, any));
+    }
+    for w in weapons.iter_mut().skip(1).filter(|w| !w.carried) {
+        w.mods.extend(frame_arcanes.iter().cloned());
+    }
+    // Effects for another slot ("for Secondary Weapons", "to Pistols").
+    let mut moved: Vec<(usize, wf_engine::calc::ResolvedMod)> = Vec::new();
+    for (i, w) in weapons.iter().enumerate() {
+        for m in &w.mods {
+            if any.contains(&m.name) {
+                continue;
+            }
+            for st in &m.stats {
+                let Some(kind) = condition::parse(st).applies_to else { continue };
+                if resolve::weapon_is(&w.weapon, &kind) {
+                    continue;
+                }
+                for (j, o) in weapons.iter().enumerate() {
+                    if j != i && !o.carried && resolve::weapon_is(&o.weapon, &kind) {
+                        rules.add("mods.other_slot");
+                        moved.push((
+                            j,
+                            wf_engine::calc::ResolvedMod {
+                                name: m.name.clone(),
+                                rank: m.rank,
+                                stats: vec![st.clone()],
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    for (j, m) in moved {
+        notes.push(format!("{}: \"{}\" acts on {}", m.name, m.stats[0].raw.trim(), weapons[j].weapon.name));
+        weapons[j].mods.push(m);
+    }
+    Ok((weapons, any))
+}
+
+/// Combo Duration from every weapon's mods and arcanes, an arch-gun's
+/// included (`melee.combo_duration_any_slot`). Lines under a trigger are
+/// left out (Primary Dexterity lists its +7.5 s twice). Warframe arcanes
+/// (copied onto every weapon) count once.
+fn combo_bonus(weapons: &[fight::SimWeapon], shared: &[String], notes: &mut Vec<String>) -> f64 {
+    let mut total = 0.0;
+    for (i, w) in weapons.iter().enumerate() {
+        for m in w.mods.iter().filter(|m| i == 0 || !shared.contains(&m.name)) {
+            for st in &m.stats {
+                if st.stat == wf_core::Stat::ComboDuration && st.condition.is_none() {
+                    total += st.value;
+                }
+            }
+        }
+    }
+    if total != 0.0 && weapons.iter().any(|w| w.melee()) {
+        notes.push(format!("combo duration bonus: {total:+.1} s from all weapons"));
+    }
+    total
+}
+
+/// The rotation, resolved to weapon indices; with one weapon held, none.
+fn rotation(build: &Build, weapons: &[fight::SimWeapon], rules: &mut RulesUsed) -> Result<Vec<fight::Turn>, String> {
+    let held: Vec<usize> = (0..weapons.len()).filter(|&i| !weapons[i].carried).collect();
+    if held.len() < 2 {
+        if build.rotation.is_some() {
+            return Err("a rotation needs a loadout with another weapon to swap to".into());
+        }
+        return Ok(Vec::new());
+    }
+    let find = |name: &str| -> Result<usize, String> {
+        let n = name.to_ascii_lowercase();
+        held.iter().copied().find(|&i| weapons[i].role == n || (n != "main" && weapons[i].slot == n)).ok_or_else(|| {
+            format!("rotation: no {name:?} weapon in the build or its loadout (main, primary, secondary, melee)")
+        })
+    };
+    match &build.rotation {
+        Some(steps) => steps
+            .iter()
+            .map(|s| Ok(fight::Turn { weapon: find(&s.weapon)?, within: s.within, loaded: s.loaded }))
+            .collect(),
+        None => {
+            rules.add("switch.rotation");
+            let mut turns = Vec::new();
+            let melee = held.iter().copied().find(|&i| weapons[i].melee());
+            if let Some(m) = melee {
+                turns.push(fight::Turn { weapon: m, within: Some(fight::MELEE_WITHIN), loaded: false });
+            }
+            let gun = if weapons[0].melee() { held.iter().copied().find(|&i| !weapons[i].melee()) } else { Some(0) };
+            turns.extend(gun.map(|g| fight::Turn { weapon: g, within: None, loaded: false }));
+            Ok(turns)
+        }
+    }
 }
 
 /// Whether a weapon is the one an ability names ("Whipclaw" also covers

@@ -238,7 +238,7 @@ impl<'a> Run<'a> {
     pub(super) fn clone_hits(&mut self, l: &Landing) {
         let Some(f) = self.s.frame.as_ref() else { return };
         let t = self.t;
-        let melee = wf_engine::resolve::mod_slot(&self.s.weapon) == wf_core::WeaponSlot::Melee;
+        let melee = self.w().melee();
         for i in 0..f.resolved.outcomes.len() {
             if self.fs.until[i] <= t {
                 continue;
@@ -333,7 +333,7 @@ impl<'a> Run<'a> {
             return;
         }
         let t = self.t;
-        let melee = wf_engine::resolve::mod_slot(&self.s.weapon) == wf_core::WeaponSlot::Melee;
+        let melee = self.s.weapons[self.units[u].last_weapon].melee();
         for (i, gi) in self.grows().collect::<Vec<_>>() {
             let g = self.grow_spec(i, gi);
             let counts = match g.kills.as_deref() {
@@ -363,6 +363,9 @@ impl<'a> Run<'a> {
 
     /// The cast whose every attack is the weapon in use (Whipclaw).
     pub(super) fn weapon_cast(&self) -> Option<(usize, f64)> {
+        if self.cur != 0 {
+            return None;
+        }
         let w = self.s.frame.as_ref()?.weapon_cast?;
         Some((w, self.outcome(w).weapon_attack.unwrap_or(0.0)))
     }

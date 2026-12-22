@@ -110,7 +110,19 @@ pub fn trigger_tag(trigger: &str) -> Option<String> {
 /// Melee Damage).
 fn stat_uses(t: &mut Tagged, s: &StatMod) {
     let c = wf_engine::condition::parse(s);
-    let on = c.applies_to.clone().or_else(|| match s.stat {
+    // "+45% Fire Rate for Secondary Weapons" (Amalgam Furax Body Count) is a
+    // melee mod reaching the loadout's secondary (`mods.other_slot`), not a
+    // mod that only fits secondaries.
+    let other_slot = s.qualifier.as_deref().is_some_and(|q| q.to_ascii_lowercase().contains(" weapons"))
+        && s.qualifier.as_deref().is_some_and(|q| q.to_ascii_lowercase().contains("for "));
+    if s.stat == wf_core::Stat::ComboDuration && c.trigger.is_none() {
+        t.produce("combo_time");
+    }
+    if c.combo_scaled {
+        t.use_("combo_time");
+    }
+    let applies = if other_slot { None } else { c.applies_to.clone() };
+    let on = applies.or_else(|| match s.stat {
         wf_core::Stat::MeleeDamage => Some("melee".to_string()),
         _ => None,
     });

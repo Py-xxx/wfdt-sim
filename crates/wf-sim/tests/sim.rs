@@ -1439,3 +1439,127 @@ fn armor_strip_removes_armor() {
     assert!(close(rep.total_damage.median, bare.total_damage.median, 1e-6));
     assert!(rep.rules.used.contains(&"ability.armor_strip"));
 }
+
+// ------------------------------------------------------------ loadouts (M10)
+
+/// A loadout weapon from a test weapon: its slot, name and mods.
+fn carried(
+    role: &str,
+    w: &W,
+    slot: WeaponSlot,
+    name: &str,
+    mods: &[(&str, &[&str])],
+) -> wf_engine::resolve::ResolvedWeapon {
+    let mut r = w.resolved(mods);
+    r.weapon.slot = s(slot.clone());
+    r.weapon.name = name.into();
+    if slot == WeaponSlot::Melee {
+        r.weapon.magazine = None;
+        r.weapon.reload_time = None;
+        r.weapon.ammo_max = None;
+    }
+    let build: Build = serde_json::from_str(&format!(r#"{{"weapon": "{name}"}}"#)).unwrap();
+    wf_engine::resolve::ResolvedWeapon {
+        role: role.into(),
+        weapon: r.weapon,
+        attack_index: 0,
+        mod_count: r.mods.len(),
+        mods: r.mods,
+        build,
+    }
+}
+
+fn rotated(json: &str) -> Build {
+    serde_json::from_str(&format!(r#"{{"weapon": "Test Weapon", "rotation": {json}}}"#)).unwrap()
+}
+
+fn melee_w(damage: f64, rate: f64) -> W {
+    W { fire_rate: rate, magazine: 0.0, ..W::auto(damage) }
+}
+
+/// Holster@2797787: about 0.3 s between primary and secondary. Each gun
+/// keeps its own magazine: 20 shots from each, then back to the primary.
+#[test]
+fn gun_swaps_cost_time_and_keep_magazines() {
+    let a = W { reload: 10.0, ..W::auto(100.0) };
+    let mut res = a.resolved(&[]);
+    res.loadout.push(carried("secondary", &a, WeaponSlot::Secondary, "Side Arm", &[]));
+    let b =
+        rotated(r#"[{"weapon": "main", "loaded": true}, {"weapon": "secondary", "loaded": true}, {"weapon": "main"}]"#);
+    let r = sim_with(&res, &b, &dummy(5.0), &[enemy("Dummy", 1.0, 0.0)]);
+    let w = r.weapons.as_ref().expect("per-weapon report");
+    assert_eq!(w.by_weapon["main"].shots.median, 20.0);
+    assert_eq!(w.by_weapon["secondary"].shots.median, 20.0);
+    assert_eq!(w.swaps.median, 2.0);
+    // Main 0-2 s; the secondary is held from its swap at 2 s, fires
+    // 2.3-4.3 s, and is swapped back at 4.3 s.
+    assert!(close(w.by_weapon["secondary"].held.median, 2.3 / 5.0, 1e-6), "{:?}", w.by_weapon["secondary"].held);
+    assert!(r.rules.used.contains(&"switch.time"));
+}
+
+/// Primary Dexterity on the gun gains stacks from melee kills only; an On
+/// Kill mod on the gun gains nothing from them. Its +7.5 s combo duration
+/// counts from the gun (and twice from a second copy on an arch-gun).
+#[test]
+fn melee_kills_feed_dexterity_not_gun_kill_mods() {
+    let gun = W::auto(1.0);
+    let dex: &[&str] =
+        &["On Melee Kill:\r\n+60% Damage for 20s. Stacks up to 6x.\r\n+7.5s Combo Duration", "+7.5s Combo Duration"];
+    let mut res = gun.resolved(&[
+        ("Primary Dexterity", dex),
+        ("Kill Mod", &["On Kill:\r\n+30% Multishot for 20s. Stacks up to 4x."]),
+    ]);
+    res.loadout.push(carried("melee", &melee_w(1e6, 2.0), WeaponSlot::Melee, "Blade", &[]));
+    res.loadout.push(carried("archgun", &gun, WeaponSlot::ArchGun, "Big Gun", &[("Primary Dexterity", dex)]));
+    let b = rotated(r#"[{"weapon": "melee"}]"#);
+    let r = sim_with(&res, &b, &room(5, 20.0), &[enemy("Tank", 10.0, 0.0)]);
+    assert_eq!(r.kills.median, 5.0);
+    assert!(r.buff_uptime["Primary Dexterity"].median > 0.0);
+    assert_eq!(r.buff_uptime["Kill Mod"].median, 0.0);
+    assert!(r.notes.iter().any(|n| n.contains("+15.0 s")), "{:?}", r.notes);
+    assert!(r.rules.used.contains(&"mods.slot_kill"));
+    assert_eq!(r.weapons.as_ref().unwrap().by_weapon["melee"].kills.median, 5.0);
+}
+
+/// Melee Combo@2834845: every melee hit adds to the count; 5 hits a second
+/// for 20 s reach 100, and the multiplier climbs 1x per 20 hits.
+#[test]
+fn combo_counts_melee_hits() {
+    let mut res = melee_w(1.0, 5.0).resolved(&[]);
+    res.weapon.slot = s(WeaponSlot::Melee);
+    res.weapon.magazine = None;
+    let r = sim_with(&res, &build(), &dummy(20.0), &[enemy("Dummy", 1.0, 0.0)]);
+    let c = r.combo.as_ref().expect("combo report");
+    assert!((99.0..=101.0).contains(&c.peak.median), "{:?}", c.peak);
+    // Steps of 4 s each from 1x to 5x, then 6x for the last instant.
+    assert!(c.multiplier_avg.median > 2.5 && c.multiplier_avg.median < 3.5, "{:?}", c.multiplier_avg);
+    assert!(r.rules.used.contains(&"melee.combo"));
+}
+
+/// Amalgam Furax Body Count@2831726 on the melee: +45% fire rate for the
+/// secondary in the loadout.
+#[test]
+fn furax_fire_rate_reaches_the_secondary() {
+    let gun = W { magazine: 1e6, ..W::auto(1.0) };
+    let furax: &[&str] = &["+15s Combo Duration\r\n+45% Fire Rate for Secondary Weapons"];
+    let shots = |mods: &[(&str, &[&str])]| {
+        let mut res = melee_w(1.0, 1.0).resolved(&[]);
+        res.weapon.slot = s(WeaponSlot::Melee);
+        res.weapon.magazine = None;
+        res.mods = mods
+            .iter()
+            .map(|(n, l)| ResolvedMod {
+                name: n.to_string(),
+                rank: None,
+                stats: parse_rank(&l.iter().map(|x| x.to_string()).collect::<Vec<_>>()),
+            })
+            .collect();
+        res.mod_count = res.mods.len();
+        res.loadout.push(carried("secondary", &gun, WeaponSlot::Secondary, "Side Arm", &[]));
+        let b = rotated(r#"[{"weapon": "secondary"}]"#);
+        let r = sim_with(&res, &b, &dummy(10.0), &[enemy("Dummy", 1.0, 0.0)]);
+        r.weapons.unwrap().by_weapon["secondary"].shots.median
+    };
+    let (plain, fast) = (shots(&[]), shots(&[("Amalgam Furax Body Count", furax)]));
+    assert!(close(fast / plain, 1.45, 0.02), "{plain} -> {fast}");
+}

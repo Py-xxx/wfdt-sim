@@ -25,6 +25,12 @@ pub const PUNCH_PER_BODY: f64 = 0.55;
 pub const DOWNTIME_PERIOD: f64 = 8.0;
 /// Seconds to transform into Incarnon form (`timing.incarnon`).
 pub const INCARNON_TRANSFORM: f64 = 1.0;
+/// Speed the player closes in on a melee target at (`melee.reach`).
+pub const MELEE_CLOSING_SPEED: f64 = 10.0;
+/// Seconds to swap between primary and secondary (`switch.time`).
+pub const GUN_SWAP: f64 = 0.3;
+/// Default distance for melee in a loadout without a rotation (`switch.rotation`).
+pub const MELEE_WITHIN: f64 = 10.0;
 
 // ------------------------------------------------------------------ setup
 
@@ -77,6 +83,14 @@ pub struct TrackerSpec {
     pub chance: f64,
     /// All stacks clear after this many Big Critical Hits (Secondary Enervate).
     pub reset_after_big_crits: Option<u32>,
+    /// Weapons (indices into `Setup::weapons`) whose hits its stacks act on.
+    pub owners: Vec<usize>,
+    /// Triggered by any weapon's hits and kills (Warframe arcanes), not only
+    /// its owners'.
+    pub any_weapon: bool,
+    /// When the timer runs out one stack goes and the timer starts again
+    /// (`mods.decay_one_stack`); a new stack refreshes the timer.
+    pub decay_one: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +104,10 @@ pub enum Trigger {
     Crit,
     /// A hit that applied this status at least once.
     Status(DamageType),
+    /// A kill by a weapon of this slot: "primary", "secondary" or "melee".
+    SlotKill(String),
+    /// A gun swap ends (Vigorous Swap).
+    Equip,
 }
 
 impl Trigger {
@@ -102,6 +120,10 @@ impl Trigger {
             "on headshot" | "on weak point hit" => Trigger::HeadHit,
             "on reload" | "on reload from empty" => Trigger::Reload,
             "on critical hit" | "on crit" => Trigger::Crit,
+            "on melee kill" => Trigger::SlotKill("melee".into()),
+            "on primary kill" => Trigger::SlotKill("primary".into()),
+            "on secondary kill" => Trigger::SlotKill("secondary".into()),
+            "on equip" => Trigger::Equip,
             _ if s.starts_with("on weak point hits") => Trigger::HeadHit,
             _ => {
                 // "On Heat Status Effect", "On Heat Proc"
@@ -125,25 +147,62 @@ struct HitOutcome {
     procs: Vec<DamageType>,
 }
 
-/// Everything a run needs that does not change between runs.
-pub struct Setup {
+/// One weapon the player carries: [0] is the build's own.
+pub struct SimWeapon {
+    /// "main", or the loadout slot it came from.
+    pub role: String,
+    /// Its slot for kill triggers and swap times: "primary", "secondary",
+    /// "melee" (Exalted weapons by what they mod as), or "archgun".
+    pub slot: String,
     pub weapon: Weapon,
     pub mods: Vec<ResolvedMod>,
     pub build: Build,
-    pub templates: Vec<Template>,
-    pub scenario: Scenario,
-    pub realism: Realism,
     /// The attack fired (in the starting form).
     pub main_attack: usize,
     /// For Incarnon builds: the normal-form attack used while charging.
     pub normal_attack: Option<usize>,
     /// Attacks that follow a hit (explosions), by parent attack index.
     pub children: BTreeMap<usize, Vec<usize>>,
-    pub trackers: Vec<TrackerSpec>,
     /// The weapon ramps like Peacemaker (`exalted.peacemaker`).
     pub peacemaker: bool,
     /// Mods with `When Aiming` effects.
     pub aiming_mods: Vec<String>,
+    /// Carried for its passive effects only (an arch-gun): never held.
+    pub carried: bool,
+    /// Melee range in metres (the export's), 0 for guns.
+    pub reach: f64,
+    /// Melee: base combo duration (5 s, or the weapon's own).
+    pub combo_base: f64,
+}
+
+impl SimWeapon {
+    pub fn melee(&self) -> bool {
+        self.slot == "melee"
+    }
+}
+
+/// One step of the rotation, resolved to a weapon index.
+#[derive(Debug, Clone)]
+pub struct Turn {
+    pub weapon: usize,
+    pub within: Option<f64>,
+    pub loaded: bool,
+}
+
+/// Everything a run needs that does not change between runs.
+pub struct Setup {
+    /// The build's own weapon first, then the loadout's.
+    pub weapons: Vec<SimWeapon>,
+    /// Which weapon to hold; empty with one weapon.
+    pub rotation: Vec<Turn>,
+    /// Combo Duration bonuses from every weapon's mods and arcanes.
+    pub combo_bonus: f64,
+    /// The build's own (its `assume`, its frame).
+    pub build: Build,
+    pub templates: Vec<Template>,
+    pub scenario: Scenario,
+    pub realism: Realism,
+    pub trackers: Vec<TrackerSpec>,
     /// The Warframe, when the build has one with casts.
     pub frame: Option<SimFrame>,
     /// Enemies attack the player, who has these defences.
@@ -240,9 +299,25 @@ pub struct RunResult {
     /// ticks count under the status's own source).
     pub companion_attacks: u32,
     pub companion_damage: f64,
+    /// Per weapon (by role), when the fight has more than one.
+    pub weapons: BTreeMap<String, WeaponUse>,
+    pub swaps: u32,
+    /// Melee combo: highest count, and the multiplier averaged over time.
+    pub combo_peak: u32,
+    pub combo_multiplier_avg: f64,
     pub trace: Vec<TraceLine>,
     #[serde(skip)]
     pub rules: Vec<&'static str>,
+}
+
+/// One weapon's share of a run.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct WeaponUse {
+    pub damage: f64,
+    pub kills: u32,
+    pub shots: u32,
+    /// Seconds held.
+    pub held: f64,
 }
 
 /// The player's side of one run.
@@ -311,11 +386,14 @@ enum EvKind {
         cast: usize,
         generation: u32,
     },
+    /// A swap to this gun ends (On Equip effects start).
+    Equip(usize),
     End,
 }
 
 #[derive(Debug)]
 struct Landing {
+    weapon: usize,
     attack: usize,
     unit: usize,
     part: Part,
@@ -353,6 +431,8 @@ struct HeatGroup {
     /// Raw damage per tick of all stacks together.
     raw: f64,
     end: f64,
+    /// The weapon of the latest Heat proc.
+    weapon: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -403,12 +483,14 @@ struct Unit {
     spores: u32,
     spore_cast: usize,
     spore_host: bool,
-    /// Who dealt its last damage.
+    /// Who dealt its last damage, and with which weapon.
     last_src: Src,
+    last_weapon: usize,
 }
 
 #[derive(Debug, Clone)]
 struct Dot {
+    weapon: usize,
     host: usize,
     kind: DamageType,
     tick_type: DamageType,
@@ -430,13 +512,23 @@ struct Tracker {
 }
 
 impl Tracker {
-    fn expire(&mut self, t: f64) {
+    /// Drops stacks that ran out by `t`. With `decay` (seconds), stacks go
+    /// one at a time and the timer starts again for the rest.
+    fn expire(&mut self, t: f64, decay: Option<f64>) {
         while let Some(&(from, until)) = self.stacks.front() {
             if until > t {
                 break;
             }
             self.stack_time += until - from;
             self.stacks.pop_front();
+            if let (Some(d), false) = (decay, self.stacks.is_empty()) {
+                let next = until + d;
+                for s in self.stacks.iter_mut() {
+                    s.1 = next;
+                }
+                self.covered += d;
+                self.covered_until = next;
+            }
         }
     }
 
@@ -477,6 +569,8 @@ struct Player {
     ramp_shots: u32,
     fire_since: f64,
     last_shot: f64,
+    /// Melee: the enemy the player last closed in on.
+    closed_on: Option<usize>,
 }
 
 /// Energy and casts during one run.
@@ -543,6 +637,8 @@ struct Me {
 
 #[derive(Hash, PartialEq, Eq)]
 struct Key {
+    weapon: usize,
+    combo: u32,
     attack: usize,
     template: usize,
     part: Part,
@@ -570,6 +666,18 @@ pub struct Run<'a> {
     units: Vec<Unit>,
     dots: Vec<Dot>,
     player: Player,
+    /// The other weapons' state (the held one's slot is unused).
+    stash: Vec<Player>,
+    /// The weapon held, and the one whose hit is being worked out.
+    cur: usize,
+    wi: usize,
+    held_since: f64,
+    /// Melee combo: count, when it runs out, and the time-weighted
+    /// multiplier so far.
+    combo: u32,
+    combo_until: f64,
+    combo_area: f64,
+    combo_t: f64,
     trackers: Vec<Tracker>,
     cache: HashMap<Key, Rc<Profile>>,
     rules: RulesUsed,
@@ -581,7 +689,7 @@ pub struct Run<'a> {
     fs: FrameState,
     /// The build with the frame's active buffs and a unit's marks, by
     /// (active casts, vulnerability marks).
-    builds: HashMap<(u64, u64, u64, u64), Rc<Build>>,
+    builds: HashMap<BuildKey, Rc<Build>>,
     me: Me,
     /// The companion's rounds left (None until its first attack).
     pet_mag: Option<f64>,
@@ -598,6 +706,9 @@ pub struct Run<'a> {
     whip_combo: u32,
     whip_last: f64,
 }
+
+/// (weapon, combo steps, active casts, marks, precepts, extra buffs).
+type BuildKey = (usize, u32, u64, u64, u64, u64);
 
 /// What a companion hit's damage depends on.
 #[derive(Hash, PartialEq, Eq)]
@@ -673,6 +784,14 @@ impl<'a> Run<'a> {
             units: Vec::new(),
             dots: Vec::new(),
             player: Player::default(),
+            stash: vec![Player::default(); s.weapons.len()],
+            cur: 0,
+            wi: 0,
+            held_since: 0.0,
+            combo: 0,
+            combo_until: 0.0,
+            combo_area: 0.0,
+            combo_t: 0.0,
             trackers: vec![Tracker::default(); s.trackers.len()],
             cache: HashMap::new(),
             rules: RulesUsed::default(),
@@ -725,7 +844,10 @@ impl<'a> Run<'a> {
             };
             r.out.survival = Some(RunSurvival { lowest_health: d.health, ..Default::default() });
         }
-        r.player.incarnon_form = s.normal_attack.is_some();
+        for (i, w) in s.weapons.iter().enumerate() {
+            r.stash[i].incarnon_form = w.normal_attack.is_some();
+        }
+        r.player.incarnon_form = s.weapons[0].normal_attack.is_some();
         // Peacemaker starts fully ramped (sustained use) unless the build
         // says how many bursts it has fired.
         match s.build.ramp_bursts {
@@ -870,18 +992,48 @@ impl<'a> Run<'a> {
         }
     }
 
+    fn decay_of(&self, i: usize) -> Option<f64> {
+        let spec = &self.s.trackers[i];
+        if spec.decay_one {
+            spec.duration
+        } else {
+            None
+        }
+    }
+
     fn tracker_count(&mut self, i: usize) -> u32 {
         let t = self.t;
+        let decay = self.decay_of(i);
         let tr = &mut self.trackers[i];
-        tr.expire(t);
+        tr.expire(t, decay);
         tr.stacks.len() as u32
     }
 
+    /// A trigger from the weapon whose hit is being worked out.
     fn fire_trigger(&mut self, trig: Trigger) {
+        self.fire_trigger_by(trig, Some(self.wi));
+    }
+
+    /// `by`: the weapon it came from; None for abilities and companions,
+    /// which trigger every mod as before weapons were told apart.
+    fn fire_trigger_by(&mut self, trig: Trigger, by: Option<usize>) {
         for i in 0..self.s.trackers.len() {
             let spec = &self.s.trackers[i];
             if spec.trigger != trig {
                 continue;
+            }
+            let slot_kill = matches!(trig, Trigger::SlotKill(_));
+            if !slot_kill && !spec.any_weapon && by.is_some_and(|w| !spec.owners.contains(&w)) {
+                continue;
+            }
+            if slot_kill {
+                self.rules.add("mods.slot_kill");
+            }
+            if spec.decay_one {
+                self.rules.add("mods.decay_one_stack");
+            }
+            if trig == Trigger::Equip {
+                self.rules.add("mods.on_equip");
             }
             self.rules.add("mods.sim_triggers");
             match &trig {
@@ -892,13 +1044,15 @@ impl<'a> Run<'a> {
             if spec.chance < 1.0 && !self.rng.chance(spec.chance) {
                 continue;
             }
-            let refresh_all = self.rules.alt(&self.s.build.assume, "mods.sim_triggers") == Some("refresh_all");
             let spec = &self.s.trackers[i];
+            let refresh_all =
+                spec.decay_one || self.rules.alt(&self.s.build.assume, "mods.sim_triggers") == Some("refresh_all");
             let expiry = spec.duration.map(|d| self.t + d).unwrap_or(f64::INFINITY);
             let max = spec.max_stacks.max(1) as usize;
             let t = self.t;
+            let decay = self.decay_of(i);
             let tr = &mut self.trackers[i];
-            tr.expire(t);
+            tr.expire(t, decay);
             if tr.stacks.len() >= max {
                 tr.drop_oldest(t);
             }
@@ -950,9 +1104,87 @@ impl<'a> Run<'a> {
 
     // ------------------------------------------------------------ profiles
 
+    /// The weapon whose hit is being worked out.
+    fn w(&self) -> &'a SimWeapon {
+        &self.s.weapons[self.wi]
+    }
+
+    /// Weapon `i`'s state: the held one's is `player`.
+    fn pl(&mut self, i: usize) -> &mut Player {
+        if i == self.cur {
+            &mut self.player
+        } else {
+            &mut self.stash[i]
+        }
+    }
+
+    fn multi(&self) -> bool {
+        self.s.weapons.len() > 1
+    }
+
+    /// Combo count now (0 once its timer ran out).
+    fn combo_count(&self) -> u32 {
+        if self.t < self.combo_until {
+            self.combo
+        } else {
+            0
+        }
+    }
+
+    /// Steps of +1x above 1x the combo multiplier has (`melee.combo`).
+    fn combo_steps(count: u32) -> u32 {
+        (count / 20).min(11)
+    }
+
+    /// Adds the time since the last update to the combo's average.
+    fn combo_accum(&mut self) {
+        let (from, now, until) = (self.combo_t, self.t, self.combo_until);
+        if now > from {
+            let m = 1.0 + f64::from(Self::combo_steps(self.combo));
+            let lit = (now.min(until) - from).max(0.0);
+            self.combo_area += m * lit + (now - from - lit);
+            self.combo_t = now;
+        }
+    }
+
+    /// A melee hit: one point (`melee.combo_points`), and the timer restarts.
+    fn combo_hit(&mut self) {
+        self.combo_accum();
+        self.rules.add("melee.combo");
+        self.rules.add("melee.combo_points");
+        if self.s.combo_bonus != 0.0 {
+            self.rules.add("melee.combo_duration_any_slot");
+        }
+        if self.t >= self.combo_until {
+            self.combo = 0;
+        }
+        self.combo += 1;
+        self.out.combo_peak = self.out.combo_peak.max(self.combo);
+        self.combo_until = self.t + (self.w().combo_base + self.s.combo_bonus).max(0.1);
+    }
+
+    /// The combo steps the weapon's damage sees: only melee weapons whose
+    /// build does not fix the multiplier.
+    fn combo_key(&self) -> u32 {
+        let w = self.w();
+        if w.melee() && w.build.combo_multiplier.is_none() {
+            Self::combo_steps(self.combo_count())
+        } else {
+            0
+        }
+    }
+
+    fn weapon_use(&mut self, i: usize) -> Option<&mut WeaponUse> {
+        if !self.multi() {
+            return None;
+        }
+        let role = self.s.weapons[i].role.clone();
+        Some(self.out.weapons.entry(role).or_default())
+    }
+
     /// Peacemaker bursts fired, for its damage ramp (0 for other weapons).
     fn ramp_bursts(&self) -> u32 {
-        if self.s.peacemaker {
+        if self.w().peacemaker && self.wi == self.cur {
             (self.player.ramp_shots / exalted::PEACEMAKER_BURST_SHOTS + 1).min(exalted::PEACEMAKER_RAMP_BURSTS)
         } else {
             0
@@ -967,9 +1199,14 @@ impl<'a> Run<'a> {
     fn profile_hit(&mut self, attack: usize, u: usize, part: Part, splash: bool) -> Rc<Profile> {
         let mut target = self.target_of(u, part);
         target.splash = splash;
-        let stacks: Vec<u32> = (0..self.s.trackers.len()).map(|i| self.tracker_count(i)).collect();
+        let wi = self.wi;
+        let owned: Vec<usize> =
+            (0..self.s.trackers.len()).filter(|&i| self.s.trackers[i].owners.contains(&wi)).collect();
+        let stacks: Vec<u32> = owned.iter().map(|&i| self.tracker_count(i)).collect();
         let st = &target.statuses;
         let key = Key {
+            weapon: wi,
+            combo: self.combo_key(),
             attack,
             template: self.units[u].template,
             part,
@@ -990,16 +1227,17 @@ impl<'a> Run<'a> {
             return p.clone();
         }
         let mut build = (*self.build_for(u)).clone();
-        for (i, spec) in self.s.trackers.iter().enumerate() {
-            build.stacks.insert(spec.mod_name.clone(), f64::from(stacks[i]));
+        for (k, &i) in owned.iter().enumerate() {
+            build.stacks.insert(self.s.trackers[i].mod_name.clone(), f64::from(stacks[k]));
         }
-        for m in &self.s.aiming_mods {
+        let w = self.w();
+        for m in &w.aiming_mods {
             build.stacks.insert(m.clone(), if self.s.realism.aiming { 1.0 } else { 0.0 });
         }
-        if self.s.peacemaker {
+        if w.peacemaker {
             build.ramp_bursts = Some(self.ramp_bursts());
         }
-        let report = calculate(&self.s.weapon, &self.s.weapon.attacks[attack], &self.s.mods, &build, &target);
+        let report = calculate(&w.weapon, &w.weapon.attacks[attack], &w.mods, &build, &target);
         for id in &report.rules.used {
             self.rules.add(id);
         }
@@ -1018,22 +1256,27 @@ impl<'a> Run<'a> {
     /// the vulnerability of the marks on `u`.
     fn build_for(&mut self, u: usize) -> Rc<Build> {
         let (extra_key, extra) = self.extra_buffs();
-        let key = (self.active_mask(), self.vuln_mask(u), self.precept_mask(), extra_key);
+        let combo = self.combo_key();
+        let key = (self.wi, combo, self.active_mask(), self.vuln_mask(u), self.precept_mask(), extra_key);
         if let Some(b) = self.builds.get(&key) {
             return b.clone();
         }
         let s = self.s;
+        let base = &self.w().build;
         let mut b = match &s.frame {
             Some(f) => {
                 let t = self.t;
                 let until = &self.fs.until;
-                wf_engine::frame::with_frame(&s.build, &f.resolved, |i| until[i] > t)
+                wf_engine::frame::with_frame(base, &f.resolved, |i| until[i] > t)
             }
-            None => s.build.clone(),
+            None => base.clone(),
         };
+        if self.w().melee() && base.combo_multiplier.is_none() {
+            b.combo_multiplier = Some(1.0 + f64::from(combo));
+        }
         if let Some(f) = &s.frame {
             for i in 0..f.resolved.outcomes.len().min(64) {
-                if key.1 & (1 << i) == 0 {
+                if key.3 & (1 << i) == 0 {
                     continue;
                 }
                 if let Some(m) = self.mark_spec(i) {
@@ -1047,7 +1290,7 @@ impl<'a> Run<'a> {
         }
         if let Some(c) = &s.companion {
             for (i, p) in c.precepts.iter().enumerate().take(64) {
-                if key.2 & (1 << i) != 0 {
+                if key.4 & (1 << i) != 0 {
                     if let wf_engine::precept::PreceptEffect::PlayerBuff { buff, .. } = &p.effect {
                         b.buffs.push(buff.clone());
                     }
@@ -1068,6 +1311,11 @@ impl<'a> Run<'a> {
         }
         self.out.total_damage += dealt;
         *self.out.damage_by_source.entry(source.to_string()).or_default() += dealt;
+        if self.src == Src::Weapon {
+            if let Some(u) = self.weapon_use(self.wi) {
+                u.damage += dealt;
+            }
+        }
         let sec = self.t.max(0.0) as usize;
         if self.out.timeline.len() <= sec {
             self.out.timeline.resize(sec + 1, 0.0);
@@ -1085,6 +1333,9 @@ impl<'a> Run<'a> {
             return 0.0;
         }
         un.last_src = self.src;
+        if self.src == Src::Weapon {
+            un.last_weapon = self.wi;
+        }
         let dealt;
         if un.dummy {
             dealt = l.health;
@@ -1132,14 +1383,32 @@ impl<'a> Run<'a> {
         self.out.kills += 1;
         self.out.time_to_kill.entry(name.clone()).or_default().push(ttk);
         self.trace(|| format!("kill {name} ({ttk:.3} s after spawn)"));
-        self.fire_trigger(Trigger::Kill);
+        let (src, lw) = (self.units[u].last_src, self.units[u].last_weapon);
+        let killer = (src == Src::Weapon).then_some(lw);
+        let slot = match src {
+            Src::Weapon => Some(self.s.weapons[lw].slot.clone()),
+            // A companion's claws count as melee (Primary Dexterity).
+            Src::Companion if self.s.companion.as_ref().is_some_and(|c| c.weapon.magazine.is_none()) => {
+                Some("melee".to_string())
+            }
+            _ => None,
+        };
+        if let Some(k) = killer {
+            if let Some(w) = self.weapon_use(k) {
+                w.kills += 1;
+            }
+        }
+        self.fire_trigger_by(Trigger::Kill, killer);
+        if let Some(slot) = slot {
+            self.fire_trigger_by(Trigger::SlotKill(slot), killer);
+        }
         if self.me.on {
             self.defense_kill();
         }
         self.grow_on_kill(u);
         self.infection_death(u);
         if part == Some(Part::Head) {
-            self.fire_trigger(Trigger::HeadKill);
+            self.fire_trigger_by(Trigger::HeadKill, killer);
         }
         // Bind: other enemies within 5 m + 1 m per stack are pulled to the body.
         let t = self.t;
@@ -1235,10 +1504,13 @@ impl<'a> Run<'a> {
         self.profile(attack, u, Part::Body)
     }
 
+    /// The attack the weapon being worked out fires now.
     fn current_attack(&self) -> usize {
-        match self.s.normal_attack {
-            Some(n) if !self.player.incarnon_form => n,
-            _ => self.s.main_attack,
+        let w = self.w();
+        let form = if self.wi == self.cur { self.player.incarnon_form } else { self.stash[self.wi].incarnon_form };
+        match w.normal_attack {
+            Some(n) if !form => n,
+            _ => w.main_attack,
         }
     }
 
@@ -1288,7 +1560,7 @@ impl<'a> Run<'a> {
                 *self.units[u].dots.entry(DamageType::Gas).or_default() -= 1;
             }
         }
-        self.dots.push(Dot { host: u, kind: dt.clone(), tick_type, raw, left: ticks });
+        self.dots.push(Dot { weapon: self.wi, host: u, kind: dt.clone(), tick_type, raw, left: ticks });
         *self.units[u].dots.entry(dt.clone()).or_default() += 1;
         let id = self.dots.len() - 1;
         let first = self.first_tick();
@@ -1306,9 +1578,10 @@ impl<'a> Run<'a> {
                 self.rules.add("heat.new_stack_next_tick");
                 h.raw += raw;
                 h.end = h.end.max(t + dur);
+                h.weapon = self.wi;
             }
             None => {
-                un.heat = Some(HeatGroup { raw, end: t + dur });
+                un.heat = Some(HeatGroup { raw, end: t + dur, weapon: self.wi });
                 un.strip = Strip {
                     ramp_start: t,
                     steps_at_start: steps_now,
@@ -1419,7 +1692,11 @@ impl<'a> Run<'a> {
     }
 
     fn land(&mut self, l: Landing) {
+        self.wi = l.weapon;
         let alive = self.units[l.unit].alive;
+        if alive && self.w().melee() {
+            self.combo_hit();
+        }
         if alive {
             let p = self.profile(l.attack, l.unit, l.part);
             let main = l.attack == self.current_attack();
@@ -1436,15 +1713,17 @@ impl<'a> Run<'a> {
                 self.fire_trigger(Trigger::HeadHit);
             }
             // Normal-form hits charge the Incarnon form.
-            if self.s.normal_attack.is_some() && !self.player.incarnon_form {
-                if let Some(g) = self.s.weapon.incarnon_charge_gain.as_ref().map(|g| g.value) {
+            let wi = self.wi;
+            if self.w().normal_attack.is_some() && !self.pl(wi).incarnon_form {
+                if let Some(g) = self.w().weapon.incarnon_charge_gain.as_ref().map(|g| g.value) {
                     let max = self.incarnon_max();
-                    self.player.charges = (self.player.charges + g).min(max);
+                    let p = self.pl(wi);
+                    p.charges = (p.charges + g).min(max);
                 }
             }
         }
         // Explosions that follow the hit.
-        if let Some(children) = self.s.children.get(&l.attack).cloned() {
+        if let Some(children) = self.w().children.get(&l.attack).cloned() {
             let center = self.pos(l.unit);
             for c in children {
                 let probe = self.profile(c, l.unit, Part::Body);
@@ -1577,7 +1856,7 @@ impl<'a> Run<'a> {
             let mut seen: Vec<DamageType> = Vec::new();
             for dt in o.procs {
                 if !seen.contains(&dt) {
-                    self.fire_trigger(Trigger::Status(dt.clone()));
+                    self.fire_trigger_by(Trigger::Status(dt.clone()), None);
                     seen.push(dt);
                 }
             }
@@ -1617,10 +1896,59 @@ impl<'a> Run<'a> {
     }
 
     fn incarnon_max(&self) -> f64 {
-        self.s.weapon.attacks[self.s.main_attack].incarnon_charges.as_ref().map(|c| c.value).unwrap_or(0.0)
+        let w = self.w();
+        w.weapon.attacks[w.main_attack].incarnon_charges.as_ref().map(|c| c.value).unwrap_or(0.0)
     }
 
     // ------------------------------------------------------------ the player
+
+    /// The rotation's first step whose conditions hold (`switch.rotation`).
+    fn choose_weapon(&self) -> usize {
+        let d = self.nearest_target().map(|u| dist(self.pos(u), (0.0, 0.0)));
+        for turn in &self.s.rotation {
+            if let Some(r) = turn.within {
+                if d.is_none_or(|d| d > r) {
+                    continue;
+                }
+            }
+            if turn.loaded {
+                let p = if turn.weapon == self.cur { &self.player } else { &self.stash[turn.weapon] };
+                let w = &self.s.weapons[turn.weapon];
+                if w.weapon.magazine.is_some() && p.mag < 1.0 {
+                    continue;
+                }
+            }
+            return turn.weapon;
+        }
+        self.cur
+    }
+
+    /// Holsters the held weapon and draws `to` (`switch.time`): 0.3 s
+    /// between guns, instant to or from melee.
+    fn swap(&mut self, to: usize) {
+        let t = self.t;
+        self.rules.add("switch.time");
+        self.rules.add("switch.own_state");
+        let (from_w, to_w) = (&self.s.weapons[self.cur], &self.s.weapons[to]);
+        let time = if !from_w.melee() && !to_w.melee() { GUN_SWAP } else { 0.0 };
+        let role = from_w.role.clone();
+        self.out.weapons.entry(role).or_default().held += t - self.held_since;
+        self.held_since = t;
+        self.out.swaps += 1;
+        let drawn = std::mem::take(&mut self.stash[to]);
+        let old = std::mem::replace(&mut self.player, drawn);
+        self.stash[self.cur] = old;
+        self.cur = to;
+        self.wi = to;
+        self.player.closed_on = None;
+        self.player.target = None;
+        let name = to_w.weapon.name.clone();
+        self.trace(|| format!("swap to {name} ({time:.1} s)"));
+        if !to_w.melee() {
+            self.push(t + time, EvKind::Equip(to));
+        }
+        self.push(t + time, EvKind::Player);
+    }
 
     fn nearest_target(&self) -> Option<usize> {
         let mut best: Option<(usize, f64)> = None;
@@ -1638,6 +1966,7 @@ impl<'a> Run<'a> {
 
     fn player_step(&mut self) {
         let t = self.t;
+        self.wi = self.cur;
         let real = self.s.realism.clone();
         if self.player.reloading {
             self.player.reloading = false;
@@ -1673,8 +2002,29 @@ impl<'a> Run<'a> {
         self.player.retarget = false;
         self.player.target = Some(tgt);
 
+        // Which weapon, and closing in for melee.
+        if !self.s.rotation.is_empty() && self.player.burst_left == 0 {
+            let want = self.choose_weapon();
+            if want != self.cur {
+                self.swap(want);
+                return;
+            }
+        }
+        if self.multi() && self.w().melee() {
+            let d = dist(self.pos(tgt), (0.0, 0.0));
+            let reach = self.w().reach;
+            if d > reach && self.player.closed_on != Some(tgt) {
+                self.rules.add("melee.reach");
+                self.player.closed_on = Some(tgt);
+                let go = (d - reach) / MELEE_CLOSING_SPEED;
+                self.trace(|| format!("close in {go:.2} s"));
+                self.push(t + go, EvKind::Player);
+                return;
+            }
+        }
+
         // Form and ammo.
-        if self.s.normal_attack.is_some() {
+        if self.w().normal_attack.is_some() {
             self.rules.add("timing.incarnon");
             if self.player.incarnon_form && self.player.charges < 1.0 {
                 self.player.incarnon_form = false;
@@ -1695,7 +2045,7 @@ impl<'a> Run<'a> {
         let p = self.profile(attack, tgt, Part::Body);
         let tm = p.timing.clone();
         let mut fr = tm.fire_rate.max(0.01);
-        if self.s.peacemaker {
+        if self.w().peacemaker {
             // Fire rate ramps from 25% over 3.5 s of continuous fire and
             // resets after 2 s without a shot.
             if t - self.player.last_shot > exalted::PEACEMAKER_FIRE_RATE_RESET {
@@ -1704,7 +2054,7 @@ impl<'a> Run<'a> {
             fr *= exalted::peacemaker_fire_rate_share(t - self.player.fire_since);
         }
         let cost = if tm.ammo_cost > 0.0 { tm.ammo_cost } else { 1.0 };
-        let incarnon_form = self.s.normal_attack.is_some() && self.player.incarnon_form;
+        let incarnon_form = self.w().normal_attack.is_some() && self.player.incarnon_form;
         if !incarnon_form && tm.magazine.is_some() && self.player.mag + 1e-9 < cost {
             self.start_reload(&tm, fr);
             return;
@@ -1842,6 +2192,9 @@ impl<'a> Run<'a> {
 
     fn fire(&mut self, attack: usize, tgt: usize, t_fire: f64, tm: &Timing) {
         self.out.shots += 1;
+        if let Some(u) = self.weapon_use(self.wi) {
+            u.shots += 1;
+        }
         let saved = self.t;
         self.t = t_fire;
         let tp = self.pos(tgt);
@@ -1855,7 +2208,7 @@ impl<'a> Run<'a> {
             return;
         }
         let tpl = &self.s.templates[self.units[tgt].template];
-        let aoe = self.s.weapon.attacks[attack].shot_type.as_ref().is_some_and(|s| s.value == ShotType::AoE);
+        let aoe = self.w().weapon.attacks[attack].shot_type.as_ref().is_some_and(|s| s.value == ShotType::AoE);
         let head = tpl.scaled.head_multiplier.is_some();
         let part = if !aoe && self.marked(tgt, |m| m.growth).is_some() && {
             self.rules.add("realism.growth_hits");
@@ -1907,7 +2260,8 @@ impl<'a> Run<'a> {
                 self.rules.add("aoe.falloff");
             }
             let travel = tm.projectile_speed.filter(|v| *v > 0.0).map(|v| dd / v).unwrap_or(0.0);
-            self.push(t_fire + travel, EvKind::Land(Landing { attack, unit: u, part, falloff: k }));
+            let weapon = self.wi;
+            self.push(t_fire + travel, EvKind::Land(Landing { weapon, attack, unit: u, part, falloff: k }));
         }
         self.t = saved;
     }
@@ -1963,6 +2317,7 @@ impl<'a> Run<'a> {
                     spore_cast: 0,
                     spore_host: false,
                     last_src: Src::Weapon,
+                    last_weapon: 0,
                 });
                 if self.me.on && !dummy {
                     if let Some(g) = &tpl.gun {
@@ -1995,6 +2350,7 @@ impl<'a> Run<'a> {
 
     fn dot_tick(&mut self, id: usize) {
         let d = self.dots[id].clone();
+        self.wi = d.weapon;
         if d.left == 0 {
             return;
         }
@@ -2057,6 +2413,7 @@ impl<'a> Run<'a> {
         let Some(h) = self.units[u].heat.clone() else {
             return;
         };
+        self.wi = h.weapon;
         if !self.units[u].alive {
             self.units[u].heat = None;
             return;
@@ -2081,6 +2438,7 @@ impl<'a> Run<'a> {
             return;
         };
         let (_, h) = self.units[u].blast.remove(i);
+        self.wi = self.units[u].last_weapon;
         let e = f64::from((0.3f32 * h as f32).max(1.0));
         let l = self.defend(u, &DamageType::Blast, e);
         self.apply(u, &l, "Blast");
@@ -2090,15 +2448,22 @@ impl<'a> Run<'a> {
     // ------------------------------------------------------------ main loop
 
     pub fn run(mut self) -> RunResult {
-        let p0 = {
-            self.spawn(0);
+        self.spawn(0);
+        for i in 0..self.s.weapons.len() {
+            if self.s.weapons[i].carried {
+                continue;
+            }
+            self.wi = i;
             let attack = self.current_attack();
-            self.profile(attack, 0, Part::Body)
-        };
-        let tm = &p0.timing;
-        self.player.mag = tm.magazine.unwrap_or(0.0);
-        self.player.reserve = tm.ammo_max.unwrap_or(f64::INFINITY);
-        self.player.charges = self.incarnon_max();
+            let p0 = self.profile(attack, 0, Part::Body);
+            let charges = self.incarnon_max();
+            let tm = &p0.timing;
+            let p = self.pl(i);
+            p.mag = tm.magazine.unwrap_or(0.0);
+            p.reserve = tm.ammo_max.unwrap_or(f64::INFINITY);
+            p.charges = charges;
+        }
+        self.wi = 0;
         self.precast();
         self.push(0.0, EvKind::Player);
         if let Some(c) = &self.s.companion {
@@ -2118,8 +2483,10 @@ impl<'a> Run<'a> {
                 break;
             }
             self.t = ev.t;
+            self.wi = self.cur;
             match ev.kind {
                 EvKind::Player => self.player_step(),
+                EvKind::Equip(w) => self.fire_trigger_by(Trigger::Equip, Some(w)),
                 EvKind::CastEnd(i) => self.cast_end(i),
                 EvKind::EnergyTick => self.energy_tick(),
                 EvKind::Spawn(w) => self.spawn(w),
@@ -2146,11 +2513,24 @@ impl<'a> Run<'a> {
             self.me_update();
         }
         let end = self.t;
+        self.combo_accum();
+        if self.multi() {
+            let role = self.s.weapons[self.cur].role.clone();
+            self.out.weapons.entry(role).or_default().held += end - self.held_since;
+        }
+        let first = |f: fn(&Player) -> Option<f64>| {
+            std::iter::once(&self.player).chain(&self.stash).filter_map(f).min_by(|a, b| a.total_cmp(b))
+        };
+        let (first_shot, first_reload) = (first(|p| p.first_shot), first(|p| p.first_reload));
+        let melee = self.s.weapons.iter().any(|w| w.melee() && !w.carried);
         let o = &mut self.out;
         o.end_time = end;
-        o.first_shot = self.player.first_shot;
-        let start = self.player.first_shot.unwrap_or(0.0);
-        let burst_end = self.player.first_reload.unwrap_or(end);
+        if melee && end > 0.0 {
+            o.combo_multiplier_avg = self.combo_area / end;
+        }
+        o.first_shot = first_shot;
+        let start = first_shot.unwrap_or(0.0);
+        let burst_end = first_reload.unwrap_or(end);
         let burst_damage = o.burst_dps;
         o.burst_dps = if burst_end > start { burst_damage / (burst_end - start) } else { 0.0 };
         o.sustained_dps = if end > start { o.total_damage / (end - start) } else { 0.0 };
@@ -2302,7 +2682,7 @@ impl<'a> Run<'a> {
                 return true;
             }
         }
-        if let Some(w) = f.weapon_channel {
+        if let Some(w) = f.weapon_channel.filter(|_| self.cur == 0) {
             if self.fs.until[w] <= t {
                 self.out.energy_wait += ENERGY_TICK;
                 self.push(t + ENERGY_TICK, EvKind::Player);
@@ -2343,11 +2723,12 @@ impl<'a> Run<'a> {
                 self.fs.since[i] = Some(t);
             }
             self.fs.until[i] = f64::INFINITY;
-            if f.weapon_channel == Some(i) && self.s.peacemaker && self.s.build.ramp_bursts.is_none() {
+            if f.weapon_channel == Some(i) && self.s.weapons[0].peacemaker && self.s.build.ramp_bursts.is_none() {
                 // A new Peacemaker starts its ramp over.
-                self.player.ramp_shots = 0;
-                self.player.fire_since = t;
-                self.player.last_shot = f64::NEG_INFINITY;
+                let p = self.pl(0);
+                p.ramp_shots = 0;
+                p.fire_since = t;
+                p.last_shot = f64::NEG_INFINITY;
             }
         } else {
             let new_until = t + o.lasts();
@@ -2725,11 +3106,30 @@ mod tests {
         assert!((falloff_factor(&f, 40.0) - 0.4).abs() < 1e-12);
     }
 
+    /// Primary Dexterity@2821994: when the timer runs out one stack goes and
+    /// the timer starts again.
+    #[test]
+    fn decay_drops_one_stack_at_a_time() {
+        let mut tr = Tracker::default();
+        for _ in 0..3 {
+            tr.stacks.push_back((0.0, 20.0));
+        }
+        tr.expire(20.0, Some(20.0));
+        assert_eq!(tr.stacks.len(), 2);
+        assert_eq!(tr.stacks[0].1, 40.0);
+        tr.expire(59.0, Some(20.0));
+        assert_eq!(tr.stacks.len(), 1);
+        tr.expire(60.0, Some(20.0));
+        assert!(tr.stacks.is_empty());
+    }
+
     #[test]
     fn triggers_parse() {
         assert_eq!(Trigger::parse("On Kill"), Some(Trigger::Kill));
         assert_eq!(Trigger::parse("On Weak Point hits with Primary Fire"), Some(Trigger::HeadHit));
-        assert_eq!(Trigger::parse("On Melee Kill"), None);
+        assert_eq!(Trigger::parse("On Melee Kill"), Some(Trigger::SlotKill("melee".into())));
+        assert_eq!(Trigger::parse("On Equip"), Some(Trigger::Equip));
+        assert_eq!(Trigger::parse("On Ability Cast"), None);
     }
 
     #[test]
