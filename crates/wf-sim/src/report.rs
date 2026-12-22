@@ -91,6 +91,10 @@ pub struct SimReport {
     /// The melee combo, when a melee weapon fights.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub combo: Option<ComboReport>,
+    /// Enemies one melee light-attack strike hits, over the runs that
+    /// swung (`melee.sweep_arc`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enemies_per_swing: Option<Spread>,
     /// What enemies did to the player, when they attack.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub survival: Option<SurvivalReport>,
@@ -355,6 +359,9 @@ pub fn aggregate(
         combo: runs.iter().any(|r| r.combo_peak > 0).then(|| ComboReport {
             peak: s(&|r| f64::from(r.combo_peak)),
             multiplier_avg: s(&|r| r.combo_multiplier_avg),
+        }),
+        enemies_per_swing: runs.iter().any(|r| r.swings > 0).then(|| {
+            Spread::of(runs.iter().filter(|r| r.swings > 0).map(|r| f64::from(r.swing_hits) / f64::from(r.swings)))
         }),
         frame: runs.iter().any(|r| !r.casts.is_empty()).then(|| {
             let names: BTreeSet<String> = runs.iter().flat_map(|r| r.casts.keys().cloned()).collect();

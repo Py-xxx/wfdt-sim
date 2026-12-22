@@ -169,6 +169,7 @@ fn steady(manual_reload: bool) -> Realism {
         growth_hit_rate: 0.0,
         incoming_hit_rate: 1.0,
         enemy_fire_share: 1.0,
+        melee_arc: 180.0,
     }
 }
 
@@ -1562,4 +1563,78 @@ fn furax_fire_rate_reaches_the_secondary() {
     };
     let (plain, fast) = (shots(&[]), shots(&[("Amalgam Furax Body Count", furax)]));
     assert!(close(fast / plain, 1.45, 0.02), "{plain} -> {fast}");
+}
+
+// ------------------------------------------------------------ melee sweep (M10b)
+
+/// A melee test weapon, one swing a second, with its Range and (when
+/// given) Follow Through in the wiki's fields.
+fn sweeper(damage: f64, follow_through: Option<f64>, range: f64, mods: &[(&str, &[&str])]) -> Resolved {
+    let mut res = melee_w(damage, 1.0).resolved(mods);
+    res.weapon.slot = s(WeaponSlot::Melee);
+    res.weapon.magazine = None;
+    res.weapon.reload_time = None;
+    res.weapon.ammo_max = None;
+    res.weapon.extra.insert("export.range".into(), serde_json::json!(range));
+    if let Some(ft) = follow_through {
+        res.weapon.extra.insert("wiki.FollowThrough".into(), serde_json::json!(ft));
+    }
+    res
+}
+
+/// Melee@2836826, Follow Through: "Skana ... 0.6 ... three targets ...
+/// 1 + 0.6 + 0.36 = 1.96". Three enemies on one spot take 1.96× the damage
+/// one does (5 swings, 15 combo points: the multiplier stays 1x).
+#[test]
+fn follow_through_matches_wiki_skana_example() {
+    let res = sweeper(100.0, Some(0.6), 2.5, &[]);
+    let foe = [enemy("Tank", 1e9, 0.0)];
+    let one = sim_with(&res, &build(), &room(1, 4.5), &foe);
+    let three = sim_with(&res, &build(), &room(3, 4.5), &foe);
+    let ratio = three.total_damage.median / one.total_damage.median;
+    assert!(close(ratio, 1.96, 1e-9), "ratio {ratio}");
+    assert_eq!(three.enemies_per_swing.as_ref().unwrap().median, 3.0);
+    assert_eq!(one.enemies_per_swing.as_ref().unwrap().median, 1.0);
+    for id in ["melee.follow_through", "melee.hitbox", "melee.sweep_arc", "melee.hit_order"] {
+        assert!(three.rules.used.contains(&id), "{id}");
+    }
+}
+
+/// Range mods add flat metres (Melee@2836826), so a longer blade reaches
+/// more of a spread-out group; a wider arc reaches more too.
+#[test]
+fn reach_mods_and_arc_widen_the_sweep() {
+    let foe = [enemy("Tank", 1e9, 0.0)];
+    let sc = Scenario { spread: 3.0, ..room(12, 10.0) };
+    let short = sweeper(100.0, Some(0.8), 1.5, &[]);
+    let long = sweeper(100.0, Some(0.8), 1.5, &[("Long Reach", &["+3 Range"])]);
+    let a = sim_with(&short, &build(), &sc, &foe);
+    let b = sim_with(&long, &build(), &sc, &foe);
+    // Means: the median per-run average moves in whole steps with 12 enemies.
+    let (ea, eb) = (a.enemies_per_swing.unwrap().mean, b.enemies_per_swing.unwrap().mean);
+    assert!(eb > ea, "with +3 m {eb} vs {ea}");
+    assert!(b.rules.used.contains(&"melee.range_mods"));
+    assert!(!a.rules.used.contains(&"melee.range_mods"));
+    // Surrounded: enemies all around the player, so the arc decides.
+    let around = Scenario { distance: 0.0, spread: 4.0, ..room(12, 10.0) };
+    let arc = |deg: f64| {
+        let real = Realism { melee_arc: deg, ..steady(true) };
+        simulate_resolved(&long, &build(), &foe, &around, &opts(5, real)).unwrap().enemies_per_swing.unwrap().mean
+    };
+    let (narrow, wide) = (arc(60.0), arc(360.0));
+    assert!(wide > narrow, "360° {wide} vs 60° {narrow}");
+}
+
+/// Slams (AoE) and weapons without Follow Through data strike one enemy.
+#[test]
+fn slams_and_unknown_follow_through_do_not_sweep() {
+    let foe = [enemy("Tank", 1e9, 0.0)];
+    let mut slam = sweeper(100.0, Some(0.6), 2.5, &[]);
+    slam.weapon.attacks[0].shot_type = Some(s(ShotType::AoE));
+    let unknown = sweeper(100.0, None, 2.5, &[]);
+    for res in [&slam, &unknown] {
+        let r = sim_with(res, &build(), &room(3, 4.5), &foe);
+        assert!(r.enemies_per_swing.is_none());
+        assert!(!r.rules.used.contains(&"melee.follow_through"));
+    }
 }

@@ -12,7 +12,7 @@ import { when } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
-const FIELDS: { key: string; label: string; unit?: "share" | "s" | "/s" | "bool" }[] = [
+const FIELDS: { key: string; label: string; unit?: "share" | "s" | "/s" | "bool" | "°" }[] = [
   { key: "accuracy", label: "Shots that hit (≤ 15 m)", unit: "share" },
   { key: "headshot_rate", label: "Hits on the head", unit: "share" },
   { key: "retarget_delay", label: "Kill to next first shot", unit: "s" },
@@ -25,11 +25,12 @@ const FIELDS: { key: string; label: string; unit?: "share" | "s" | "/s" | "bool"
   { key: "growth_hit_rate", label: "Shots that hit a crystal growth", unit: "share" },
   { key: "incoming_hit_rate", label: "Enemy shots that hit you", unit: "share" },
   { key: "enemy_fire_share", label: "Time each enemy fires at you", unit: "share" },
+  { key: "melee_arc", label: "Melee swing arc", unit: "°" },
 ];
 const PRESETS = ["casual", "good", "perfect"] as const;
 
 const show = (v: Json, unit?: string) =>
-  typeof v === "boolean" ? (v ? "yes" : "no") : unit === "share" ? `${Math.round(v * 1000) / 10}%` : `${v}${unit === "s" ? " s" : unit === "/s" ? "/s" : ""}`;
+  typeof v === "boolean" ? (v ? "yes" : "no") : unit === "share" ? `${Math.round(v * 1000) / 10}%` : `${v}${unit === "s" ? " s" : unit === "/s" ? "/s" : unit === "°" ? "°" : ""}`;
 
 export function Settings() {
   const d = usePoll(api.settings, 0);
@@ -161,7 +162,7 @@ function RealismCard({ v, save }: { v: Json; save: Save }) {
                           setOver({ ...over, [f.key]: ok ? (f.unit === "share" ? n / 100 : n) : e.target.value });
                         }}
                       />
-                      <span className="w-6 text-[12px] text-faint">{f.unit === "share" ? "%" : f.unit === "s" ? "s" : "/s"}</span>
+                      <span className="w-6 text-[12px] text-faint">{f.unit === "share" ? "%" : f.unit === "s" ? "s" : f.unit === "°" ? "°" : "/s"}</span>
                       {changed && (
                         <button
                           className="cursor-pointer text-[11px] text-faint hover:text-foreground"

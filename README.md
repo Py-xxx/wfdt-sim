@@ -125,7 +125,17 @@ from every weapon, an arch-gun in `"loadout": {"archgun": ...}` included (Primar
 Secondary Dexterity give +7.5 s each). "On Melee Kill" arcanes on guns gain stacks from
 melee kills and lose one stack at a time; "+45% Fire Rate for Secondary Weapons" on the
 melee reaches the secondary. Reports show damage, kills, shots and time held per weapon,
-swaps, and the combo's peak and average multiplier. A loadout search tries the best
+swaps, and the combo's peak and average multiplier (the app's Results screen has a
+Loadout section for them).
+
+A melee light attack sweeps: every enemy within Range + Sweep Radius in an arc in front
+of the player is hit, the n-th one taking Follow Through^(n-1) of the damage (wiki
+Melee). Range mods such as Primed Reach add metres. The arc is a realism setting,
+`melee_arc` (180° by default, Assumed until a Simulacrum count settles it), e.g.
+`--player '{"preset": "good", "melee_arc": 360}'`. Slams and other AoE attacks don't
+use Follow Through. Reports give enemies per swing.
+
+A loadout search tries the best
 weapon builds with each companion and Warframe, and also without the companion:
 
 ```sh

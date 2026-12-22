@@ -441,6 +441,17 @@ fn sim_weapon(
     };
     let slot = slot_name(weapon);
     let melee = slot == "melee";
+    // Range mods add flat metres (`melee.range_mods`).
+    let reach_bonus: f64 = if melee {
+        mods.iter()
+            .flat_map(|m| &m.stats)
+            .filter(|st| st.stat == wf_core::Stat::Range && st.condition.is_none())
+            .map(|st| st.value)
+            .sum()
+    } else {
+        0.0
+    };
+    let base_reach = extra_num(weapon, &["export.range", "wiki.MeleeRange"]).unwrap_or(2.5);
     fight::SimWeapon {
         role: role.to_string(),
         slot: slot.to_string(),
@@ -453,7 +464,14 @@ fn sim_weapon(
         peacemaker: wf_engine::exalted::scaling(weapon) == wf_engine::exalted::StrengthScaling::Peacemaker,
         aiming_mods: Vec::new(),
         carried: role == "archgun",
-        reach: if melee { extra_num(weapon, &["export.range", "wiki.MeleeRange"]).unwrap_or(2.5) } else { 0.0 },
+        reach: if melee { (base_reach + reach_bonus).max(0.0) } else { 0.0 },
+        reach_bonus,
+        follow_through: if melee {
+            extra_num(weapon, &["wiki.FollowThrough", "export.followThrough"]).filter(|v| *v > 0.0)
+        } else {
+            None
+        },
+        sweep_radius: extra_num(weapon, &["wiki.SweepRadius"]).unwrap_or(0.25),
         combo_base: extra_num(weapon, &["export.comboDuration", "wiki.ComboDur"]).unwrap_or(5.0),
     }
 }

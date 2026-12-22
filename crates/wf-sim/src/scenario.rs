@@ -144,6 +144,14 @@ pub struct Realism {
     /// sight, cover, AI pauses (`enemy.fire_share`).
     #[serde(default = "default_fire_share")]
     pub enemy_fire_share: f64,
+    /// Width in degrees of the arc in front of the player a melee swing
+    /// sweeps (`melee.sweep_arc`); 360 hits all around.
+    #[serde(default = "default_melee_arc")]
+    pub melee_arc: f64,
+}
+
+fn default_melee_arc() -> f64 {
+    180.0
 }
 
 fn default_incoming() -> f64 {
@@ -178,6 +186,7 @@ impl Realism {
                 growth_hit_rate: 0.5,
                 incoming_hit_rate: 0.5,
                 enemy_fire_share: 0.6,
+                melee_arc: 180.0,
             },
             Preset::Good => Realism {
                 accuracy: 0.8,
@@ -192,6 +201,7 @@ impl Realism {
                 growth_hit_rate: 0.8,
                 incoming_hit_rate: 0.3,
                 enemy_fire_share: 0.4,
+                melee_arc: 180.0,
             },
             Preset::Perfect => Realism {
                 accuracy: 1.0,
@@ -206,6 +216,7 @@ impl Realism {
                 growth_hit_rate: 1.0,
                 incoming_hit_rate: 0.15,
                 enemy_fire_share: 0.25,
+                melee_arc: 180.0,
             },
         }
     }

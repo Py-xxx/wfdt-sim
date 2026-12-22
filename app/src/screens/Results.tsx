@@ -167,6 +167,7 @@ function Report({ v }: { v: Json }) {
           <Distributions histograms={r.histograms ?? {}} />
         </div>
         {s && <Survival s={s} />}
+        {(r.weapons || r.combo || r.enemies_per_swing) && <Loadout r={r} build={v.input?.build} />}
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           <DamageSources sources={r.damage_by_source ?? {}} total={r.total_damage?.median ?? 0} />
           <Uptimes uptime={r.buff_uptime ?? {}} stacks={r.buff_stacks ?? {}} />
@@ -313,6 +314,75 @@ function Survival({ s }: { s: Json }) {
 }
 
 const range = (s: Spread) => `${num(s.p10)} – ${num(s.p90)}`;
+
+const ROLE_ORDER = ["main", "primary", "secondary", "melee"];
+
+/** Per-weapon shares of a loadout fight, the melee combo and the sweep. */
+function Loadout({ r, build }: { r: Json; build?: Json }) {
+  const by = Object.entries(r.weapons?.by_weapon ?? {}) as [string, Json][];
+  by.sort((a, b) => ROLE_ORDER.indexOf(a[0]) - ROLE_ORDER.indexOf(b[0]));
+  const name = (role: string) => (role === "main" ? r.weapon : build?.loadout?.[role]?.weapon) ?? role;
+  const c = r.combo;
+  const eps = r.enemies_per_swing;
+  return (
+    <Section title={by.length > 0 ? "Loadout · who did the work" : "Melee"}>
+      {by.length > 0 && (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Weapon</TableHead>
+              <TableHead>Share of damage</TableHead>
+              <TableHead className="text-right">Damage</TableHead>
+              <TableHead className="text-right">Kills</TableHead>
+              <TableHead className="text-right">Shots</TableHead>
+              <TableHead className="text-right">Held</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {by.map(([role, w]) => (
+              <TableRow key={role}>
+                <TableCell>
+                  {name(role)}
+                  <span className="ml-1 text-[11px] text-muted-foreground">{role}</span>
+                </TableCell>
+                <TableCell className="w-56">
+                  <div className="flex items-center gap-2">
+                    <Bar value={w.share.median} />
+                    <span className="num w-10 text-right text-[12px]">{pct(w.share.median)}</span>
+                  </div>
+                </TableCell>
+                <TableCell className="text-right">
+                  <SpreadText s={w.damage} />
+                </TableCell>
+                <TableCell className="num text-right">{num(w.kills.median)}</TableCell>
+                <TableCell className="num text-right">{num(w.shots.median)}</TableCell>
+                <TableCell className="num text-right">{pct(w.held.median)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      <div className="mt-3 grid grid-cols-2 gap-2 xl:grid-cols-4">
+        {r.weapons && <Stat label="Swaps" value={num(r.weapons.swaps.median)} sub={range(r.weapons.swaps)} />}
+        {c && <Stat label="Combo peak" value={num(c.peak.median)} sub={range(c.peak)} />}
+        {c && (
+          <Stat
+            label="Combo multiplier"
+            value={`×${num(c.multiplier_avg.median)}`}
+            sub="averaged over the fight"
+          />
+        )}
+        {eps && (
+          <Stat
+            label="Enemies per swing"
+            value={num(eps.median)}
+            sub={`${range(eps)} · arc ${r.realism?.melee_arc ?? 180}°`}
+          />
+        )}
+      </div>
+    </Section>
+  );
+}
 
 function DamageSources({ sources, total }: { sources: Record<string, Spread>; total: number }) {
   const rows = Object.entries(sources).sort((a, b) => b[1].median - a[1].median);

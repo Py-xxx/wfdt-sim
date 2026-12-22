@@ -169,8 +169,16 @@ pub struct SimWeapon {
     pub aiming_mods: Vec<String>,
     /// Carried for its passive effects only (an arch-gun): never held.
     pub carried: bool,
-    /// Melee range in metres (the export's), 0 for guns.
+    /// Melee range in metres (the export's plus Range mods), 0 for guns
+    /// (`melee.range_mods`).
     pub reach: f64,
+    /// Metres of `reach` that come from Range mods.
+    pub reach_bonus: f64,
+    /// Melee: share of damage each further enemy in one strike takes
+    /// (`melee.follow_through`); `None` strikes one enemy.
+    pub follow_through: Option<f64>,
+    /// Melee: half-width of the strike's hitbox (`melee.hitbox`).
+    pub sweep_radius: f64,
     /// Melee: base combo duration (5 s, or the weapon's own).
     pub combo_base: f64,
 }
@@ -305,6 +313,9 @@ pub struct RunResult {
     /// Melee combo: highest count, and the multiplier averaged over time.
     pub combo_peak: u32,
     pub combo_multiplier_avg: f64,
+    /// Melee light-attack strikes that connected, and the enemies they hit.
+    pub swings: u32,
+    pub swing_hits: u32,
     pub trace: Vec<TraceLine>,
     #[serde(skip)]
     pub rules: Vec<&'static str>,
@@ -398,6 +409,9 @@ struct Landing {
     unit: usize,
     part: Part,
     falloff: f64,
+    /// Share of the hit's damage this unit takes: Follow Through for the
+    /// second and later enemies of one melee strike, else 1.
+    share: f64,
 }
 
 struct Ev {
@@ -1640,10 +1654,27 @@ impl<'a> Run<'a> {
 
     /// One attack hitting one unit: pellets, crits, damage, procs.
     fn hit(&mut self, u: usize, p: &Profile, k: f64, part: Part, source: &str, main: bool) -> HitOutcome {
+        self.hit_share(u, p, k, 1.0, part, source, main)
+    }
+
+    /// `hit`, with the unit taking `share` of the damage (melee Follow
+    /// Through), on top of falloff.
+    #[allow(clippy::too_many_arguments)]
+    fn hit_share(
+        &mut self,
+        u: usize,
+        p: &Profile,
+        k: f64,
+        share: f64,
+        part: Part,
+        source: &str,
+        main: bool,
+    ) -> HitOutcome {
         let mut outcome = HitOutcome::default();
         self.rules.add("multishot.distribution");
         // Falloff does not reduce the Condition Overload part of an Adding hit.
         let k = if k < 1.0 { p.falloff_exempt + (1.0 - p.falloff_exempt) * k } else { k };
+        let k = k * share;
         self.rules.add("status.over_100");
         let n = self.rng.count(p.multishot);
         self.out.pellets += u64::from(n);
@@ -1701,7 +1732,7 @@ impl<'a> Run<'a> {
             let p = self.profile(l.attack, l.unit, l.part);
             let main = l.attack == self.current_attack();
             let source = if main { "direct".to_string() } else { p.attack_name.clone() };
-            let outcome = self.hit(l.unit, &p, l.falloff, l.part, &source, main);
+            let outcome = self.hit_share(l.unit, &p, l.falloff, l.share, l.part, &source, main);
             self.after_hit(&outcome);
             if main {
                 self.burst_on_hit(l.unit);
@@ -2220,7 +2251,7 @@ impl<'a> Run<'a> {
         } else {
             Part::Body
         };
-        let mut targets = vec![(tgt, part, d)];
+        let mut targets = vec![(tgt, part, d, 1.0)];
         // Punch through: bodies on the line behind the target.
         let pierce = (tm.punch_through / PUNCH_PER_BODY + 1e-9).floor() as usize;
         if pierce > 0 && d > 0.0 {
@@ -2240,30 +2271,103 @@ impl<'a> Run<'a> {
                 .collect();
             behind.sort_by(|a, b| a.1.total_cmp(&b.1));
             for (v, along) in behind.into_iter().take(pierce) {
-                targets.push((v, Part::Body, along));
+                targets.push((v, Part::Body, along, 1.0));
             }
+        }
+        // Melee light attacks sweep an arc in front of the player.
+        if let Some(ft) = self.sweep_follow_through(attack) {
+            let swept = self.sweep(tgt, tp, d, &targets);
+            let n0 = targets.len();
+            for (i, (v, dd)) in swept.into_iter().enumerate() {
+                targets.push((v, Part::Body, dd, ft.powi((n0 + i) as i32)));
+            }
+            if targets.len() > 1 {
+                self.rules.add("melee.follow_through");
+                self.rules.add("melee.hit_order");
+            }
+            self.out.swings += 1;
+            self.out.swing_hits += targets.len() as u32;
         }
         // Whipclaw's explosion reaches everyone near its target.
         if let Some((_, r)) = self.weapon_cast().filter(|(_, r)| *r > 0.0) {
             for v in self.alive_units() {
                 let q = self.pos(v);
                 if v != tgt && dist(q, tp) <= r + HIT_RADIUS {
-                    targets.push((v, Part::Body, dist(q, (0.0, 0.0))));
+                    targets.push((v, Part::Body, dist(q, (0.0, 0.0)), 1.0));
                 }
             }
         }
         let name = self.s.templates[self.units[tgt].template].scaled.name.clone();
         self.trace(|| format!("fire at {name} ({d:.1} m)"));
-        for (u, part, dd) in targets {
+        for (u, part, dd, share) in targets {
             let k = falloff_factor(&tm.falloff, dd);
             if k < 1.0 {
                 self.rules.add("aoe.falloff");
             }
             let travel = tm.projectile_speed.filter(|v| *v > 0.0).map(|v| dd / v).unwrap_or(0.0);
             let weapon = self.wi;
-            self.push(t_fire + travel, EvKind::Land(Landing { weapon, attack, unit: u, part, falloff: k }));
+            self.push(t_fire + travel, EvKind::Land(Landing { weapon, attack, unit: u, part, falloff: k, share }));
         }
         self.t = saved;
+    }
+
+    /// Follow Through when this attack is a melee strike that sweeps
+    /// (`melee.follow_through`): melee, not AoE or projectiles, not a cast.
+    fn sweep_follow_through(&self, attack: usize) -> Option<f64> {
+        let w = self.w();
+        if !w.melee() || self.weapon_cast().is_some() {
+            return None;
+        }
+        let shot = w.weapon.attacks.get(attack)?.shot_type.as_ref().map(|s| &s.value);
+        if !matches!(shot, None | Some(ShotType::HitScan)) {
+            return None;
+        }
+        w.follow_through
+    }
+
+    /// Other enemies one melee strike at `tgt` reaches, nearest first, with
+    /// their distance from the player (`melee.hitbox`, `melee.sweep_arc`):
+    /// the player stands at Range from the target (or where it is, if
+    /// closer) and sweeps Range + Sweep Radius through `melee_arc` degrees
+    /// centred on the target.
+    fn sweep(&mut self, tgt: usize, tp: (f64, f64), d: f64, taken: &[(usize, Part, f64, f64)]) -> Vec<(usize, f64)> {
+        let w = self.w();
+        let reach = w.reach;
+        let radius = reach + w.sweep_radius + HIT_RADIUS;
+        let half = (self.s.realism.melee_arc.clamp(0.0, 360.0) / 2.0).to_radians();
+        self.rules.add("melee.hitbox");
+        self.rules.add("melee.sweep_arc");
+        self.rules.add("sim.hit_radius");
+        if w.reach_bonus != 0.0 {
+            self.rules.add("melee.range_mods");
+        }
+        let (dir, stand) = if d > 1e-9 {
+            let dir = (tp.0 / d, tp.1 / d);
+            let back = (d - reach).max(0.0);
+            (dir, (dir.0 * back, dir.1 * back))
+        } else {
+            ((1.0, 0.0), (0.0, 0.0))
+        };
+        let mut hit: Vec<(usize, f64, f64)> = self
+            .alive_units()
+            .into_iter()
+            .filter(|&v| v != tgt && !taken.iter().any(|x| x.0 == v))
+            .filter_map(|v| {
+                let q = self.pos(v);
+                let rel = (q.0 - stand.0, q.1 - stand.1);
+                let r = dist(rel, (0.0, 0.0));
+                if r > radius {
+                    return None;
+                }
+                // Inside the arc, or touching it within the hit radius.
+                let along = rel.0 * dir.0 + rel.1 * dir.1;
+                let angle = if r > 1e-9 { (along / r).clamp(-1.0, 1.0).acos() } else { 0.0 };
+                let edge = if r > 1e-9 { (HIT_RADIUS / r).min(1.0).asin() } else { std::f64::consts::PI };
+                (angle <= half + edge).then_some((v, r, dist(q, (0.0, 0.0))))
+            })
+            .collect();
+        hit.sort_by(|a, b| a.1.total_cmp(&b.1));
+        hit.into_iter().map(|(v, _, dd)| (v, dd)).collect()
     }
 
     // ------------------------------------------------------------ waves

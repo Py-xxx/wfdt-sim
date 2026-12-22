@@ -127,6 +127,7 @@ const SHATTER_SHIELD: &str = "https://wiki.warframe.com/w/Shatter_Shield?oldid=2
 const IRON_SKIN: &str = "https://wiki.warframe.com/w/Iron_Skin?oldid=2831400";
 const ENEMIES: &str = "https://wiki.warframe.com/w/Module:Enemies/data?oldid=2830875";
 const MELEE_COMBO: &str = "https://wiki.warframe.com/w/Melee_Combo?oldid=2834845";
+const MELEE: &str = "https://wiki.warframe.com/w/Melee?oldid=2836826";
 const HOLSTER: &str = "https://wiki.warframe.com/w/Holster?oldid=2797787";
 const PRIMARY_DEXTERITY: &str = "https://wiki.warframe.com/w/Primary_Dexterity?oldid=2821994";
 const VIGOROUS_SWAP: &str = "https://wiki.warframe.com/w/Vigorous_Swap?oldid=2792672";
@@ -684,8 +685,20 @@ pub static RULES: &[Rule] = &[
         "Each weapon keeps its own magazine, reserve and charges; a holstered weapon does not reload.",
         "Holstered-reload mods (Tactical Reload, the Synth set) and weapons that reload holstered are not modelled."),
     rule!("melee.reach", Assumed, NONE,
-        "Melee reaches an enemy within its range (the export's range); in a loadout the player closes in on one up to the rotation's distance at 10 m/s first.",
+        "Melee reaches an enemy within its range (the export's range plus Range mods); in a loadout the player closes in on one up to the rotation's distance at 10 m/s first.",
         "The fight does not move the player; 10 m/s stands for a slide or bullet jump."),
+    rule!("melee.hitbox", WikiStated, MELEE,
+        "A melee strike's hitbox is obround: as long as the weapon's Range and as wide as its Sweep Radius (0.25 m on most weapons)."),
+    rule!("melee.range_mods", WikiStated, MELEE,
+        "Range mods (Reach, Primed Reach, Spring-Loaded Blade) add flat metres to a melee weapon's Range."),
+    rule!("melee.follow_through", WikiStated, MELEE,
+        "In one melee strike the n-th enemy hit takes Follow Through^(n - 1) of the damage; (heavy) slams and attacks that deal AoE or shoot projectiles are not affected."),
+    rule!("melee.sweep_arc", Assumed, MELEE,
+        "A light attack sweeps its hitbox through an arc in front of the player (realism melee_arc, 180 degrees by default) and hits every enemy within Range + Sweep Radius inside it; the player stands at Range from the target.",
+        "Stance animations differ (stabs, spins, lunges) and are not in the data; a Simulacrum count of enemies hit per swing settles it."),
+    rule!("melee.hit_order", Assumed, NONE,
+        "Enemies in one strike are hit nearest first, which sets their Follow Through order.",
+        "The real order follows the swing's direction."),
     rule!("melee.combo", WikiStated, MELEE_COMBO,
         "The melee combo counts melee hits; each refreshes its timer (5 s base, the weapon's own where it has one, plus Combo Duration bonuses, at least 0.1 s) and it resets to 0 when the timer runs out, holstered or not. Its multiplier is 1x below 20 hits, then +1x per 20 hits up to 12x at 220."),
     rule!("melee.combo_points", Assumed, NONE,

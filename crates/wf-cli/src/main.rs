@@ -1021,6 +1021,9 @@ fn print_sim(r: &SimReport) {
         println!("combo peak        {}", spread(&c.peak));
         println!("combo mult avg    {}", spread(&c.multiplier_avg));
     }
+    if let Some(e) = &r.enemies_per_swing {
+        println!("enemies per swing {}", spread(e));
+    }
     let casts = r.frame.as_ref().map(|f| f.casts.clone()).unwrap_or_default();
     for (k, v) in &r.buff_uptime {
         println!("uptime {:<10} {}", k, spread(v));
