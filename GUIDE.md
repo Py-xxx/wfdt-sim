@@ -49,49 +49,50 @@ cd MaximumPenetration
 
 `core.autocrlf=false` keeps the test fixtures byte-for-byte as they are on the Mac.
 
-## 3. Build
+## 3. Build, import the data and install: `build.cmd`
+
+Double-click **`build.cmd`** in the repo folder (or run `.\build.cmd` in a terminal). It:
+
+1. Stops if Dummy Thicc or a Claude session using its tools is running (their `.exe`
+   files are locked while they run).
+2. Asks **"Pull the latest code first?"** On a fresh clone, answer `n`.
+3. Installs the app's npm packages and builds `thicc.exe` and `thicc-mcp.exe`.
+4. If there's no database yet, asks to **import the game data** (`thicc sync --wiki`).
+   Say `y`: it needs internet and takes a few minutes.
+5. Deletes the old installer and builds a new one in
+   `target\release\bundle\nsis\Dummy Thicc_0.1.0_x64-setup.exe`.
+6. Asks **"Install it now?"** This installs over any existing Dummy Thicc (for your user,
+   in `%LOCALAPPDATA%\Dummy Thicc`, with a Start menu entry).
+7. Asks **"Start it now?"**
+
+The first run takes 10–20 minutes and about 5 GB in `target\`; later runs take a minute
+or two. The installed app finds the database in this folder (`data\wfsim.db`) on its own,
+so keep the repo where it is.
+
+Check the data afterwards:
 
 ```powershell
-cd C:\dev\MaximumPenetration
-cargo build --release
-```
-
-The first build takes 5–15 minutes and needs about 5 GB in `target\`. You get
-`target\release\thicc.exe` and `target\release\thicc-mcp.exe`.
-
-## 4. Import the game data
-
-The database (`data\wfsim.db`) isn't in git: you build it from the game's Public Export and
-the wiki. It needs internet and takes a few minutes:
-
-```powershell
-.\target\release\thicc.exe sync --wiki
 .\target\release\thicc.exe status
 ```
 
-`status` should show about 926 weapons, 1909 mods, 128 Warframes and 1086 enemies. (A fresh
-sync on the Mac gave exactly the same counts as the database built up there.) You start
-with no saved builds, tests or measured values: they build up as you use it.
+It should show about 926 weapons, 1909 mods, 128 Warframes and 1086 enemies. (A fresh sync
+on the Mac gave exactly the same counts as the database built up there.) You start with no
+saved builds, tests or measured values: they build up as you use it.
 
-## 5. Build the desktop app
+<details><summary>Doing it by hand instead</summary>
 
 ```powershell
-cd C:\dev\MaximumPenetration\app
-npm install
-npx tauri build --no-bundle
+cargo build --release -p wf-cli -p wf-mcp
+.\target\release\thicc.exe sync --wiki
+cd app; npm ci; npx tauri build --bundles nsis; cd ..
 ```
 
-This makes `C:\dev\MaximumPenetration\target\release\dummythicc-app.exe`. Right-click it and
-choose **Pin to Start** or **Send to → Desktop (create shortcut)**. Run it from there: it
-finds `data\wfsim.db` by looking upward from its own folder.
+`npx tauri build --no-bundle` skips the installer and leaves the app as
+`target\release\dummythicc-app.exe`. `npx tauri dev` opens a development window that
+reloads as the code changes.
+</details>
 
-Other options:
-- `npx tauri dev` opens a development window that reloads as code changes.
-- `npx tauri build` (without `--no-bundle`) makes an `.msi` installer in
-  `target\release\bundle\msi\`. If you install it to Program Files, set the database path
-  (see Troubleshooting), since it can't look upward from there.
-
-## 6. Connect Claude (the main way to use it)
+## 4. Connect Claude (the main way to use it)
 
 Install **Claude Code** (the desktop app's Code tab, or the CLI) on the PC. Then create
 `C:\dev\MaximumPenetration\.mcp.json` (gitignored), using forward slashes:
@@ -120,28 +121,29 @@ Open a Claude Code session in `C:\dev\MaximumPenetration` and approve the `dummy
 server when asked. Check it with: *"Run data_status on dummy-thicc, and tell me where the
 project stands."*
 
-## 7. Updating later
+## 5. Updating later
+
+After you push changes (or Claude does), run **`build.cmd`** again and answer `y` to
+"Pull the latest code first?". It rebuilds everything and offers to install and start the
+new version. Local edits are set aside and put back during the pull, never discarded.
+
+When a new game patch is out, import it (this also reads new patch notes and flags the
+rules they touch):
 
 ```powershell
-cd C:\dev\MaximumPenetration
-git pull
-cargo build --release
-cd app; npm install; npx tauri build --no-bundle; cd ..
-.\target\release\thicc.exe sync          # new game patch? imports it, reads new patch notes
+.\target\release\thicc.exe sync
 ```
-
-Close the app and Claude sessions before rebuilding: Windows won't overwrite an `.exe` that
-is running.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
 | `link.exe not found` / `MSVC` errors | Build Tools are missing the "Desktop development with C++" workload (step 1.2). |
-| Build fails with "Access is denied" on an `.exe` | The app or `thicc-mcp` is still running; close it (Task Manager if needed). |
-| App opens but shows no data | Run `thicc.exe sync --wiki` (step 4). Or it found a different database: Set the path: `setx WFSIM_DB C:\dev\MaximumPenetration\data\wfsim.db`, then reopen the app. |
+| Build fails with "Access is denied" on an `.exe` | The app or `thicc-mcp` is still running; close it and any Claude session using it (Task Manager if needed). `build.cmd` checks this first. |
+| App opens but shows no data | Run `thicc.exe sync --wiki` (step 3). Or it found a different database; set the path: `setx WFSIM_DB C:\dev\MaximumPenetration\data\wfsim.db`, then reopen the app. |
 | App window is blank | Install WebView2 (step 1.5). |
 | Claude doesn't list the tools | Check the paths in `.mcp.json` (forward slashes), that `thicc-mcp.exe` exists, then restart the session. |
+| Windows SmartScreen warns about the installer | It's unsigned because you built it yourself: **More info → Run anyway**. |
 | Antivirus quarantines a fresh `.exe` | Add an exclusion for `C:\dev\MaximumPenetration\target`. |
 | "database is locked" | Two programs writing at once; it retries, but close any extra `thicc` commands. |
 

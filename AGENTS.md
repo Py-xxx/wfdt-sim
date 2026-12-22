@@ -73,7 +73,10 @@ cd app && npx tsc --noEmit                  # app type check
 cd app/src-tauri && cargo clippy --all-targets
 ```
 
-Run all of these before handing work over. `rustfmt.toml` sets max_width 120.
+Run all of these before handing work over. On Windows the user builds and installs with
+`build.cmd` (`scripts/build.mjs`): optional pull, npm ci, thicc + thicc-mcp, a first-run
+`sync --wiki`, the NSIS installer (the old one deleted first), then optional install and start.
+Keep it working when the build changes. `rustfmt.toml` sets max_width 120.
 - macOS has no `timeout`; wrap anything that might hang as
   `perl -e 'alarm 300; exec @ARGV' cargo test ...`.
 - Windows: build with the MSVC toolchain. Close the app and `thicc-mcp` before rebuilding,
