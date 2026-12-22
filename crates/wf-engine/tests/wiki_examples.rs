@@ -491,8 +491,14 @@ fn blast_stack() {
 #[test]
 fn toxic_lash_extra_hit() {
     let w = W::new(&[(Impact, 100.0)]);
-    let build =
-        Build { buffs: vec![buff("Toxic Lash", BuffKind::ExtraHit { damage_type: Toxin }, 0.3)], ..Default::default() };
+    let build = Build {
+        buffs: vec![buff(
+            "Toxic Lash",
+            BuffKind::ExtraHit { damage_type: Toxin, only: None, forced_proc: false, infected_twice: false },
+            0.3,
+        )],
+        ..Default::default()
+    };
     let r = run(&w, &[m("Infected Clip", &["+90% Toxin"])], &build, &Target::default());
     let e = &r.tiers[0].extra_hits[0];
     exact(e.raw, 190.625 * 0.3);
@@ -504,7 +510,11 @@ fn toxic_lash_extra_hit() {
 fn extra_hit_faction_twice() {
     let w = W::new(&[(Impact, 100.0)]);
     let build = Build {
-        buffs: vec![buff("Xata's Whisper", BuffKind::ExtraHit { damage_type: Void }, 0.26)],
+        buffs: vec![buff(
+            "Xata's Whisper",
+            BuffKind::ExtraHit { damage_type: Void, only: None, forced_proc: false, infected_twice: false },
+            0.26,
+        )],
         ..Default::default()
     };
     let r = run(&w, &[m("Bane of Corpus", &["x1.3 Damage to Corpus"])], &build, &faction("Corpus"));

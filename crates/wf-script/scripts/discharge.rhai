@@ -1,6 +1,8 @@
 // Discharge (Volt). Stuns everyone within range; stunned enemies arc
 // Electricity at each other every 0.5 s while stunned (Discharge@2821598).
 fn on_cast(a) {
+    a.cast_time(1.0);
+    a.rule("frame.cast_times");
     a.rule("ability.discharge");
     a.rule("ability.disarm");
     let r = a.value("electric pulse range");

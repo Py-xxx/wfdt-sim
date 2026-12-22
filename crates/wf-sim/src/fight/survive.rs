@@ -41,7 +41,10 @@ impl<'a> Run<'a> {
             st.dr = (st.dr - d.decay * (t - st.dr_t)).max(d.floor);
         }
         st.dr_t = t;
-        d.reduction(st.dr, st.charges)
+        let (dr, charges) = (st.dr, st.charges);
+        // Immolation: from its no-heat to its full-heat value (`ability.immolation`).
+        let dr = if d.heat_reduction > 0.0 { self.heat_reduction(i, d.damage_reduction, d.heat_reduction) } else { dr };
+        d.reduction(dr, charges)
     }
 
     fn bonus(&self, pick: impl Fn(&Defense) -> f64) -> f64 {

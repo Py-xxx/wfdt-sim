@@ -49,7 +49,7 @@ impl<'a> Run<'a> {
         &s.frame.as_ref().expect("casts come from the frame").resolved.outcomes[i]
     }
 
-    fn infect_spec(&self, i: usize) -> Option<&'a Infect> {
+    pub(super) fn infect_spec(&self, i: usize) -> Option<&'a Infect> {
         self.outcome(i).enemy.iter().find_map(|e| match e {
             EnemyEffect::Infect(x) => Some(x),
             _ => None,
@@ -99,11 +99,29 @@ impl<'a> Run<'a> {
             .filter(|(_, d)| *d <= x.range + HIT_RADIUS)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(u, _)| u);
+        // On a live outbreak the recast goes on the nearest uninfected enemy
+        // and costs the damage its reset decay (`ability.spores_recast`).
+        let st = &self.fs.infect[i];
+        let live = st.generation > 0
+            && st.empty_since.is_none()
+            && self.alive_units().into_iter().any(|v| self.units[v].spores > 0 && self.units[v].spore_cast == i);
+        let host = if live {
+            self.alive_units()
+                .into_iter()
+                .filter(|&v| self.units[v].spores == 0)
+                .map(|v| (v, dist(self.pos(v), (0.0, 0.0))))
+                .filter(|(_, d)| *d <= x.range + HIT_RADIUS)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(v, _)| v)
+                .or(host)
+        } else {
+            host
+        };
         let Some(u) = host else {
             self.end_cast(i);
             return;
         };
-        let dps = self.infect_dps(i);
+        let dps = if live { (self.infect_dps(i) * (1.0 - x.reset_decay)).max(x.dps) } else { self.infect_dps(i) };
         let st = &mut self.fs.infect[i];
         st.dps = dps;
         st.empty_since = None;
@@ -148,9 +166,12 @@ impl<'a> Run<'a> {
             self.check_death(u, None);
         }
         let grow = x.growth * f64::from((hosts.len() as u32).min(x.growth_cap.max(1)));
+        self.stat_max("spores_infected_peak", hosts.len() as f64);
         let st = &mut self.fs.infect[i];
         st.dps = (st.dps + grow).min(SPORE_DPS_CAP);
-        if st.empty_since.is_none() {
+        let (dps, live) = (st.dps, st.empty_since.is_none());
+        self.stat_max("spores_dps_peak", dps);
+        if live {
             self.push(self.t + 1.0, EvKind::Infect { cast: i, generation });
         }
     }
@@ -189,7 +210,9 @@ impl<'a> Run<'a> {
                 un.spores += 1;
             }
         }
+        self.stat_add("spores_bursts", 1.0);
         if n > 0 {
+            self.stat_add("spores_new_hosts", f64::from(n));
             let name = self.ability_name(i);
             self.event(&format!("{name} spreads"));
             self.trace(|| format!("{name} spreads to {n} new host(s)"));
@@ -228,6 +251,9 @@ impl<'a> Run<'a> {
         });
         if on {
             self.rules.add("ability.burst_spreads");
+            self.spread(u);
+        } else if self.spore_shot(u) {
+            self.stat_add("spores_shot_bursts", 1.0);
             self.spread(u);
         }
     }
@@ -273,6 +299,7 @@ impl<'a> Run<'a> {
                         break;
                     }
                     self.hit(l.unit, &p, l.falloff, l.part, &name, false);
+                    self.stat_add(if *summon { "summon_hits" } else { "hologram_hits" }, 1.0);
                 }
                 self.src = Src::Weapon;
             }
@@ -334,6 +361,7 @@ impl<'a> Run<'a> {
             if st.on && g.per_absorbed > 0.0 && t < st.start + g.collect {
                 st.gained += g.per_absorbed * raw;
                 self.rules.add("ability.grow_absorbed");
+                self.stat_add("covenant_absorbed", raw);
             }
         }
     }

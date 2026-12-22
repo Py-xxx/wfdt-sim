@@ -8,16 +8,14 @@ fn on_cast(a) {
     let r = a.value("grab radius");
     let dps = a.value("strength") / 3.0;
     a.mark(#{
-        seconds: s,
-        radius: r,
-        immobilize: true,
-        disarm: true,
-        vulnerability: 1.0,
+        seconds: s, radius: r, immobilize: true, disarm: true, vulnerability: 1.0,
+        weapon_cast_share: 0.5, weapon_cast_immune: true,
         pull: #{ to: a.value("dome radius"), speed: 10.0, on_player: true },
     });
+    a.rule("ability.whipclaw_marks");
     a.rule("ability.pull");
     for t in ["Impact", "Puncture", "Slash"] {
         a.pulse(#{ hit: #{ type: t, damage: dps }, every: 1.0, targets: 26, radius: r, seconds: s });
     }
-    a.note("Whipclaw should not get the vulnerability, but does here; grabbed enemies are pulled to the dome (within its radius of the player) at 10 m/s");
+    a.note("grabbed enemies are pulled to the dome (within its radius of the player) at 10 m/s");
 }

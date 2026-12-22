@@ -3,6 +3,7 @@
 // shields lost and per melee kill. Recasting keeps what they have
 // (Vex Armor@2821419).
 fn on_cast(a) {
+    a.one_handed();
     a.rule("ability.grow");
     let d = a.value("duration");
     a.grow(#{

@@ -4,6 +4,7 @@
 // Duration, neither below 5% (Spores@2821548).
 fn on_cast(a) {
     a.rule("ability.infection");
+    a.one_handed();
     let reset = 0.2 - 0.1 * (a.strength - 1.0);
     if reset < 0.05 { reset = 0.05; }
     if reset > 0.95 { reset = 0.95; }
@@ -24,5 +25,6 @@ fn on_cast(a) {
         decay: decay,
         decay_every: a.raw("damage decay interval"),
     });
-    a.note("recasting on a live outbreak (and its 20% cost to the damage) is not modelled: Spores is cast again once no enemy is infected");
+    a.rule("ability.spores_recast");
+    a.rule("ability.spore_shots");
 }

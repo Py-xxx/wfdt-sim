@@ -177,6 +177,19 @@ pub struct FrameReport {
     /// explosions, beams, pulses.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub enemy_events: BTreeMap<String, Spread>,
+    /// Per-run ability numbers, by plain name (see `RunResult::abilities`):
+    /// cast_seconds, cast_seconds_one_handed, energy_from_regen,
+    /// energy_from_orbs, spores_infected_peak, spores_bursts,
+    /// spores_new_hosts, spores_shot_bursts, spores_live_recasts,
+    /// spores_dps_peak, extra_hit_procs, covenant_absorbed, hologram_hits,
+    /// magnetize_stored, curse_shared_damage, whipclaw_ensnared_hits,
+    /// whipclaw_dome_hits, immolation_full_heat_at,
+    /// immolation_heat_drain_energy, inferno_energy, inferno_ring_spreads,
+    /// holstered_seconds, penance_shields_sacrificed... Times (`_at`) are
+    /// over the runs that reached them; everything else counts 0 for runs
+    /// without it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub abilities: BTreeMap<String, Spread>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -408,6 +421,20 @@ pub fn aggregate(
                     .map(|k| {
                         let sp =
                             Spread::of(runs.iter().map(|r| f64::from(r.ability_events.get(&k).copied().unwrap_or(0))));
+                        (k, sp)
+                    })
+                    .collect(),
+                abilities: runs
+                    .iter()
+                    .flat_map(|r| r.abilities.keys().cloned())
+                    .collect::<BTreeSet<String>>()
+                    .into_iter()
+                    .map(|k| {
+                        let sp = if k.ends_with("_at") {
+                            Spread::of(runs.iter().filter_map(|r| r.abilities.get(&k).copied()))
+                        } else {
+                            Spread::of(runs.iter().map(|r| r.abilities.get(&k).copied().unwrap_or(0.0)))
+                        };
                         (k, sp)
                     })
                     .collect(),

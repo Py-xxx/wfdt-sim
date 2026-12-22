@@ -141,6 +141,7 @@ fn player(enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved {
         efficiency: 1.0,
         casting_speed: 0.0,
         energy_max: 100.0,
+        energy_regen: 0.0,
         health: 100.0,
         shield: 100.0,
         armor: 100.0,
@@ -156,6 +157,7 @@ fn player(enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved {
         cost: 0.0,
         drain: None,
         cast_time: 0.0,
+        casting: Default::default(),
         effects: vec![],
         refreshable: false,
         exalted_weapon: None,
@@ -216,6 +218,10 @@ fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
         curse: 0.0,
         field: None,
         pull: None,
+        weapon_cast_multiplier: 0.0,
+        weapon_cast_share: 0.0,
+        weapon_cast_immune: false,
+        spread: 0.0,
     };
     m(&mut x);
     EnemyEffect::Mark(x)
@@ -374,6 +380,10 @@ fn pulls_bunch_enemies_for_area_damage() {
         status_chance: 0.0,
         infected_multiplier: 0.0,
         ramp: 0.0,
+        cone: 0.0,
+        heat_bonus: 0.0,
+        chain: 0.0,
+        around_marked: 0.0,
     };
     let pull = Pull { to: 3.0, speed: 10.0, reach: 0.0, on_player: true };
     let sc = scenario(6, 15.0, false, 10.0);

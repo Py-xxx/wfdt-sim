@@ -791,6 +791,7 @@ fn with_casts(w: &W, enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved
         base_shield: 0.0,
         base_armor: 0.0,
         battery: 0.75,
+        energy_regen: 0.0,
         sources: vec![],
     };
     let outcome = CastOutcome {
@@ -808,6 +809,7 @@ fn with_casts(w: &W, enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved
         defense,
         grows: vec![],
         weapon_attack: None,
+        casting: Default::default(),
         rules: vec![],
         notes: vec![],
     };
@@ -845,6 +847,10 @@ fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
         curse: 0.0,
         field: None,
         pull: None,
+        weapon_cast_multiplier: 0.0,
+        weapon_cast_share: 0.0,
+        weapon_cast_immune: false,
+        spread: 0.0,
     };
     m(&mut x);
     EnemyEffect::Mark(x)
@@ -932,6 +938,10 @@ fn pulses_stop_at_their_count() {
         status_chance: 0.0,
         infected_multiplier: 0.0,
         ramp: 0.0,
+        cone: 0.0,
+        heat_bonus: 0.0,
+        chain: 0.0,
+        around_marked: 0.0,
     };
     let rep = run_r(&with_cast(&w, vec![pulse]), &dummy(10.0), &[enemy("Dummy", 1e12, 0.0)], steady(true));
     assert_eq!(rep.damage_by_source["Test Ability"].median, 300.0);
@@ -1249,7 +1259,11 @@ fn spores_spread_from_the_first_host_only() {
 fn toxic_lash_hits_burst_spores() {
     let w = W::auto(1.0);
     let units = [enemy("Tank", 1e12, 0.0)];
-    let plain = run_r(&with_cast(&w, vec![spores(1.0)]), &room(3, 3.0), &units, steady(true));
+    // Shots that land on a spore are left out here (`ability.spore_shots` never).
+    let mut b = build();
+    b.assume.insert("ability.spore_shots".into(), "never".into());
+    let plain = simulate_resolved(&with_cast(&w, vec![spores(1.0)]), &b, &units, &room(3, 3.0), &opts(1, steady(true)))
+        .unwrap();
     assert_eq!(events(&plain, "Test Ability spreads"), 0.0);
     let lash = with_cast(&w, vec![spores(1.0), EnemyEffect::Burst { seconds: 1000.0 }]);
     let rep = run_r(&lash, &room(3, 3.0), &units, steady(true));
@@ -1271,6 +1285,10 @@ fn miasma_quadruples_on_spored_enemies() {
         status_chance: 0.0,
         infected_multiplier: 4.0,
         ramp: 0.0,
+        cone: 0.0,
+        heat_bonus: 0.0,
+        chain: 0.0,
+        around_marked: 0.0,
     };
     let r = with_cast(&w, vec![spores(1e-9), pulse]);
     let rep = run_r(&r, &dummy(10.0), &[enemy("Dummy", 1e12, 0.0)], steady(true));
@@ -1294,6 +1312,10 @@ fn prism_hits_ramp() {
         status_chance: 0.0,
         infected_multiplier: 0.0,
         ramp: 0.25,
+        cone: 0.0,
+        heat_bonus: 0.0,
+        chain: 0.0,
+        around_marked: 0.0,
     };
     // The fight ends before the cast does (no recast).
     let rep = run_r(&with_cast(&w, vec![pulse]), &dummy(2.2), &[enemy("Dummy", 1e12, 0.0)], steady(true));

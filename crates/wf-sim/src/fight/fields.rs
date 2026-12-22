@@ -34,20 +34,9 @@ impl<'a> Run<'a> {
             .filter(|&(_, d)| d <= m.radius + HIT_RADIUS)
             .collect();
         v.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(Ordering::Equal));
-        if m.cone > 0.0 && m.cone < 360.0 {
-            if let Some(&(first, _)) = v.first() {
-                let aim = self.pos(first);
-                let aim = aim.1.atan2(aim.0);
-                let half = (m.cone / 2.0).to_radians();
-                v.retain(|&(u, d)| {
-                    let p = self.pos(u);
-                    let mut diff = (p.1.atan2(p.0) - aim).abs();
-                    if diff > std::f64::consts::PI {
-                        diff = 2.0 * std::f64::consts::PI - diff;
-                    }
-                    // An enemy the player stands in counts whatever its angle.
-                    d <= HIT_RADIUS || diff <= half
-                });
+        if m.cone > 0.0 && m.cone < 360.0 && !v.is_empty() {
+            self.cone_filter(&mut v, m.cone);
+            if m.curse > 0.0 {
                 self.rules.add("ability.collective_curse");
             }
         }
@@ -101,7 +90,8 @@ impl<'a> Run<'a> {
                 let l = self.defend(v, &DamageType::True, dealt * share);
                 let before = self.src;
                 self.src = Src::Ability;
-                self.apply(v, &l, &name);
+                let d = self.apply(v, &l, &name);
+                self.stat_add("curse_shared_damage", d);
                 self.src = before;
                 self.check_death(v, None);
             }
@@ -152,6 +142,8 @@ impl<'a> Run<'a> {
             let Some((c, f)) = self.field_at(i) else { continue };
             if dist(p, c) <= f.radius + HIT_RADIUS {
                 self.fs.fields[i].pool += raw * f.absorb;
+                self.stat_add("magnetize_stored", raw * f.absorb);
+                self.rules.add("ability.magnetize_no_drain");
             }
         }
     }

@@ -1,6 +1,7 @@
 // Shock (Volt). An arc that hits a target and chains to more, each with a
 // sure Electricity proc (Shock@2821594).
 fn on_cast(a) {
+    a.one_handed();
     a.rule("ability.shock");
     a.pulse(#{
         hit: #{ type: "Electricity", damage: a.value("Electricity damage") },

@@ -127,6 +127,8 @@ pub enum Stat {
     Shield,
     Armor,
     Energy,
+    /// Energy per second (Energy Siphon's "Energy Regen/s").
+    EnergyRegen,
     AbilityStrength,
     AbilityDuration,
     AbilityRange,

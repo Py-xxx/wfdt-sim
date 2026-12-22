@@ -12,7 +12,8 @@ fn on_cast(a) {
         targets: 1000,
         radius: a.raw("Sentry: attack range"),
         seconds: 1000000,
+        status_chance: 0.1,
     });
-    a.note("the sentry's status chance is not stated on the wiki: no procs");
+    a.rule("ability.effigy_status");
     a.note("Chroma's -50% armor while Effigy is out, and the sentry's own health, are not modelled");
 }

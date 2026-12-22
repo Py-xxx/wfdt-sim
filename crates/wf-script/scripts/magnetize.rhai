@@ -3,6 +3,9 @@
 // damage that hits enemies inside and deals the stored total per second as
 // Magnetic; if the target dies, it explodes at the end (Magnetize@2821494).
 fn on_cast(a) {
+    a.cast_time(1.0);
+    a.rule("frame.cast_times");
+    a.one_handed();
     a.rule("ability.magnetize");
     a.mark(#{
         seconds: a.value("Targeted:"),

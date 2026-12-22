@@ -44,6 +44,9 @@ pub struct Profile {
     /// One pellet's damage after mods, before crits, faction and the
     /// target (what Magnetize stores a share of).
     pub raw_pellet: f64,
+    /// Per tier: the extra hits' forced procs (type, raw tick, ticks), as
+    /// Toxic Lash's Toxin (`extra_hit.forced_proc`).
+    pub extra_procs: Vec<Vec<(DamageType, f64, u32)>>,
 }
 
 impl Profile {
@@ -98,6 +101,16 @@ impl Profile {
             expected_pellet_health: r.expected.per_pellet.health,
             falloff_exempt: r.modded.condition_overload.falloff_exempt,
             raw_pellet: r.modded.total_per_pellet / (1.0 + r.modded.faction_bonus).max(1e-9),
+            extra_procs: r
+                .tiers
+                .iter()
+                .map(|t| {
+                    t.extra_hits
+                        .iter()
+                        .filter_map(|e| e.proc_tick.map(|(tick, n)| (e.damage_type.clone(), tick, n)))
+                        .collect()
+                })
+                .collect(),
         }
     }
 

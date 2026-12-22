@@ -334,6 +334,9 @@ pub struct RunResult {
     pub ability_events: BTreeMap<String, u32>,
     /// Seconds the player could not fire for lack of energy.
     pub energy_wait: f64,
+    /// Per-run ability numbers, by plain name (casting time, energy from
+    /// regeneration, spores, Covenant, holograms, Magnetize, heat...).
+    pub abilities: BTreeMap<String, f64>,
     pub energy_spent: f64,
     /// Damage per whole second of the fight.
     pub timeline: Vec<f64>,
@@ -788,10 +791,11 @@ pub struct Run<'a> {
     /// Enemy AI and the player's status effects (enemy realism).
     ai: AiState,
     pst: PlayerStatus,
+    ab: AbState,
 }
 
-/// (weapon, combo steps, active casts, marks, precepts, extra buffs).
-type BuildKey = (usize, u32, u64, u64, u64, u64);
+/// (weapon, combo steps, active casts, marks, precepts, extra buffs, a weapon hit).
+type BuildKey = (usize, u32, u64, u64, u64, u64, bool);
 
 /// What a companion hit's damage depends on.
 #[derive(Hash, PartialEq, Eq)]
@@ -813,6 +817,7 @@ const SPARK: &str = "spark";
 mod fields;
 mod powers;
 use fields::FieldState;
+mod realism;
 mod survive;
 // enemy realism
 pub mod enemy_ai;
@@ -820,6 +825,7 @@ mod movement;
 use enemy_ai::{AiEv, AiState, PlayerStatus};
 pub use enemy_ai::{Aim, RunIncoming};
 use powers::{GrowState, InfectState, Src};
+use realism::AbState;
 
 fn falloff_factor(f: &Option<Falloff>, d: f64) -> f64 {
     match f {
@@ -908,6 +914,7 @@ impl<'a> Run<'a> {
             whip_last: f64::NEG_INFINITY,
             ai: AiState::default(),
             pst: PlayerStatus::default(),
+            ab: AbState::default(),
         };
         if let Some(f) = &s.frame {
             let n = f.resolved.outcomes.len();
@@ -929,6 +936,7 @@ impl<'a> Run<'a> {
                 fields: vec![FieldState::default(); n],
                 ..Default::default()
             };
+            r.ab_init(n);
         }
         if let Some(d) = &s.defense {
             r.me = Me {
@@ -1361,8 +1369,8 @@ impl<'a> Run<'a> {
             aiming: self.s.realism.aiming,
             splash,
             ramp: self.ramp_bursts(),
-            abilities: self.active_mask(),
-            marks: self.vuln_mask(u),
+            abilities: self.cast_mask(u),
+            marks: self.vuln_mask(u) | self.hit_bits(u),
             strip: target.armor_strip.to_bits(),
             precepts: self.precept_mask(),
             extra: self.extra_buffs().0,
@@ -1370,7 +1378,7 @@ impl<'a> Run<'a> {
         if let Some(p) = self.cache.get(&key) {
             return p.clone();
         }
-        let mut build = (*self.build_for(u)).clone();
+        let mut build = (*self.build_hit(u, true)).clone();
         for (k, &i) in owned.iter().enumerate() {
             build.stacks.insert(self.s.trackers[i].mod_name.clone(), f64::from(stacks[k]));
         }
@@ -1403,9 +1411,17 @@ impl<'a> Run<'a> {
     /// The build as it stands for hits on `u`: the frame's active buffs and
     /// the vulnerability of the marks on `u`.
     fn build_for(&mut self, u: usize) -> Rc<Build> {
+        self.build_hit(u, false)
+    }
+
+    /// `build_for`; `weapon` for the player's weapon hits, which get the
+    /// marks' weapon-only effects (walls, Toxic Lash on spored enemies,
+    /// Whipclaw against held enemies).
+    fn build_hit(&mut self, u: usize, weapon: bool) -> Rc<Build> {
         let (extra_key, extra) = self.extra_buffs();
         let combo = self.combo_key();
-        let key = (self.wi, combo, self.active_mask(), self.vuln_mask(u), self.precept_mask(), extra_key);
+        let (casts, bits) = if weapon { (self.cast_mask(u), self.hit_bits(u)) } else { (self.active_mask(), 0) };
+        let key = (self.wi, combo, casts, self.vuln_mask(u) | bits, self.precept_mask(), extra_key, weapon);
         if let Some(b) = self.builds.get(&key) {
             return b.clone();
         }
@@ -1415,7 +1431,13 @@ impl<'a> Run<'a> {
             Some(f) => {
                 let t = self.t;
                 let until = &self.fs.until;
-                wf_engine::frame::with_frame(base, &f.resolved, |i| until[i] > t)
+                wf_engine::frame::with_frame(base, &f.resolved, |i| {
+                    if i < 64 {
+                        casts & (1 << i) != 0
+                    } else {
+                        until[i] > t
+                    }
+                })
             }
             None => base.clone(),
         };
@@ -1423,11 +1445,16 @@ impl<'a> Run<'a> {
             b.combo_multiplier = Some(1.0 + f64::from(combo));
         }
         if let Some(f) = &s.frame {
-            for i in 0..f.resolved.outcomes.len().min(64) {
+            let whip = weapon && self.weapon_cast().is_some();
+            for i in 0..f.resolved.outcomes.len().min(realism::MASK_CASTS) {
                 if key.3 & (1 << i) == 0 {
                     continue;
                 }
                 if let Some(m) = self.mark_spec(i) {
+                    if whip && m.weapon_cast_immune {
+                        self.rules.add("ability.whipclaw_marks");
+                        continue;
+                    }
                     b.buffs.push(Buff {
                         label: f.resolved.outcomes[i].ability.clone(),
                         kind: BuffKind::Vulnerability { group: None, damage_type: None },
@@ -1446,6 +1473,9 @@ impl<'a> Run<'a> {
             }
         }
         b.buffs.extend(extra);
+        if bits != 0 {
+            self.hit_bit_buffs(&mut b, bits, u);
+        }
         let b = Rc::new(b);
         self.builds.insert(key, b.clone());
         b
@@ -1847,6 +1877,13 @@ impl<'a> Run<'a> {
                     outcome.procs.push(dt);
                 }
             }
+            if let Some(extra) = p.extra_procs.get(ti).filter(|e| !e.is_empty()) {
+                for (dt, tick, n) in extra.clone() {
+                    self.start_dot(u, &dt, dt.clone(), tick * k, n);
+                    self.stat_add("extra_hit_procs", 1.0);
+                    outcome.procs.push(dt);
+                }
+            }
             for dt in p.forced.clone() {
                 // A heavy attack's Slash is forced on its Bleed share only
                 // (`melee.heavy_forced_slash`).
@@ -1893,6 +1930,7 @@ impl<'a> Run<'a> {
             if main {
                 self.burst_on_hit(l.unit);
                 self.clone_hits(&l);
+                self.whip_share(&l);
             }
             self.beam(l.unit, 0);
             self.fire_trigger(Trigger::Hit);
@@ -2161,6 +2199,11 @@ impl<'a> Run<'a> {
             self.fire_trigger(Trigger::Reload);
         }
         if self.s.frame.is_some() && self.frame_turn() {
+            return;
+        }
+        if self.holstered() {
+            self.stat_add("holstered_seconds", ENERGY_TICK);
+            self.push(t + ENERGY_TICK, EvKind::Player);
             return;
         }
         if real.downtime > 0.0 && self.player.fire_accum >= DOWNTIME_PERIOD {
@@ -2771,7 +2814,9 @@ impl<'a> Run<'a> {
             }
         }
         self.push(self.s.scenario.duration, EvKind::End);
-        if self.s.frame.as_ref().is_some_and(|f| f.resolved.outcomes.iter().any(|o| o.drain.is_some())) {
+        if self.s.frame.as_ref().is_some_and(|f| f.resolved.outcomes.iter().any(|o| o.drain.is_some()))
+            || self.has_heat_drain()
+        {
             self.push(ENERGY_TICK, EvKind::EnergyTick);
         }
         while let Some(ev) = self.queue.pop() {
@@ -2813,6 +2858,13 @@ impl<'a> Run<'a> {
         let end = self.t;
         self.ai_finish(end);
         self.combo_accum();
+        for i in 0..self.ab.heat.len() {
+            if self.fs.until[i] > end {
+                self.heat_end(i);
+            }
+        }
+        self.out.abilities = std::mem::take(&mut self.ab.stats);
+        self.out.abilities.retain(|_, v| *v != 0.0);
         if self.multi() {
             let role = self.s.weapons[self.cur].role.clone();
             self.out.weapons.entry(role).or_default().held += end - self.held_since;
@@ -2900,6 +2952,11 @@ impl<'a> Run<'a> {
         let t0 = self.fs.energy_t;
         let mult = if self.fs.mult_until > t0 { self.fs.mult } else { 1.0 };
         let income = f.income * mult;
+        let regen = self.regen_between(t0, t);
+        let heat = self.heat_drain_between(t0, t);
+        self.stat_add("energy_from_orbs", income * dt);
+        self.stat_add("energy_from_regen", regen);
+        self.stat_add("immolation_heat_drain_energy", heat);
         let drain: f64 = f
             .resolved
             .outcomes
@@ -2907,13 +2964,17 @@ impl<'a> Run<'a> {
             .enumerate()
             .filter(|(i, _)| self.fs.until[*i] > t0)
             .filter_map(|(_, o)| o.drain)
-            .sum();
+            .sum::<f64>()
+            + heat / dt;
+        let income = income + regen / dt;
         let mut e = self.fs.energy + (income - drain) * dt;
         self.out.energy_spent += drain * dt;
         if e < 0.0 {
             let out_at = t0 + self.fs.energy / (drain - income).max(1e-9);
             for i in 0..f.resolved.outcomes.len() {
-                if f.resolved.outcomes[i].drain.is_some() && self.fs.until[i] > t0 {
+                let drains = f.resolved.outcomes[i].drain.is_some() || self.ab.heat[i].is_some();
+                if drains && self.fs.until[i] > t0 {
+                    self.heat_end(i);
                     if let Some(since) = self.fs.since[i].take() {
                         self.fs.covered[i] += out_at - since;
                     }
@@ -2944,11 +3005,13 @@ impl<'a> Run<'a> {
         let Some(f) = s.frame.as_ref() else { return false };
         let t = self.t;
         self.energy_update();
-        if self.fs.casting_until > t + 1e-9 {
+        let casting = self.fs.casting_until > t + 1e-9;
+        if casting && !self.ab.one_handed {
             self.push(self.fs.casting_until, EvKind::Player);
             return true;
         }
-        for i in 0..f.resolved.outcomes.len() {
+        // One cast at a time: during a one-handed cast the player only fires.
+        for i in (0..f.resolved.outcomes.len()).filter(|_| !casting) {
             let o = &f.resolved.outcomes[i];
             // A weapon cast goes off with each attack; an infection needs a host.
             if o.weapon_attack.is_some() || !self.cast_has_target(i) {
@@ -2963,20 +3026,36 @@ impl<'a> Run<'a> {
                 wf_engine::CastMode::KeepUp if o.lasts() <= 0.0 => self.fs.casts[i] == 0,
                 wf_engine::CastMode::KeepUp => !on || (o.refreshable && self.fs.until[i] - t < REFRESH_LEAD),
             };
-            if !due {
+            // Spores again on a live outbreak, at half cost (`ability.spores_recast`).
+            let live = !due && self.spores_recast_due(i);
+            if (!due && !live) || !self.cast_useful(i) {
                 continue;
             }
-            if self.fs.energy + 1e-9 >= o.cost {
-                self.fs.energy -= o.cost;
-                self.out.energy_spent += o.cost;
+            let Some(cost) = self.cast_cost(i) else { continue };
+            let cost = if live { cost * 0.5 } else { cost };
+            if self.fs.energy + 1e-9 >= cost {
+                self.fs.energy -= cost;
+                self.out.energy_spent += cost;
                 self.fs.casts[i] += 1;
                 self.fs.casting_until = t + o.cast_time;
                 if mode == wf_engine::CastMode::KeepUp {
                     self.rules.add("frame.recast");
                 }
+                if live {
+                    self.rules.add("ability.spores_recast");
+                    self.rules.add("ability.spores_recast_timing");
+                    self.ab.live_recast[i] = t;
+                    self.stat_add("spores_live_recasts", 1.0);
+                }
+                if o.casting.per_target.is_some() {
+                    self.stat_add(&format!("{}_energy", o.ability.to_lowercase().replace(' ', "_")), cost);
+                }
                 let (name, e) = (o.ability.clone(), self.fs.energy);
                 self.trace(|| format!("cast {name} ({e:.0} energy left)"));
                 self.push(t + o.cast_time, EvKind::CastEnd(i));
+                if self.cast_started(i, o.cast_time) {
+                    return false;
+                }
                 self.push(t + o.cast_time, EvKind::Player);
                 return true;
             }
@@ -3030,10 +3109,11 @@ impl<'a> Run<'a> {
                 p.last_shot = f64::NEG_INFINITY;
             }
         } else {
-            let new_until = t + o.lasts();
+            let new_until = t + self.cast_lasts(i);
             self.fs.covered[i] += (new_until - self.fs.until[i].max(t)).max(0.0);
             self.fs.until[i] = new_until;
         }
+        self.cast_landed(i);
         if let Some((x, d)) = o.energy_multiplier {
             self.fs.mult = x;
             self.fs.mult_until = t + d;
@@ -3175,12 +3255,9 @@ impl<'a> Run<'a> {
                 }
                 self.trace(|| format!("{name} marks {now} enemy(ies) now"));
             }
-            EnemyEffect::Strike { hits, radius, procs } => {
+            EnemyEffect::Strike { hits, radius, procs, cone } => {
                 let mut n = 0;
-                for v in self.alive_units() {
-                    if dist(self.pos(v), (0.0, 0.0)) > radius + HIT_RADIUS {
-                        continue;
-                    }
+                for (v, _) in self.in_reach(*radius, *cone) {
                     n += 1;
                     for h in hits {
                         self.ability_hit(v, &h.damage_type, h.damage, *procs, &name);
@@ -3236,39 +3313,84 @@ impl<'a> Run<'a> {
     fn pulse(&mut self, i: usize, ei: usize, generation: u32) {
         let s: &'a Setup = self.s;
         let Some(f) = &s.frame else { return };
-        if self.fs.pulse_gen[i] != generation || self.fs.until[i] <= self.t {
-            return;
-        }
-        let EnemyEffect::Pulse { hit, every, targets, radius, status_chance, infected_multiplier, ramp, .. } =
-            &f.resolved.outcomes[i].enemy[ei]
+        let EnemyEffect::Pulse {
+            hit,
+            every,
+            targets,
+            radius,
+            status_chance,
+            infected_multiplier,
+            ramp,
+            cone,
+            heat_bonus,
+            chain,
+            around_marked,
+            ..
+        } = &f.resolved.outcomes[i].enemy[ei]
         else {
             return;
         };
+        let rings = *around_marked > 0.0;
+        if self.fs.pulse_gen[i] != generation || (!rings && self.fs.until[i] <= self.t) {
+            return;
+        }
         let name = f.resolved.outcomes[i].ability.clone();
-        let mut near: Vec<(usize, f64)> = self
-            .alive_units()
-            .into_iter()
-            .map(|v| (v, dist(self.pos(v), (0.0, 0.0))))
-            .filter(|(_, d)| *d <= radius + HIT_RADIUS)
-            .collect();
-        near.sort_by(|a, b| a.1.total_cmp(&b.1));
+        // (enemy, hits it takes this pulse)
+        let mut near: Vec<(usize, u32)> = if rings { self.ring_hits(i, *around_marked) } else { Vec::new() };
+        if rings && near.is_empty() && !self.rings_left(i) {
+            return;
+        }
+        if !rings {
+            let picked: Vec<usize> =
+                self.in_reach(*radius, *cone).into_iter().take(*targets as usize).map(|(v, _)| v).collect();
+            let mut chained = Vec::new();
+            if *chain > 0.0 {
+                // Each enemy hit passes the stream to one more nearby.
+                for &v in &picked {
+                    let c = self.pos(v);
+                    let next = self
+                        .alive_units()
+                        .into_iter()
+                        .filter(|w| !picked.contains(w) && !chained.contains(w))
+                        .map(|w| (w, dist(self.pos(w), c)))
+                        .filter(|(_, d)| *d <= chain + HIT_RADIUS)
+                        .min_by(|a, b| a.1.total_cmp(&b.1));
+                    if let Some((w, _)) = next {
+                        chained.push(w);
+                    }
+                }
+                self.stat_add(&format!("{}_chain_hits", name.to_lowercase().replace(' ', "_")), chained.len() as f64);
+            }
+            near = picked.into_iter().chain(chained).map(|v| (v, 1)).collect();
+        }
+        let bonus = if *heat_bonus > 0.0 {
+            self.rules.add("ability.inferno");
+            1.0 + heat_bonus * self.ab.cast_heat[i]
+        } else {
+            1.0
+        };
         let hit_any = !near.is_empty();
-        for (v, _) in near.into_iter().take(*targets as usize) {
-            let proc = self.rng.chance(*status_chance);
-            let k = if *infected_multiplier > 0.0 && self.units[v].spores > 0 {
-                self.rules.add("ability.infected_multiplier");
-                *infected_multiplier
-            } else {
-                1.0
-            };
-            let k = if *ramp > 0.0 {
-                self.rules.add("ability.pulse_ramp");
-                self.fs.pulse_hits[i] += 1;
-                k * (1.0 + ramp * f64::from(self.fs.pulse_hits[i]))
-            } else {
-                k
-            };
-            self.ability_hit(v, &hit.damage_type, hit.damage * k, proc, &name);
+        for (v, times) in near {
+            for _ in 0..times {
+                if !self.units[v].alive {
+                    break;
+                }
+                let proc = self.rng.chance(*status_chance);
+                let k = if *infected_multiplier > 0.0 && self.units[v].spores > 0 {
+                    self.rules.add("ability.infected_multiplier");
+                    *infected_multiplier
+                } else {
+                    1.0
+                };
+                let k = if *ramp > 0.0 {
+                    self.rules.add("ability.pulse_ramp");
+                    self.fs.pulse_hits[i] += 1;
+                    k * (1.0 + ramp * f64::from(self.fs.pulse_hits[i]))
+                } else {
+                    k
+                };
+                self.ability_hit(v, &hit.damage_type, hit.damage * k * bonus, proc, &name);
+            }
             self.check_death(v, None);
         }
         if hit_any {
@@ -3280,7 +3402,7 @@ impl<'a> Run<'a> {
                 }
             }
         }
-        if self.fs.until[i] > self.t + every {
+        if rings || self.fs.until[i] > self.t + every {
             self.push(self.t + every, EvKind::Pulse { cast: i, effect: ei, generation });
         }
     }
