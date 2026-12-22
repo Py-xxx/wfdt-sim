@@ -49,29 +49,7 @@ cd MaximumPenetration
 
 `core.autocrlf=false` keeps the test fixtures byte-for-byte as they are on the Mac.
 
-## 3. Bring the files git doesn't carry
-
-These are gitignored on purpose and stay on the Mac unless you copy them over (USB stick,
-OneDrive, anything):
-
-| Copy from the Mac | To the PC | Why |
-|---|---|---|
-| `data/wfsim.db` | `C:\dev\MaximumPenetration\data\wfsim.db` | All game data **plus your saved builds, tests, results, settings and measured values** |
-| `data/art/` | `data\art\` | Cached item pictures (optional; the app downloads them again) |
-| `docs/` | `docs\` | Spec, in-game test guide, Simulacrum test pack |
-| `CLAUDE.md`, `HANDOFF.md` | repo root | So Claude on the PC knows the project and where it stands |
-
-Close the app and any Claude session on the Mac before copying `wfsim.db`, so nothing is
-half-written. Leave the `wfsim.db-shm` and `wfsim.db-wal` files behind.
-
-**No Mac copy?** Build a fresh database instead (needs internet, a few minutes). You
-start with no saved builds or tests:
-
-```powershell
-.\target\release\thicc.exe sync --wiki
-```
-
-## 4. Build
+## 3. Build
 
 ```powershell
 cd C:\dev\MaximumPenetration
@@ -81,14 +59,19 @@ cargo build --release
 The first build takes 5–15 minutes and needs about 5 GB in `target\`. You get
 `target\release\thicc.exe` and `target\release\thicc-mcp.exe`.
 
-Check that it sees the data:
+## 4. Import the game data
+
+The database (`data\wfsim.db`) isn't in git: you build it from the game's Public Export and
+the wiki. It needs internet and takes a few minutes:
 
 ```powershell
+.\target\release\thicc.exe sync --wiki
 .\target\release\thicc.exe status
 ```
 
-It should print a data version and item counts. If it says the database is empty, go back
-to step 3.
+`status` should show about 926 weapons, 1909 mods, 128 Warframes and 1086 enemies. (A fresh
+sync on the Mac gave exactly the same counts as the database built up there.) You start
+with no saved builds, tests or measured values: they build up as you use it.
 
 ## 5. Build the desktop app
 
@@ -124,8 +107,18 @@ Install **Claude Code** (the desktop app's Code tab, or the CLI) on the PC. Then
 }
 ```
 
+Then tell Claude about the project. Everything it needs (your working rules, how the code
+fits together, where things stand, what's next) is in the tracked file
+[AGENTS.md](AGENTS.md). Make Claude Code load it in every session with a one-line local
+`CLAUDE.md`:
+
+```powershell
+Set-Content -Path C:\dev\MaximumPenetration\CLAUDE.md -Value "@AGENTS.md"
+```
+
 Open a Claude Code session in `C:\dev\MaximumPenetration` and approve the `dummy-thicc`
-server when asked. Check it with: *"Run data_status on dummy-thicc."*
+server when asked. Check it with: *"Run data_status on dummy-thicc, and tell me where the
+project stands."*
 
 ## 7. Updating later
 
@@ -146,7 +139,7 @@ is running.
 |---|---|
 | `link.exe not found` / `MSVC` errors | Build Tools are missing the "Desktop development with C++" workload (step 1.2). |
 | Build fails with "Access is denied" on an `.exe` | The app or `thicc-mcp` is still running; close it (Task Manager if needed). |
-| App opens but shows no data | It found a different or empty database. Set the path: `setx WFSIM_DB C:\dev\MaximumPenetration\data\wfsim.db`, then reopen the app. |
+| App opens but shows no data | Run `thicc.exe sync --wiki` (step 4). Or it found a different database: Set the path: `setx WFSIM_DB C:\dev\MaximumPenetration\data\wfsim.db`, then reopen the app. |
 | App window is blank | Install WebView2 (step 1.5). |
 | Claude doesn't list the tools | Check the paths in `.mcp.json` (forward slashes), that `thicc-mcp.exe` exists, then restart the session. |
 | Antivirus quarantines a fresh `.exe` | Add an exclusion for `C:\dev\MaximumPenetration\target`. |

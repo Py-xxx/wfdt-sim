@@ -10,7 +10,8 @@ rules show up in reports as "ass-umed": every number either has a source or says
 ## Use
 
 Installing on Windows and a full walkthrough of the app, Claude tools and Simulacrum
-tests: see [GUIDE.md](GUIDE.md).
+tests: see [GUIDE.md](GUIDE.md). Notes for Claude and other coding agents (working rules,
+code map, where the project stands): [AGENTS.md](AGENTS.md).
 
 ```bash
 cargo build --release

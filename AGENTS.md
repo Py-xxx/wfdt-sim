@@ -1,0 +1,204 @@
+# AGENTS.md: working on Dummy Thicc (for Claude and other coding agents)
+
+Read this first in every session. It replaces the local `CLAUDE.md`, `HANDOFF.md` and
+`docs/SPEC.md` on machines that don't have them. To make Claude Code load it automatically,
+put a one-line `CLAUDE.md` (gitignored) in the repo root:
+
+```
+@AGENTS.md
+```
+
+User-facing install and use instructions are in [GUIDE.md](GUIDE.md); the feature reference
+is [README.md](README.md).
+
+## What this is
+
+A local Warframe build simulator, built with Claude as its main user. It finds the
+strongest build you can actually reach in a mission, using real game data and an
+event-by-event simulator, not mental math or theoretical peaks.
+
+- Rust engine, an MCP server `thicc-mcp` (40 tools), a CLI `thicc`, and a Tauri 2 desktop
+  app "Dummy Thicc". All read one SQLite file, `data/wfsim.db`.
+- The repository is MaximumPenetration (GitHub: Py-xxx/wfdt-sim). Keep the old internal
+  names: the `wf-*` crate names, `data/wfsim.db`, the `WFSIM_DB` variable and the bundle id
+  `dev.wfsim.app`.
+
+### Principles (from the spec)
+
+1. **Real over theoretical.** Time is simulated: fire rate, reload, ammo, ramp-ups, cast
+   times, buff uptime, retargeting, enemy movement. Builds are ranked on sustained numbers.
+2. **Every mechanic has a source and a status.** It is measured in the Simulacrum, stated by
+   the wiki, or assumed, and every result lists the assumed rules it depends on.
+3. **Data is pulled, never typed in.** Stats, mods and compatibility come from the game's
+   Public Export and the wiki, refreshed after every update.
+4. **Calibrated against the game.** Predictions are checked against Simulacrum measurements.
+5. **Survival counts.** A build that dies at the target level ranks below one that survives.
+6. **Explainable.** Results show stat breakdowns, what each part is worth, assumptions, and
+   what to test next.
+7. **Any mod by default.** No owned-inventory filter (maybe later).
+
+## How to work with this user (follow these)
+
+- **The user commits and pushes.** Never commit or push unless the user says so for that
+  work. When work is ready, give a ready one-line command:
+  `git commit -m "..."` (the message says what the change does).
+- **Propose before each milestone.** Lay out the scope, data types and open questions with
+  a recommendation, and wait for an OK ("Approved, build it") before writing code.
+- **Real data over theory.** Numbers come from the Public Export, the wiki (always with the
+  page revision `oldid`), or Simulacrum measurements. Anything guessed is an `Assumed` rule
+  with a note, and results say so. The old Python sims (not in this repo) were reference
+  only: never copy how they did things.
+- **Use the wiki for enemy attacks** and other mechanics the export lacks.
+- **Realistic, not peak.** Defaults model real play (the `good` preset). Simplify only if
+  results stay reliable.
+- **Gitignored, keep it that way:** `/docs`, `/data`, `CLAUDE.md`, `HANDOFF.md`, `.claude/`
+  and `.mcp.json`. This file is the tracked exception: it is how a new machine learns the
+  project.
+- **Disk space is tight.** Check free space before big builds. Use one shared `target/`.
+  Don't create git worktrees or parallel worktree sessions without asking. Keep scratch
+  database copies few, and delete them when done.
+- **Keep the "Where it stands" section below current.** Update it at the end of every task
+  and before stopping, and include it in the work's commit. If the user must stop
+  suddenly, stop at once, say what is done and what is not verified, and give a commit
+  message for what exists.
+
+## Building and checking
+
+```bash
+cargo build --release                       # thicc, thicc-mcp
+cargo fmt --all
+cargo clippy --workspace --all-targets      # 2 old warnings in wf-import (merge/mod.rs, sync.rs) are expected
+cargo test --workspace                      # about 300 tests
+cd app && npx tsc --noEmit                  # app type check
+cd app/src-tauri && cargo clippy --all-targets
+```
+
+Run all of these before handing work over. `rustfmt.toml` sets max_width 120.
+- macOS has no `timeout`; wrap anything that might hang as
+  `perl -e 'alarm 300; exec @ARGV' cargo test ...`.
+- Windows: build with the MSVC toolchain. Close the app and `thicc-mcp` before rebuilding,
+  since Windows won't overwrite a running `.exe`.
+
+## Data
+
+- `thicc sync --wiki` builds or refreshes `data/wfsim.db` from the Public Export and the
+  wiki's Lua data modules and articles (abilities, enemies, companions, patch notes).
+  `thicc status` shows the data version and counts.
+- **Back up the database before anything that writes to it** (a copy is enough with the
+  app closed, or `sqlite3 data/wfsim.db ".backup <copy>"`). For trial runs, point
+  `WFSIM_DB` at a scratch copy so test plans and runs from experiments don't pile up in
+  the real one.
+- New wiki data gets a trimmed real fixture in `crates/wf-import/tests/fixtures/`.
+
+## Code map
+
+| Crate | Role |
+|---|---|
+| `wf-core` | Types (weapons, mods, frames, enemies, companions, Sourced values) |
+| `wf-store` | SQLite store |
+| `wf-import` | Public Export + wiki import (`thicc sync [--wiki]`) |
+| `wf-engine` | Hit calculator, **rules registry** (`src/rules.rs`), frames, defences, precepts |
+| `wf-sim` | Event-driven fight (`src/fight.rs` + `fight/` for enemy AI, movement, companions, survival, powers, fields), Monte Carlo reports (`report.rs`) |
+| `wf-opt` | Optimizer: capacity and Forma (`capacity.rs`), loadout search, companion mod search (`pet.rs`) |
+| `wf-calib` | Calibration: test plans, verdicts, `fight.*` readings, sensitivity, measured values |
+| `wf-script` | Rhai ability scripts; built-ins in `crates/wf-script/scripts/` (54) |
+| `wf-synergy` | Produce/use tags, link graph, pair measurements from matched fights |
+| `wf-mcp` | `thicc-mcp` (rmcp, stdio), also a library the app calls |
+| `wf-cli` | `thicc` |
+| `app/` | Tauri 2 + React/TypeScript + Tailwind + shadcn/ui + Recharts + TanStack Table |
+
+### Rules: how mechanics are written
+
+Every mechanic is a `rule!` in `crates/wf-engine/src/rules.rs` with:
+- a **status**: `WikiStated`, `Assumed`, `Measured` or `Contradicted`;
+- a **source** constant (wiki page URL with `?oldid=`), or `NONE` for assumptions;
+- a **note** for Assumed rules saying what is unknown.
+
+`alt!` adds an alternative reading that a build can switch to (`"assume"`) and a test can
+pick between. Code records each rule it uses (`rules.add("id")`); reports list the assumed
+ones. Simulacrum tests move rules to Measured or Contradicted.
+
+### Tests
+
+- Wiki worked examples: `crates/wf-engine/tests/wiki_examples.rs`.
+- Simulator behaviour: `crates/wf-sim/tests/sim.rs` (synthetic weapons and enemies,
+  `steady()` realism), `enemies.rs` (enemy AI and status on the player), `companions.rs`.
+- Every new mechanic gets a test that names its rule id.
+
+### App
+
+Dark, dense, monospace tabular numbers, one accent colour, status badges for rule
+statuses. The app reads the same SQLite file as the MCP server. It may record tests and
+save and edit builds, but starting optimizer jobs stays with Claude for now. Screens:
+Jobs, Builds, Results, Mechanics, Tests, Data, Settings.
+
+## Where it stands (update this)
+
+Last updated: 2026-12-22, main at M13. (The detailed history of each milestone up to M13 is
+kept only on the Mac, in the gitignored `docs/old-HANDOFF.md`; git log has the rest.)
+
+| # | Milestone | State |
+|---|---|---|
+| 1–5 | Data layer, hit calculator, combat sim, optimizer + MCP, calibration tools | done |
+| 6–7 | Warframes and ability scripts; survivability (enemies shoot back) | done |
+| UI 1–2 | Tauri app: Jobs, Builds, Results, Mechanics, Tests, Data, Settings | done |
+| 8a/8b | Companions and loadouts; synergies (tags, graph, matched-fight pairs) | done |
+| 9, 11 | More frames: 19 scripted, 54 abilities | done |
+| 10 | Loadout fights: weapon swaps, melee combo, melee sweep, heavy attacks | done |
+| 12 | Realism for in-game tests: enemy AI, ability realism, companions take fire, `fight.*` test readings | done |
+| 13 | Player Puncture/Cold/Radiation, companion mod capacity, heavy-attack triggers, app test presets | done |
+
+Scripted frames: Nova, Mesa, Titania, Citrine, Wisp, Rhino, Saryn, Chroma, Mirage, Khora,
+Ember, Volt, Harrow, Revenant, Nekros, Mag, Gauss, Wukong, Kullervo. **Adding frames is
+paused** by the user's choice.
+
+### Next
+
+1. **In-game testing** (the user is starting now on a Windows PC with a fresh database):
+   plan from the app's Tests screen or with `plan_test`, record with `record_test`, and
+   store single numbers with `measured_values`. Order:
+   1. Lancer fire (`enemy.burst_fire`)
+   2. Heavy Gunner (`enemy.aim_graph`)
+   3. Butcher (`enemy.melee_timing`, `enemy.melee_hits`, `enemy.ai_movement`)
+   4. Melee arc (`melee_arc`)
+   5. Companion attack rate (`companion.attack_rate`)
+   6. Companion aggro (`companion.aggro`, `companion.decoy_aggro`)
+   7. Abilities the user plays
+
+   A test plans a fight with `scenario` + `observe` (`fight.<path>` keys, i.e. any spread
+   in a sim report) + `realism`. It is judged against the 10–90% range widened by 10%.
+   The user does 5 tries and reports medians.
+2. When a test contradicts a rule, fix the model, cite the measurement in the rule
+   (status Measured), and re-run stale results (`stale_results`).
+3. Unverified: the app's M12/M13 screens haven't been looked at, and the Butcher, melee
+   arc, companion aggro and ability-number presets in `app/src/lib/presets.ts` haven't been
+   planned against a real database.
+
+### Open items and known simplifications
+
+- Enemy aim curves are invented (the wiki has them only as images); `enemy.*` fire rules are
+  Assumed until tested.
+- Player status: Blast, Bind and faction procs aren't simulated. Puncture's size is
+  ambiguous on the wiki (alt `literal`).
+- No finishers or mercy kills, so those triggers link to nothing (synergy notes say so).
+- No Vortex (Vauban isn't scripted).
+- Titania's Razorflies (aggro) and her small size aren't modelled (`defense.evasion`).
+- Synergy universe: Exalted weapons aren't in it.
+- Simulacrum tests worth queuing later: Covenant absorbed totals, hologram hits with
+  Galvanized stacks, Spores spread counts.
+
+## Testing workflow details (what the in-game guide said)
+
+- Record at 60 fps with damage numbers on; count from the recording. 5 fresh spawns per
+  test, take the median. Note the game patch.
+- Fight readings count over the whole fight (scenario length, or until all are dead).
+  Start the stopwatch on the first shot.
+- "Frozen" enemies in a recipe mean `enemy_ai: false`.
+- Melee arc: Nikana Prime, no Range mods, 12 grouped Lancers at level 30 (so one swing
+  doesn't kill), 10 light swings, enemies hit per swing. Or store the arc directly:
+  `thicc measure melee_arc <degrees> --note "..."`.
+- Companion attack rate: no precepts, one Lancer dummy, AI off, 30 s, count attacks
+  (`fight.companion.attacks_per_10s`). Aggro: AI on with 4 Lancers, read
+  `fight.companion.hits_taken` and `fight.companion.downs`.
+- Status on the player: an enemy that procs Toxin/Slash (Scorpion, Toxic Ancient); check
+  tick numbers and that Toxin skips shields.
