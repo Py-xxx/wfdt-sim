@@ -126,10 +126,28 @@ other weapons:
  "loadout": {"secondary": {"weapon": "Lex Prime", "mods": ["Hornet Strike"]}}}
 ```
 
-The companion fights on its own (claws for beasts; robotic ones need `"weapon"`). Its
-procs land on enemies. Sharpened Claws strips armor for the player and Cat's Eye adds
-critical chance; precepts the engine can't read yet are listed as "not simulated". Hunter
-Synergy reads the primary (the fired one, or the loadout's).
+The companion fights on its own (claws for beasts; robotic ones need `"weapon"`; a
+sentinel's weapon attacks only with Assault Mode or its own attack precept, within 30 m).
+Its procs land on enemies. Hunter Synergy reads the primary (the fired one, or the
+loadout's). A beast or hound runs to each new target (0.5 s to pick it, then 10 m/s) before
+it attacks.
+
+Precepts the fight runs: Sharpened Claws, Cat's Eye, Charm (the 200% critical chance floor
+and Reinforced Shields outcomes), Mischief (a decoy that draws fire), Pounce, Draining
+Bite, Fear Sense, Viral Quills, Vicious Bond, Trample, Proboscis, Acidic Spittle, Arc Coil,
+Vaporize, Medi-Ray, Protect, the hound audits and prospectuses (Equilibrium and Repo Audit,
+Diversified Denial's specters, Aerial, Synergized and Focused Prospectus), and Assault Mode
+style weapon precepts. Each report note says which precepts are partly simulated (and what
+is left out), have no effect in a fight, or are not simulated (and why).
+
+Enemies shoot the companion some of the time (20%, Assumed; a Mischief decoy takes half of
+the attacks while it stands). Its body comes from the data plus Link, stat and recovery
+mods (a hound's from `"core"` and `"bracket"`, Raiju by default); at 0 health it is down
+for 60 s (Primed Regen and Regen shorten it), stops attacking, and comes back with 5 s of
+invulnerability. Reports have a `companion` section: `attacks`, `attacks_per_10s`,
+`damage` (precepts included), `precept_damage`, `share`, `kills`, `procs`, `retargets`,
+`hits_taken`, `damage_taken`, `downs`, `time_downed`, `downed_share`, `decoy_hits`,
+`attacks_stopped` and per-precept damage in `precepts`.
 
 In a simulation the loadout fights too. `"rotation"` says which weapon to hold: the first
 step whose conditions hold, e.g. `[{"weapon": "melee", "within": 6}, {"weapon":
@@ -168,6 +186,12 @@ weapon builds with each companion and Warframe, and also without the companion:
 ```sh
 ./target/release/thicc loadout request.json   # an optimize request plus "companions", "frames", "beam"
 ```
+
+Add `"companion_search": {}` to also search each companion's mods and weapon mods: one mod
+at a time, keeping the one that improves the simulated loadout most, within a budget of 80
+simulations of 20 runs (`budget`, `runs`, `precept_slots`, `weapon_slots`, and `precepts` /
+`weapon_mods` to search only one side). Only mods the fight acts on are candidates; mod
+capacity is not checked.
 
 ## Synergies
 

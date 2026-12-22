@@ -1,0 +1,8 @@
+All that changes with this update. Going forward, Companions will still have Health and Shield values, and they can be knocked out, but they will not die if you fail to revive them. When they reach zero Health, Companions will instead become '''Incapacitated''' for a base duration of 60 seconds. All Companions will automatically revive at the end of their Incapacitate period, and there is no limit to the number of times this can happen. Upon reviving all Companions have 5 seconds of invulnerability to get back on their feet safely!
+
+'''Here are the specifics to how each Companion behaves while Incapacitation:'''
+*Kavats, Kubrows, MOAs, and Predasites will now collapse on the ground and can be, optionally, manually revived to get them back into action quicker.
+*Sentinels cannot be manually revived, but they will fly along with you in a damaged state while performing their automatic self-revive.
+*Vulpaphylas still have their usual tricks instead, where they morph into a Sentinel-like state for a short period and then recover.
+*Khora's Venari still uses its usual behavior of temporarily disappearing if defeated, but you can override its time-out by spending Energy to cast her Venari Ability.
+*Worth noting that Vacuum and Animal Instinct work while the Companion is Incapacitated.

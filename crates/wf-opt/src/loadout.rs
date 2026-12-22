@@ -4,6 +4,7 @@
 //! combination also runs without its companion, so the companion's worth
 //! in that loadout is measured rather than assumed.
 
+use crate::pet::{search_companion, CompanionSearch, CompanionSearchResult};
 use crate::{measure, optimize, Measure, Objective, OptCatalog, OptimizeRequest, Progress};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,11 @@ pub struct LoadoutRequest {
     /// Weapon builds carried into the joint stage.
     #[serde(default = "d3")]
     pub beam: usize,
+    /// Also search each companion's mods and weapon mods (on the best
+    /// weapon build with the first Warframe setup); the searched companion
+    /// joins the candidates next to the one given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion_search: Option<CompanionSearch>,
 }
 
 fn d3() -> usize {
@@ -39,6 +45,9 @@ pub struct LoadoutResult {
     pub combinations: Vec<RankedLoadout>,
     /// The weapon search's own result (its top builds, notes, stats).
     pub weapon_search: serde_json::Value,
+    /// What the companion mod search found, per companion searched.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub companion_search: Vec<CompanionSearchResult>,
     pub notes: Vec<String>,
 }
 
@@ -87,6 +96,21 @@ pub fn optimize_loadout(
     let mut pets: Vec<Option<CompanionBuild>> = vec![req.weapon.build.companion.clone()];
     pets.extend(req.companions.iter().filter(|c| !pets.contains(c)).cloned().collect::<Vec<_>>());
 
+    let opts = SimOptions { runs: req.weapon.runs.max(1), seed: req.weapon.seed, trace_seconds: 0.0, realism };
+    let (units, _) = lookup_units(catalog, sc)?;
+    let mut searched = Vec::new();
+    if let (Some(cs), Some(best)) = (&req.companion_search, weapon.builds.first()) {
+        for c in pets.clone().into_iter().flatten() {
+            let base = Build { frame: frames[0].clone(), companion: Some(c), ..best.build.clone() };
+            let r = search_companion(catalog, &base, cs, &req.weapon.exclude, &units, sc, &opts, obj)?;
+            let found = Some(r.build.clone());
+            if !pets.contains(&found) {
+                pets.push(found);
+            }
+            searched.push(r);
+        }
+    }
+
     let mut combos = Vec::new();
     for rb in weapon.builds.iter().take(req.beam.max(1)) {
         for f in &frames {
@@ -98,9 +122,7 @@ pub fn optimize_loadout(
             }
         }
     }
-    let opts = SimOptions { runs: req.weapon.runs.max(1), seed: req.weapon.seed, trace_seconds: 0.0, realism };
     let n = combos.len();
-    let (units, _) = lookup_units(catalog, sc)?;
     // Resolve here (the catalog stays on this thread), simulate in parallel.
     let mut jobs = Vec::new();
     for b in &combos {
@@ -160,11 +182,19 @@ pub fn optimize_loadout(
         pets.len(),
         opts.runs
     )];
-    notes.push("companion mods and Warframe mods are not searched: they are tried as given".into());
+    if req.companion_search.is_some() {
+        notes.push(
+            "companion mods searched greedily by simulation (only mods the fight acts on; mod capacity not checked); a companion mod moves the objective by about as much as the noise of companion_search.runs runs, so raise them for a firmer pick; Warframe mods are tried as given"
+                .into(),
+        );
+    } else {
+        notes.push("companion mods and Warframe mods are not searched (companion_search turns the first on)".into());
+    }
     Ok(LoadoutResult {
         objective: obj,
         combinations,
         weapon_search: serde_json::to_value(&weapon).unwrap_or_default(),
+        companion_search: searched,
         notes,
     })
 }

@@ -308,7 +308,8 @@ struct ComputeHitArgs {
     /// "ability": "Roar"}, "casts": ["Roar", {"ability": "Razorwing", "mode": "channel"}, {"ability": "Reservoirs", "variant": "Haste"},
     /// {"ability": "Fractured Blast", "mode": "once"}]},
     /// "companion": {"name": "Adarza Kavat", "mods": ["Maul", "Bite", "Hunter Synergy"],
-    /// "precepts": ["Cat's Eye", "Sharpened Claws"]} (robotic ones need "weapon"; beasts use their claws),
+    /// "precepts": ["Cat's Eye", "Sharpened Claws"]} (robotic ones need "weapon"; beasts use their claws;
+    /// a hound may add "core": "Adlet"|"Garmr"|"Raiju" and "bracket": "Cela"|"Urga"|"Zubb" for its body),
     /// "loadout": {"primary": {"weapon": "Braton Prime", "mods": [...]}, "secondary": {...}, "melee": {...},
     /// "archgun": {...}}, "rotation": [{"weapon": "melee", "within": 6}, {"weapon": "secondary", "loaded": true},
     /// {"weapon": "main"}]}, or a saved build's name. The frame sets Ability Strength (or give "ability_strength")
@@ -385,6 +386,9 @@ struct OptimizeArgs {
     /// Loadout search: add "companions": [companion builds, or null for none] and/or
     /// "frames": [frame builds or null], and "beam": 3. The weapon is optimized first, then its best
     /// "beam" builds are simulated with each frame and companion (and again without the companion).
+    /// "companion_search": {"precepts": true, "weapon_mods": true, "precept_slots": 10, "weapon_slots": 8,
+    /// "budget": 80, "runs": 20} also searches each companion's mods by simulation (greedy, one mod a step);
+    /// the searched companion joins the candidates and the result lists what was added.
     request: Value,
 }
 
@@ -547,9 +551,12 @@ impl Server {
         reply(out)
     }
 
-    #[tool(description = "A companion's body (health, shields, armor), its weapon's modded hit (Hunter \
-        Synergy included when the build has a primary), the share of its fire rate it attacks at, and which \
-        of its precepts the simulator runs. Give a build with a \"companion\" or just a companion's name.")]
+    #[tool(description = "A companion's body as the fight builds it (health, shields, armor with Link and \
+        stat mods, regeneration, recovery time), its weapon's modded hit (Hunter Synergy included when the \
+        build has a primary), the share of its fire rate it attacks at, whether its weapon attacks (a sentinel \
+        needs Assault Mode) and how far, and each precept's support: simulated, partly simulated (and what \
+        not), no effect in a fight, or not simulated (and why). Give a build with a \"companion\" or just a \
+        companion's name.")]
     async fn companion_stats(&self, Parameters(a): Parameters<CompanionArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(move |_, s| tools::companion_stats(s, &a.build)).await
     }
@@ -857,7 +864,8 @@ fn start_optimize(state: Arc<State>, mut request: Value) -> Out {
     let store = tools::open(&state.db)?;
     let mut d = Defaults::default();
     d.request(&store, &mut request)?;
-    let loadout = ["companions", "frames"].iter().any(|k| request.get(*k).is_some_and(|v| !v.is_null()));
+    let loadout =
+        ["companions", "frames", "companion_search"].iter().any(|k| request.get(*k).is_some_and(|v| !v.is_null()));
     let lreq: wf_opt::LoadoutRequest = serde_json::from_value(request.clone()).map_err(|e| format!("request: {e}"))?;
     let req = lreq.weapon.clone();
     // Fail fast on a bad build or scenario.

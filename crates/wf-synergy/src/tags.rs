@@ -395,6 +395,19 @@ pub fn of_precept(name: &str, lines: &[String]) -> Tagged {
                 }
             }
             PreceptEffect::PlayerBuff { buff, .. } => t.produce(buff_tag(&buff.kind)),
+            PreceptEffect::Charm { .. } => t.produce(buff_tag(&wf_engine::build::BuffKind::CritChanceFloor)),
+            PreceptEffect::Strike(s) => {
+                t.produce("companion_hit");
+                for d in &s.forced {
+                    t.produce(format!("proc:{}", d.as_str().to_ascii_lowercase()));
+                }
+            }
+            PreceptEffect::StripOnHit { .. } => t.produce("armor_strip"),
+            PreceptEffect::Mark { .. } | PreceptEffect::Specters { .. } | PreceptEffect::WeaponAttack { .. } => {
+                t.produce("companion_hit")
+            }
+            // Survival effects: nothing else in the loadout feeds on them.
+            PreceptEffect::Decoy { .. } | PreceptEffect::Heal { .. } | PreceptEffect::ShieldRestore { .. } => {}
         },
         None => t.not_simulated.push(format!("{name}: not simulated")),
     }

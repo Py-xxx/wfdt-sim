@@ -1129,8 +1129,12 @@ fn with_pet(player: &W, precepts: &[(&str, &str)]) -> Resolved {
     r
 }
 
+/// With the companion always on its target (`companion.retarget` "instant"):
+/// these tests are about other rules; tests/companions.rs covers the way there.
 fn pet_run(r: &Resolved, b: &Build, sc: &Scenario, units: &[Foe]) -> SimReport {
-    simulate_resolved(r, b, units, sc, &opts(1, steady(false))).unwrap()
+    let mut b = b.clone();
+    b.assume.entry("companion.retarget".into()).or_insert_with(|| "instant".into());
+    simulate_resolved(r, &b, units, sc, &opts(1, steady(false))).unwrap()
 }
 
 /// companion.attack_rate: 70% of the claws' rate, or all of it with the

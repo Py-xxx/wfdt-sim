@@ -152,14 +152,42 @@ pub struct HeavyReport {
     pub damage_share: Spread,
 }
 
+/// The companion's part, per run (fields plainly named for wf-calib
+/// observables: `companion.attacks_per_10s` and so on).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct CompanionReport {
-    /// Attacks per run.
+    /// Weapon attacks per run (specters and precept hits not counted).
     pub attacks: Spread,
-    /// Damage of its hits per run (status ticks count under their status).
+    /// Weapon attacks per 10 s of fight.
+    pub attacks_per_10s: Spread,
+    /// Damage of all its hits per run, precepts included (status ticks
+    /// count under their status).
     pub damage: Spread,
+    /// Its precepts' share of that damage, per run.
+    pub precept_damage: Spread,
     /// Its hits' share of all damage dealt.
     pub share: Spread,
+    /// Enemies whose last damage was the companion's.
+    pub kills: Spread,
+    /// Status procs its hits applied.
+    pub procs: Spread,
+    /// Times it switched to a new target.
+    pub retargets: Spread,
+    /// Enemy hits that landed on it, and their damage.
+    pub hits_taken: Spread,
+    pub damage_taken: Spread,
+    /// Times incapacitated, seconds incapacitated, and that time's share
+    /// of the fight.
+    pub downs: Spread,
+    pub time_downed: Spread,
+    pub downed_share: Spread,
+    /// Enemy hits Mischief's decoy took.
+    pub decoy_hits: Spread,
+    /// Enemy attacks a precept's stun, blind or disarm stopped.
+    pub attacks_stopped: Spread,
+    /// Uses per precept.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub precepts: BTreeMap<String, Spread>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -345,11 +373,7 @@ pub fn aggregate(
             out_of_ammo_at: (!dry.is_empty()).then(|| Spread::of(dry.iter().copied())),
         },
         bind_pulls: runs.iter().any(|r| r.bind_pulls > 0).then(|| s(&|r| f64::from(r.bind_pulls))),
-        companion: runs.iter().any(|r| r.companion_attacks > 0).then(|| CompanionReport {
-            attacks: s(&|r| f64::from(r.companion_attacks)),
-            damage: s(&|r| r.companion_damage),
-            share: s(&|r| if r.total_damage > 0.0 { r.companion_damage / r.total_damage } else { 0.0 }),
-        }),
+        companion: runs.iter().any(|r| r.companion.is_some()).then(|| companion_report(runs)),
         weapons: runs.iter().any(|r| !r.weapons.is_empty()).then(|| {
             let roles: BTreeSet<String> = runs.iter().flat_map(|r| r.weapons.keys().cloned()).collect();
             let get = |r: &RunResult, k: &str| r.weapons.get(k).cloned().unwrap_or_default();
@@ -428,6 +452,36 @@ pub fn aggregate(
         check: PelletCheck { simulated_mean: if pellets > 0 { direct / pellets as f64 } else { 0.0 }, pellets },
         notes,
         rules: report,
+    }
+}
+
+fn companion_report(runs: &[RunResult]) -> CompanionReport {
+    let c = |r: &RunResult| r.companion.clone().unwrap_or_default();
+    let s = |f: &dyn Fn(&RunResult) -> f64| Spread::of(runs.iter().map(f));
+    let names: BTreeSet<String> = runs.iter().flat_map(|r| c(r).precepts.into_keys()).collect();
+    CompanionReport {
+        attacks: s(&|r| f64::from(c(r).attacks)),
+        attacks_per_10s: s(&|r| if r.end_time > 0.0 { f64::from(c(r).attacks) * 10.0 / r.end_time } else { 0.0 }),
+        damage: s(&|r| c(r).damage),
+        precept_damage: s(&|r| c(r).precept_damage),
+        share: s(&|r| if r.total_damage > 0.0 { c(r).damage / r.total_damage } else { 0.0 }),
+        kills: s(&|r| f64::from(c(r).kills)),
+        procs: s(&|r| f64::from(c(r).procs)),
+        retargets: s(&|r| f64::from(c(r).retargets)),
+        hits_taken: s(&|r| f64::from(c(r).hits_taken)),
+        damage_taken: s(&|r| c(r).damage_taken),
+        downs: s(&|r| f64::from(c(r).downs)),
+        time_downed: s(&|r| c(r).time_downed),
+        downed_share: s(&|r| if r.end_time > 0.0 { c(r).time_downed / r.end_time } else { 0.0 }),
+        decoy_hits: s(&|r| f64::from(c(r).decoy_hits)),
+        attacks_stopped: s(&|r| f64::from(c(r).attacks_stopped)),
+        precepts: names
+            .into_iter()
+            .map(|k| {
+                let sp = s(&|r| f64::from(c(r).precepts.get(&k).copied().unwrap_or(0)));
+                (k, sp)
+            })
+            .collect(),
     }
 }
 

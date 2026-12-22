@@ -72,6 +72,13 @@ pub struct HitResult {
 /// Toxin, and everything once shields are empty, goes to health through
 /// armor and reductions.
 pub fn apply_hit(p: &mut Pools, other: f64, toxin: f64, keep: f64) -> HitResult {
+    apply_hit_shared(p, other, toxin, keep, SHIELD_SHARE)
+}
+
+/// [`apply_hit`] with shields taking `shield_share` of non-Toxin damage:
+/// companions' shields take it all (Hound (Companion) article, rule
+/// companion.body).
+pub fn apply_hit_shared(p: &mut Pools, other: f64, toxin: f64, keep: f64, shield_share: f64) -> HitResult {
     let mut r = HitResult::default();
     if p.overguard > 0.0 {
         let total = other + toxin;
@@ -84,7 +91,7 @@ pub fn apply_hit(p: &mut Pools, other: f64, toxin: f64, keep: f64) -> HitResult 
     if other > 0.0 {
         let had = p.shield + p.overshield;
         if had > 0.0 {
-            let d = other * keep * SHIELD_SHARE;
+            let d = other * keep * shield_share;
             let from_over = d.min(p.overshield);
             p.overshield -= from_over;
             let from_shield = (d - from_over).min(p.shield);

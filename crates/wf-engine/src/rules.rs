@@ -86,6 +86,33 @@ const COMPANION: &str = "https://wiki.warframe.com/w/Companion?oldid=2826089";
 const SHARPENED_CLAWS: &str = "https://wiki.warframe.com/w/Sharpened_Claws?oldid=2795302";
 const HUNTER_SYNERGY: &str = "https://wiki.warframe.com/w/Hunter_Synergy?oldid=2738023";
 const CATS_EYE: &str = "https://wiki.warframe.com/w/Cat%27s_Eye?oldid=2793263";
+// companions
+const HOUND_COMPANION: &str = "https://wiki.warframe.com/w/Hound_(Companion)?oldid=2833726";
+const MOA_COMPANION: &str = "https://wiki.warframe.com/w/MOA_(Companion)?oldid=2822726";
+const ASSAULT_MODE: &str = "https://wiki.warframe.com/w/Assault_Mode?oldid=2696098";
+const VIRAL_QUILLS: &str = "https://wiki.warframe.com/w/Viral_Quills?oldid=2779129";
+const AERIAL_PROSPECTUS: &str = "https://wiki.warframe.com/w/Aerial_Prospectus?oldid=2721920";
+const SYNERGIZED_PROSPECTUS: &str = "https://wiki.warframe.com/w/Synergized_Prospectus?oldid=2813401";
+const FOCUSED_PROSPECTUS: &str = "https://wiki.warframe.com/w/Focused_Prospectus?oldid=2696137";
+const EQUILIBRIUM_AUDIT: &str = "https://wiki.warframe.com/w/Equilibrium_Audit?oldid=2696135";
+const REPO_AUDIT: &str = "https://wiki.warframe.com/w/Repo_Audit?oldid=2701335";
+const DIVERSIFIED_DENIAL: &str = "https://wiki.warframe.com/w/Diversified_Denial?oldid=2696134";
+const MISCHIEF: &str = "https://wiki.warframe.com/w/Mischief?oldid=2696205";
+const CHARM: &str = "https://wiki.warframe.com/w/Charm?oldid=2719438";
+const VAPORIZE: &str = "https://wiki.warframe.com/w/Vaporize?oldid=2824302";
+const FEAR_SENSE: &str = "https://wiki.warframe.com/w/Fear_Sense?oldid=2803121";
+const POUNCE: &str = "https://wiki.warframe.com/w/Pounce?oldid=2821144";
+const DRAINING_BITE: &str = "https://wiki.warframe.com/w/Draining_Bite?oldid=2772210";
+const PROBOSCIS: &str = "https://wiki.warframe.com/w/Proboscis?oldid=2821146";
+const TRAMPLE: &str = "https://wiki.warframe.com/w/Trample?oldid=2821529";
+const MEDI_RAY: &str = "https://wiki.warframe.com/w/Medi-Ray?oldid=2768426";
+const PROTECT: &str = "https://wiki.warframe.com/w/Protect?oldid=2835568";
+const VICIOUS_BOND: &str = "https://wiki.warframe.com/w/Vicious_Bond?oldid=2696072";
+const LINK_VITALITY: &str = "https://wiki.warframe.com/w/Link_Vitality?oldid=2696078";
+const ARC_COIL: &str = "https://wiki.warframe.com/w/Arc_Coil?oldid=2804620";
+const ACIDIC_SPITTLE: &str = "https://wiki.warframe.com/w/Acidic_Spittle?oldid=2721878";
+const TEK_ASSAULT: &str = "https://wiki.warframe.com/w/Tek_Assault?oldid=2775837";
+const PRIMED_REGEN: &str = "https://wiki.warframe.com/w/Primed_Regen?oldid=2696100";
 const CRIT: &str = "https://wiki.warframe.com/w/Critical_Hit?oldid=2835010";
 const STATUS: &str = "https://wiki.warframe.com/w/Status_Effect?oldid=2836471";
 const DAMAGE: &str = "https://wiki.warframe.com/w/Damage?oldid=2836454";
@@ -590,22 +617,104 @@ pub static RULES: &[Rule] = &[
         "Evasion (Razorwing's 50%) makes that share of enemy shots miss; several sources multiply the chance to be hit; melee attacks are not evaded.",
         "The wiki says only that shots \"suffer from heavy inaccuracy, often missing\"; measure hits taken in Razorwing."),
     // Companions
+    // companions
     rule!("companion.immortal", WikiStated, COMPANION,
-        "Companions do not die: at zero health they are Incapacitated for 60 s, then revive with 5 s of invulnerability."),
-    rule!("companion.not_targeted", Assumed, NONE,
-        "Enemies attack only the player, so the companion is never incapacitated and fights the whole time.",
-        "Enemies do shoot companions; how often is not on the wiki. A companion knocked out for 60 s loses that stretch."),
+        "Companions do not die: at zero health they are Incapacitated for 60 s (less with Regen, Primed Regen, Medi-Pet Kit), neither attack nor use precepts meanwhile, then revive at full health and shields with 5 s of invulnerability (10 s with Regen)."),
+    rule!("companion.body", WikiStated, HOUND_COMPANION,
+        "A companion's health, shields and armor are the export's (rank 30 values since Update 34); a hound's come from its core (Adlet 350/450/350, Garmr 350/350/450, Raiju 450/350/350) times its gilded bracket. Companion shields take full damage (no 50% like Warframes'), armor reduces health damage, and shields gate like the player's.",
+        "A hound without \"core\" is taken as Raiju with no bracket."),
+    rule!("companion.moa_body", WikiStated, MOA_COMPANION,
+        "A MOA's health, shields and armor are 350 each before its parts.",
+        "Its core and gyro bonuses are not read."),
+    rule!("companion.link_mods", WikiStated, LINK_VITALITY,
+        "Link Vitality, Link Redirection and Link Fiber add their share (125% at max rank) of the Warframe's max health, shields and armor; Enhanced Vitality, Calculated Redirection and Metal Fiber multiply the companion's base."),
+    rule!("companion.recovery_mods", WikiStated, PRIMED_REGEN,
+        "Regen and Primed Regen cut the 60 s incapacitation by 20 s and 35 s and give 10 s of invulnerability on revival; Medi-Pet Kit cuts 15 s and heals 12 health a second, Repair Kit heals 18."),
+    rule!("companion.shield_recharge", Assumed, NONE,
+        "Companion shields recharge like the player's (15 + 5% of max per second, 1 s after a hit, 4 s after a gate); Medi-Pet Kit and Repair Kit add their health per second.",
+        "The wiki gives no companion shield recharge rate."),
+    rule!("companion.aggro", Assumed, NONE,
+        "While the companion is up, each enemy attack goes to it instead of the player 20% of the time (none while it is incapacitated or hidden by Mischief).",
+        "Enemies do shoot companions; how often is not on the wiki. Count hits on the companion vs the player in the Simulacrum."),
+    rule!("companion.decoy_aggro", Assumed, NONE,
+        "While Mischief's decoy is out, it draws 50% of enemy attacks; it has half the Smeeta's health and shields, evades its share of hits, and the Smeeta is hidden and invulnerable until the decoy dies or its time ends.",
+        "The wiki says only that the decoy \"draws fire\"."),
     rule!("companion.attack_rate", Assumed, NONE,
-        "The companion attacks at its weapon's fire rate (attack speed for claws) 70% of the time and spends the rest moving between targets; a weapon with a magazine reloads like the player's.",
-        "A guess until a Simulacrum test counts the companion's hits per 10 s."),
+        "While on a target, the companion attacks at its weapon's fire rate (attack speed for claws) 70% of the time; a weapon with a magazine reloads like the player's. Getting to a new target is rule companion.retarget.",
+        "A guess until a Simulacrum test counts the companion's hits per 10 s on one frozen target."),
+    rule!("companion.retarget", Assumed, NONE,
+        "When its target dies the companion takes 0.5 s to pick the next one; a beast or hound then runs at 10 m/s until within 2.5 m. Robotic weapons only need line of sight.",
+        "No wiki value for companion movement or target switching; count attacks per 10 s with 3 enemies, AI on, against the frozen-target count."),
     rule!("companion.targets", Assumed, NONE,
-        "The companion attacks the enemy nearest the player and hits the body."),
+        "The companion attacks the enemy nearest the player, keeps it until it dies, and hits the body."),
+    rule!("companion.weapon_precept", WikiStated, ASSAULT_MODE,
+        "A sentinel's weapon attacks only with Assault Mode (or its own attack precept: Thumper, Targeting Receptor, Calculated Shot), and only enemies within the precept's range of the player (Assault Mode 30 m)."),
     rule!("companion.no_player_triggers", Assumed, NONE,
         "Companion hits do not trigger the player's mods and arcanes (On Hit, On Critical Hit, On <Status> Effect); the statuses they apply still count toward the player's Condition Overload-type bonuses.",
         "The wiki does not say whether arcanes like Cascadia Flare count companion procs."),
     rule!("companion.no_frame_buffs", Assumed, NONE,
         "The Warframe's buffs on weapons (Roar, Eclipse, strength-scaled bonuses) do not reach the companion's weapon; effects on enemies (armor strip, vulnerability, statuses) do.",
         "Some buffs, Roar among them, say they affect allies; companions may count."),
+    rule!("precept.timing", Assumed, NONE,
+        "Each precept goes off as soon as its cooldown ends and an enemy is in its range, alongside the companion's attacks; only precepts that lock the companion (Focused Prospectus, Equilibrium Audit, Trample) stop its weapon meanwhile. Cooldowns the wiki gives as \"~\" are taken as stated.",
+        "The wiki's precept priority order (slot order) is not modelled; with several precepts ready at once all go off."),
+    rule!("precept.unstated", Assumed, NONE,
+        "Where a precept's wiki article gives no damage type the hit is Impact, no status chance means none, and no crit chance means none; Synergized Prospectus bounces every 0.5 s, Equilibrium Audit's three shockwaves are 1 s apart; an enemy stunned, blinded or disarmed by a precept does not attack meanwhile (like ability.disarm).",
+        "Each is a reading of an article that leaves the number out."),
+    rule!("precept.sharpened_claws", WikiStated, SHARPENED_CLAWS,
+        "Sharpened Claws: every 4 s the Kavat's attack deals its mod's damage multiplier (300% at max rank, multiplying all other bonuses) and strips its armor percentage (120%) of that enemy's armor, once per enemy, for good."),
+    rule!("precept.cats_eye", WikiStated, CATS_EYE,
+        "Cat's Eye adds its critical chance (60 percentage points at max rank) after other bonuses for its duration (10 s) when an enemy is within 25 m; the cooldown (20 s) starts when the buff ends.",
+        ""),
+    rule!("precept.player_only", Assumed, NONE,
+        "Precept buffs for allies reach the player's weapon; the companion's own weapon is not counted among the allies.",
+        "Whether Cat's Eye raises the Kavat's own critical chance is not stated."),
+    rule!("precept.charm", WikiStated, CHARM,
+        "Charm rolls its chance (40% at max rank) every 27 s; a success gives one of six buffs: critical chance set to at least 200% for 30 s (10%), energy refund (20%), triple affinity (10%), instant reload (25%), Reinforced Shields: the next hit negated and 150 overshields (25%), a rare resource (10%). The fight models the critical chance and Reinforced Shields outcomes."),
+    rule!("precept.mischief", WikiStated, MISCHIEF,
+        "Mischief: for 9 s every 7 s (max rank) a decoy with 50% of the Smeeta's health and 15% evasion draws fire while the Smeeta is invisible and invulnerable; both end if the decoy dies.",
+        "Whether the 7 s counts from the start or the end of the decoy is not stated; the fight counts from the end."),
+    rule!("precept.viral_quills", WikiStated, VIRAL_QUILLS,
+        "Viral Quills: every 4 s, 6 quills of 60 Viral at enemies within 20 m, 24% crit, 2.2x, 2.2% status (the card's 40% is a bug); the claws' crit, elemental and status mods apply, damage mods do not.",
+        "The spores Viral procs grow are not modelled."),
+    rule!("precept.aerial_prospectus", WikiStated, AERIAL_PROSPECTUS,
+        "Aerial Prospectus: every ~10 s a beacon at an enemy within 27 m calls an orbital strike ~2 s later, 1200 Blast in 7 m, not affected by mods."),
+    rule!("precept.synergized_prospectus", WikiStated, SYNERGIZED_PROSPECTUS,
+        "Synergized Prospectus: every 10 s a spark seeks the nearest enemy within 30 m and explodes for 300 Electricity in 10 m, ricocheting 7 times to the nearest enemy."),
+    rule!("precept.focused_prospectus", WikiStated, FOCUSED_PROSPECTUS,
+        "Focused Prospectus: every 15 s a beam of 900 Heat over 4.5 s (5 ticks a second, 100% status) while the hound braces.",
+        "The article's notes give 180 per tick, which disagrees with its table's 900 total; the table is used."),
+    rule!("precept.equilibrium_audit", WikiStated, EQUILIBRIUM_AUDIT,
+        "Equilibrium Audit: every 30 s three shockwaves of 300 damage knock down enemies within 15 m while the hound is locked in place."),
+    rule!("precept.repo_audit", WikiStated, REPO_AUDIT,
+        "Repo Audit: every 20 s a 30 m pulse deals 50 Magnetic with a forced proc and disarms the enemies it hits for good."),
+    rule!("precept.diversified_denial", WikiStated, DIVERSIFIED_DENIAL,
+        "Diversified Denial: 3 specters each deal 85% of the hound's damage for 30 s, then 15 s of cooldown; the hound is replaced by them meanwhile."),
+    rule!("precept.vaporize", WikiStated, VAPORIZE,
+        "Vaporize: every 10 s a 600 Radiation beam at an enemy within 30 m, scaled by the sentinel weapon's damage and multishot mods, no crit or status."),
+    rule!("precept.fear_sense", WikiStated, FEAR_SENSE,
+        "Fear Sense: every 10 s enemies within 25 m are marked for 25 s; the Kavat deals +200% damage to them per mark (marks add up), multiplying its other bonuses."),
+    rule!("precept.pounce", WikiStated, POUNCE,
+        "Pounce: every ~8 s the Kavat's attack deals 90% of its modded damage and stuns the enemy for 3.5 s."),
+    rule!("precept.draining_bite", WikiStated, DRAINING_BITE,
+        "Draining Bite: every 20 s an attack at 150% of the claws' modded damage that inflicts 5 Slash procs."),
+    rule!("precept.proboscis", WikiStated, PROBOSCIS,
+        "Proboscis: every ~8 s 100 damage to an enemy within 30 m."),
+    rule!("precept.trample", WikiStated, TRAMPLE,
+        "Trample: every ~8 s a 2.5 s dash of 160 damage with a forced Toxin proc to enemies in its path, scaled by the claws' base damage mods only."),
+    rule!("precept.acidic_spittle", WikiStated, ACIDIC_SPITTLE,
+        "Acidic Spittle: every 5 s 120 Corrosive at an enemy within 30 m that blinds it for 12 s; elemental and status mods apply, damage mods do not."),
+    rule!("precept.arc_coil", WikiStated, ARC_COIL,
+        "Arc Coil: about every second, 100 Electricity with 10% status to up to 7 enemies within 10 m."),
+    rule!("precept.medi_ray", WikiStated, MEDI_RAY,
+        "Medi-Ray: every 60 s the player heals 12% of max health over 4 s."),
+    rule!("precept.protect", WikiStated, PROTECT,
+        "Protect: every 6 s the Kubrow restores 15% of its max shields to the player twice, 1.5 s apart (30% in all), past full as overshields."),
+    rule!("precept.vicious_bond", WikiStated, VICIOUS_BOND,
+        "Vicious Bond: each companion melee hit strips 15% of the enemy's armor.",
+        "Whether the strip stacks and lasts is not stated; the fight stacks it to 100% for good."),
+    rule!("precept.tek_assault", WikiStated, TEK_ASSAULT,
+        "Tek Assault: a lethal hit on the Kavat is ignored 60% of the time, and it is immune for 4 s."),
     rule!("companion.hunter_synergy", WikiStated, HUNTER_SYNERGY,
         "Hunter Synergy adds its share (30% at max rank) of the primary weapon's total modded critical chance to the companion's claws, after their other mods; the Incarnon form does not raise it."),
     rule!("ability.infection", WikiStated, SPORES,
@@ -680,14 +789,6 @@ pub static RULES: &[Rule] = &[
         "A blocking charge stops a whole enemy hit and is spent; the cast ends when the last one is."),
     rule!("ability.gem_companion_beam", WikiStated, PRISMATIC_GEM_ALLIES,
         "Companion weapon attacks make the Prismatic Gem fire too, one beam per ally with its own 0.4 s retarget delay; companions don't get the gem's status bonuses."),
-    rule!("precept.sharpened_claws", WikiStated, SHARPENED_CLAWS,
-        "Sharpened Claws: every 4 s the Kavat's attack deals its mod's damage multiplier (300% at max rank, multiplying all other bonuses) and strips its armor percentage (120%) of that enemy's armor, once per enemy, for good."),
-    rule!("precept.cats_eye", WikiStated, CATS_EYE,
-        "Cat's Eye adds its critical chance (60 percentage points at max rank) after other bonuses for its duration (10 s) when an enemy is within 25 m; the cooldown (20 s) starts when the buff ends.",
-        ""),
-    rule!("precept.player_only", Assumed, NONE,
-        "Precept buffs for allies reach the player's weapon; the companion's own weapon is not counted among the allies.",
-        "Whether Cat's Eye raises the Kavat's own critical chance is not stated."),
     rule!("switch.time", WikiStated, HOLSTER,
         "Swapping between primary and secondary takes about 0.3 s; swapping between a gun and melee is instant.",
         ""),
@@ -878,6 +979,8 @@ pub static ALTERNATIVES: &[Alternative] = &[
         "An Electricity proc keeps ticking where its host died, like a Gas cloud."
     ),
     alt!("companion.attack_rate", "always", "The companion attacks at its weapon's full fire rate the whole fight."),
+    alt!("companion.retarget", "instant", "The companion switches targets instantly and is always within reach."),
+    alt!("companion.aggro", "never", "Enemies attack only the player; the companion is never incapacitated."),
     alt!(
         "companion.no_player_triggers",
         "status_triggers",

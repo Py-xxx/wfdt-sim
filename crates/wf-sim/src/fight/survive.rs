@@ -232,7 +232,13 @@ impl<'a> Run<'a> {
         } else {
             0.0
         };
+        // The companion, its decoy or a precept's hold may take this attack (fight/companion.rs).
+        let aim = self.pet_aim(u);
         for _ in 0..g.pellets.max(1) {
+            if aim != companion::Aim::Player {
+                self.pet_pellet(aim, g.other, g.toxin);
+                continue;
+            }
             if self.rng.chance(self.s.realism.incoming_hit_rate) {
                 if evade > 0.0 {
                     self.rules.add("defense.evasion");

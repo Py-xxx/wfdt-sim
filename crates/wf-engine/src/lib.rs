@@ -10,6 +10,7 @@ pub mod defense;
 pub mod elements;
 pub mod exalted;
 pub mod frame;
+pub mod pet;
 pub mod precept;
 pub mod quant;
 pub mod resolve;

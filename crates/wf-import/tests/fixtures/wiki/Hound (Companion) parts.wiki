@@ -1,0 +1,14 @@
+The '''Core''' determines the appearance of the Hound's torso, and modifies the base stats of the Hound.
+<gallery widths="150" hideaddbutton="true" captionalign="center" spacing="small" bordersize="none" bordercolor="transparent" position="center" >
+Adlet.png|'''[[Core (Component)#Adlet|Adlet]]'''<br/>350 Base Health<br/>450 Base Shields<br/>350 Base Armor
+Garmr.png|'''[[Core (Component)#Garmr|Garmr]]'''<br/>350 Base Health<br/>350 Base Shields<br/>450 Base Armor
+Raiju.png|'''[[Core (Component)#Raiju|Raiju]]'''<br/>450 Base Health<br/>350 Base Shields<br/>350 Base Armor
+</gallery>
+
+===Bracket===
+The '''Bracket''' determines the appearance of the Hound's legs, and modifies the base stats of the Hound. Each Bracket comes equipped with one Precept mod which can only be acquired via owning that particular Bracket, though the mod can be used by any Hound once acquired. Modifiers from Bracket are '''doubled''' once the Hound is Gilded and are additive with mods like {{M|Calculated Redirection}}.
+<gallery widths="150" hideaddbutton="true" captionalign="center" spacing="small" bordersize="none" bordercolor="transparent" position="center" >
+Cela.png|'''[[Bracket#Cela|Cela]]'''<br/>+10% '''(+20%)''' Health<br/>+15% '''(+30%)''' Shields<br/>-5% '''(-10%)''' Armor<br/>{{M|Reflex Denial}} precept.
+Urga.png|'''[[Bracket#Urga|Urga]]'''<br/>+15% '''(+30%)''' Health<br/>-5% '''(-10%)''' Shields<br/>+10% '''(+20%)''' Armor<br/>{{M|Diversified Denial}} precept.
+Zubb.png|'''[[Bracket#Zubb|Zubb]]'''<br/>-5% '''(-10%)''' Health<br/>+10% '''(+20%)''' Shields<br/>+15% '''(+30%)''' Armor<br/>{{M|Evasive Denial}} precept.
+</gallery>
