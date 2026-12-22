@@ -6,9 +6,11 @@
 //! - `record`: stores a test's observations and updates the rule.
 //! - `stale`: stored runs whose rules changed since they ran.
 //! - `patches`: flags rules that new patch notes mention.
+//! - `measured`: realism values measured in the Simulacrum.
 
 pub mod catalog;
 pub mod incoming;
+pub mod measured;
 pub mod patches;
 pub mod plan;
 pub mod sensitivity;

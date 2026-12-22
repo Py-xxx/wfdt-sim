@@ -28,7 +28,7 @@ Tools: `search_items`, `get_item`, `search_mods`, `get_mechanic`, `list_mechanic
 `compute_hit`, `evaluate_build`, `simulate_trace`, `compare_builds`, `explain_build`,
 `optimize` (a job: `job_status`, `job_result`, `cancel_job`), `replay`, `data_status`,
 `query_data`, `save_build`, `list_builds`, and for calibration `sensitivity`, `plan_test`,
-`record_test`, `list_tests`, `get_test`, `stale_results`, `watch_patches`, `reset_rule`, and for
+`record_test`, `measured_values`, `list_tests`, `get_test`, `stale_results`, `watch_patches`, `reset_rule`, and for
 Warframes `get_ability`, `frame_stats`, `draft_script`, `validate_script`, `promote_script`,
 `list_scripts`, and `companion_stats`.
 Every result carries the data version, a confidence level and the assumed rules it
@@ -247,13 +247,26 @@ plausible reading have alternatives the engine can run (`thicc rules --status te
 ./target/release/thicc sensitivity build.json --scenario scenario.json   # what each alternative changes
 ./target/release/thicc plan-test --rule dot.first_tick                    # Simulacrum recipe + predictions
 ./target/release/thicc record-test 1 '[{"key": "dot.Slash.ticks", "value": 6}]'
+# a fight test: any 10-90% spread in a sim report is a fight.<path> key
+./target/release/thicc plan-test --rule enemy.melee_timing --build build.json --scenario butchers.json \
+    --observe fight.survival.hits_taken,fight.survival.enemy_attacks --player good
+./target/release/thicc measure melee_arc 140 --note "Nikana Prime, 10 swings, patch 39.1"  # a measured realism value
 ./target/release/thicc stale                                              # runs to replay
 ./target/release/thicc patches                                            # flag rules new patch notes touch
 ```
 
 A test whose observations fit one reading alone marks the rule measured (adopting the
 alternative as the engine's default if that is what fit); fitting none marks it
-contradicted. `thicc sync` reads new patch notes after importing a new game version.
+contradicted. A rule with no alternative can still be tested: name what to read with
+`--observe` (keys or prefixes) and the test checks the engine's own prediction; a fit
+marks it measured, a mismatch contradicted. Fight readings (hits taken, enemies per
+swing, companion attacks, anything the report has as a spread) are judged against the
+simulated 10-90% range, widened by 10%.
+
+Realism fields that are really game behaviour (`melee_arc`, `incoming_hit_rate`, ...)
+can be stored as measured values with `thicc measure` or the `measured_values` tool;
+every fight then uses them unless the request sets the field itself.
+`thicc sync` reads new patch notes after importing a new game version.
 
 ## Crates
 

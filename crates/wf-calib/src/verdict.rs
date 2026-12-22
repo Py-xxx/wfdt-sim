@@ -107,6 +107,16 @@ fn agrees(tol: Tol, o: &Observation, predicted: &Value) -> (bool, String) {
             let (lo, hi) = ((lo - 0.3).max(0.0), hi + 0.3);
             (a >= lo && a <= hi, format!("{lo:.2}–{hi:.2} s"))
         }
+        Tol::Spread => {
+            let Some(a) = o.value.as_f64() else { return (false, "a number".into()) };
+            let at = |i: usize| predicted.get(i).and_then(Value::as_f64);
+            let (Some(lo), Some(mid), Some(hi)) = (at(0), at(1), at(2)) else {
+                return (false, "a predicted range".into());
+            };
+            let margin = (0.1 * mid.abs()).max(if mid.abs() >= 1.0 { 0.5 } else { 0.02 });
+            let (lo, hi) = ((lo - margin).max(0.0), hi + margin);
+            (a >= lo && a <= hi, format!("{lo:.2}–{hi:.2}"))
+        }
     }
 }
 
@@ -219,6 +229,17 @@ mod tests {
         assert_eq!(judge(&plan(), &[obs("dot.Slash.ticks", json!(9))]).outcome, Outcome::Contradicted);
         let v = judge(&plan(), &[obs("arsenal.damage", json!(1))]);
         assert_eq!((v.outcome, v.unused.len()), (Outcome::Inconclusive, 1));
+    }
+
+    #[test]
+    fn spreads_allow_ten_percent_beyond_the_range() {
+        let o = |v: f64| Observation { key: "x".into(), value: json!(v), samples: None, note: None };
+        let p = json!([6.0, 8.0, 9.0]);
+        assert!(agrees(Tol::Spread, &o(9.8), &p).0);
+        assert!(agrees(Tol::Spread, &o(5.3), &p).0);
+        assert!(!agrees(Tol::Spread, &o(10.0), &p).0);
+        assert!(!agrees(Tol::Spread, &o(4.0), &p).0);
+        assert!(agrees(Tol::Spread, &o(0.06), &json!([0.035, 0.043, 0.054])).0);
     }
 
     #[test]

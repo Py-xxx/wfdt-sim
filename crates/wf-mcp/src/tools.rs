@@ -149,6 +149,9 @@ impl Defaults {
                 self.0.push("realism".into());
             }
         }
+        for f in wf_calib::measured::overlay_stored(store, r) {
+            self.0.push(format!("measured {f}"));
+        }
     }
 
     /// A scenario given by name: one saved in settings as `scenario:<name>`.

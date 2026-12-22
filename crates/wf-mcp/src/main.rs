@@ -135,9 +135,18 @@ struct PlanTestArgs {
     /// Simulacrum target, e.g. {"enemy": "Heavy Gunner", "level": 100, "statuses": {"corrosive": 3}}.
     #[serde(default)]
     target: Option<Value>,
-    /// Optional scenario for a stopwatch time-to-kill check (rules only the simulator uses).
+    /// Optional scenario: the test then also simulates the fight (rules only the simulator uses, and
+    /// fight readings such as hits taken, enemies per swing, companion attacks).
     #[serde(default)]
     scenario: Option<Value>,
+    /// What to read: observable keys or prefixes, e.g. ["fight.survival.hits_taken",
+    /// "fight.enemies_per_swing"]. Any 10–90% spread in a sim report is a `fight.<path>` key. Needed for a
+    /// rule with no alternative (the test then checks the engine's own prediction).
+    #[serde(default)]
+    observe: Vec<String>,
+    /// Realism for the simulated fight (preset name or JSON); perfect play when left out.
+    #[serde(default)]
+    realism: Option<Value>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -161,6 +170,26 @@ struct RecordTestArgs {
     /// What was seen: [{"key": "dot.Slash.ticks", "value": 7}, {"key": "procs.Toxin.share", "value": 41,
     /// "samples": 100}, {"key": "arsenal.elements", "value": ["Viral"]}]. Keys come from the plan's observe list.
     observations: Value,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct MeasuredArgs {
+    /// A realism field measured in the Simulacrum, e.g. "melee_arc" or "incoming_hit_rate". Leave out to list
+    /// the stored values.
+    #[serde(default)]
+    field: Option<String>,
+    /// The measured value (a number, or true/false for a switch).
+    #[serde(default)]
+    value: Option<Value>,
+    /// What was measured and how: game patch, setup, number of tries.
+    #[serde(default)]
+    note: Option<String>,
+    /// The test id from plan_test, if the value came from one.
+    #[serde(default)]
+    test: Option<i64>,
+    /// Forget the field's measured value (the preset's estimate applies again).
+    #[serde(default)]
+    remove: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -723,7 +752,18 @@ impl Server {
         steps, what to read on screen, and the number each reading of the rule predicts, keeping only what tells \
         them apart. For a build: the engine's predictions for the arsenal and damage numbers. Saved as a test id.")]
     async fn plan_test(&self, Parameters(a): Parameters<PlanTestArgs>) -> Result<CallToolResult, ErrorData> {
-        self.read(move |st, s| calib::plan_test(&st.writer, s, a.rule, a.build, a.target, a.scenario)).await
+        self.read(move |st, s| {
+            let req = calib::PlanRequest {
+                rule: a.rule,
+                build: a.build,
+                target: a.target,
+                scenario: a.scenario,
+                observe: a.observe,
+                realism: a.realism,
+            };
+            calib::plan_test(&st.writer, s, req)
+        })
+        .await
     }
 
     #[tool(description = "Plan a Simulacrum test of the damage a Warframe takes: shield and health lost per \
@@ -745,6 +785,14 @@ impl Server {
         (an alternative is adopted as the engine's default); none fits -> contradicted; several -> inconclusive.")]
     async fn record_test(&self, Parameters(a): Parameters<RecordTestArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(move |st, s| calib::record_test(&st.writer, s, a.test, a.observations)).await
+    }
+
+    #[tool(description = "Realism values measured in the Simulacrum (game behaviour such as melee_arc or \
+        incoming_hit_rate). With field and value: store a measured value with a note; every fight then uses it \
+        unless the request sets the field itself (results list it under from_settings as \"measured <field>\"). \
+        With remove: forget it. With nothing: list them.")]
+    async fn measured_values(&self, Parameters(a): Parameters<MeasuredArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, s| calib::measured_values(&st.writer, s, a.field, a.value, a.note, a.test, a.remove)).await
     }
 
     #[tool(description = "Tests planned and recorded, newest first, optionally for one rule or weapon.")]

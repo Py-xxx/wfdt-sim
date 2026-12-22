@@ -51,14 +51,21 @@ pub fn sensitivity(
 
 /// Plans a Simulacrum test for a rule (template setup if none is given) or
 /// for a build, and saves it.
-pub fn plan_test(
-    writer: &Mutex<Store>,
-    store: &Store,
-    rule: Option<String>,
-    build: Option<Value>,
-    target: Option<Value>,
-    scenario: Option<Value>,
-) -> Out {
+/// What plan_test is asked for.
+#[derive(Debug, Default)]
+pub struct PlanRequest {
+    pub rule: Option<String>,
+    pub build: Option<Value>,
+    pub target: Option<Value>,
+    pub scenario: Option<Value>,
+    /// Observable keys or prefixes to read.
+    pub observe: Vec<String>,
+    /// Realism for the simulated fight; perfect play when left out.
+    pub realism: Option<Value>,
+}
+
+pub fn plan_test(writer: &Mutex<Store>, store: &Store, req: PlanRequest) -> Out {
+    let PlanRequest { rule, build, target, scenario, observe, realism } = req;
     if rule.is_none() && build.is_none() {
         return Err("give a rule id, a build, or both".into());
     }
@@ -98,6 +105,15 @@ pub fn plan_test(
             target_json: target_v,
             scenario: sc,
             extra_steps: extra,
+            observe,
+            realism: match realism {
+                Some(r) => {
+                    let mut r = Some(r);
+                    wf_calib::measured::overlay_stored(store, &mut r);
+                    Some(realism_arg(&r)?)
+                }
+                None => None,
+            },
         },
     )?;
     p.notes.append(&mut notes);
@@ -209,4 +225,34 @@ pub fn watch_patches(writer: &Mutex<Store>, store: &Store, pages: usize) -> Out 
 pub fn reset_rule(writer: &Mutex<Store>, store: &Store, id: &str) -> Out {
     wf_calib::reset_rule(&*writer.lock().map_err(err)?, id).map_err(err)?;
     Ok(envelope(store, json!({"rule": id, "status": rules::status(id)}), &BTreeSet::new(), &[]))
+}
+
+/// Lists, stores or forgets realism values measured in the Simulacrum.
+pub fn measured_values(
+    writer: &Mutex<Store>,
+    store: &Store,
+    field: Option<String>,
+    value: Option<Value>,
+    note: Option<String>,
+    test: Option<i64>,
+    remove: bool,
+) -> Out {
+    let mut v = json!({});
+    match (field, value) {
+        (Some(f), _) if remove => {
+            let had = wf_calib::measured::remove(&*writer.lock().map_err(err)?, &f).map_err(err)?;
+            v["removed"] = json!(if had { f } else { format!("{f} had no measured value") });
+        }
+        (Some(f), Some(x)) => {
+            let m =
+                wf_calib::measured::record(&*writer.lock().map_err(err)?, &f, x, note.as_deref().unwrap_or(""), test)
+                    .map_err(err)?;
+            v["stored"] = json!({ f: m });
+        }
+        (Some(f), None) => return Err(format!("give a value for {f} (or remove: true)")),
+        (None, _) => {}
+    }
+    v["measured"] =
+        serde_json::to_value(wf_calib::measured::all(&*writer.lock().map_err(err)?).map_err(err)?).map_err(err)?;
+    Ok(envelope(store, v, &BTreeSet::new(), &[]))
 }

@@ -151,6 +151,29 @@ enum Cmd {
         target: Option<String>,
         #[arg(long)]
         scenario: Option<String>,
+        /// What to read, comma-separated keys or prefixes (e.g. fight.survival.hits_taken,fight.enemies_per_swing).
+        /// Needed for a rule with no alternative.
+        #[arg(long, value_delimiter = ',')]
+        observe: Vec<String>,
+        /// Realism for the simulated fight (preset or JSON); perfect play when left out.
+        #[arg(long)]
+        player: Option<String>,
+    },
+    /// Store, list or forget a realism value measured in the Simulacrum (e.g. melee_arc 140).
+    Measure {
+        /// The realism field; leave out to list stored values.
+        field: Option<String>,
+        /// The measured value (JSON: a number or true/false).
+        value: Option<String>,
+        /// What was measured and how: game patch, setup, number of tries.
+        #[arg(long)]
+        note: Option<String>,
+        /// The test id the value came from.
+        #[arg(long)]
+        test: Option<i64>,
+        /// Forget the field's measured value.
+        #[arg(long)]
+        remove: bool,
     },
     /// Plan a Simulacrum test of the damage a Warframe build takes from an enemy.
     IncomingTest {
@@ -492,7 +515,7 @@ fn main() -> Result<()> {
         Cmd::Audit { build, scenario, player, runs, seed, pair, all_pairs, tags_only, json } => {
             let build: Build = json_arg(&build)?;
             let scenario: Scenario = json_arg(&scenario)?;
-            let realism = realism_of(&player)?;
+            let realism = realism_of(&store, &player)?;
             let cat = StoreCatalog::new(&store);
             if tags_only {
                 let r = wf_engine::resolve(&cat, &build).map_err(anyhow::Error::msg)?;
@@ -558,7 +581,7 @@ fn main() -> Result<()> {
         Cmd::Sim { build, scenario, player, runs, seed, trace, json } => {
             let build: Build = json_arg(&build)?;
             let scenario: Scenario = json_arg(&scenario)?;
-            let realism = realism_of(&player)?;
+            let realism = realism_of(&store, &player)?;
             let opts = SimOptions { runs, seed, trace_seconds: trace, realism };
             let cat = StoreCatalog::new(&store);
             let report = wf_sim::simulate(&cat, &cat, &build, &scenario, &opts).map_err(anyhow::Error::msg)?;
@@ -689,7 +712,7 @@ fn main() -> Result<()> {
                 println!("uncertain rules with no alternative to run: {}", s.untested.join(", "));
             }
         }
-        Cmd::PlanTest { rule, build, target, scenario } => {
+        Cmd::PlanTest { rule, build, target, scenario, observe, player } => {
             let tmpl = rule.as_deref().and_then(wf_calib::plan::template);
             let (bv, tv, extra): (serde_json::Value, serde_json::Value, Vec<String>) = match (&build, &tmpl) {
                 (Some(b), _) => (
@@ -722,10 +745,38 @@ fn main() -> Result<()> {
                     target_json: tv,
                     scenario: sc,
                     extra_steps: extra,
+                    observe: observe.clone(),
+                    realism: player.as_deref().map(|p| realism_of(&store, p)).transpose()?,
                 },
             )
             .map_err(anyhow::Error::msg)?;
             print_plan(&store, &p)?;
+        }
+        Cmd::Measure { field, value, note, test, remove } => {
+            match (field, value) {
+                (Some(f), _) if remove => {
+                    let had = wf_calib::measured::remove(&store, &f)?;
+                    println!("{}", if had { format!("{f}: measured value removed") } else { format!("{f} had none") });
+                }
+                (Some(f), Some(v)) => {
+                    let v: serde_json::Value = serde_json::from_str(&v)?;
+                    wf_calib::measured::record(&store, &f, v, note.as_deref().unwrap_or(""), test)?;
+                }
+                (Some(f), None) => anyhow::bail!("give a value for {f} (or --remove)"),
+                (None, _) => {}
+            }
+            let all = wf_calib::measured::all(&store)?;
+            if all.is_empty() {
+                println!("no measured realism values");
+            }
+            for (k, m) in all {
+                println!(
+                    "  {k:<20} {}  {}{}",
+                    m.value,
+                    m.note,
+                    m.test.map(|t| format!(" (test {t})")).unwrap_or_default()
+                );
+            }
         }
         Cmd::IncomingTest { build, enemy, level, count } => {
             let b: Build = json_arg(&build)?;
@@ -1258,15 +1309,24 @@ fn strip_sources(v: serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// A realism preset name or JSON with overrides.
-fn realism_of(player: &str) -> anyhow::Result<wf_sim::Realism> {
-    if player.trim_start().starts_with('{') {
-        serde_json::from_str::<RealismInput>(player)?
+/// A realism preset name or JSON with overrides, with measured values
+/// (`thicc measure`) for every field it does not set.
+fn realism_of(store: &Store, player: &str) -> anyhow::Result<wf_sim::Realism> {
+    let mut v = Some(if player.trim_start().starts_with('{') {
+        serde_json::from_str::<serde_json::Value>(player)?
     } else {
-        let preset: Preset = serde_json::from_value(serde_json::Value::String(player.to_ascii_lowercase()))
+        let _: Preset = serde_json::from_value(serde_json::Value::String(player.to_ascii_lowercase()))
             .map_err(|_| anyhow::anyhow!("unknown player preset {player:?}; use casual, good or perfect"))?;
-        RealismInput { preset, overrides: Default::default() }
+        serde_json::Value::String(player.to_ascii_lowercase())
+    });
+    let filled = wf_calib::measured::overlay_stored(store, &mut v);
+    if !filled.is_empty() {
+        eprintln!("using measured realism values: {}", filled.join(", "));
     }
-    .resolve()
-    .map_err(anyhow::Error::msg)
+    let input: RealismInput = match v {
+        Some(serde_json::Value::String(p)) => serde_json::from_value(serde_json::json!({ "preset": p }))?,
+        Some(x) => serde_json::from_value(x)?,
+        None => RealismInput::default(),
+    };
+    input.resolve().map_err(anyhow::Error::msg)
 }

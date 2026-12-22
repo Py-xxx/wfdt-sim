@@ -377,7 +377,10 @@ async fn plan_test(
     build: Option<Value>,
     target: Option<Value>,
 ) -> Out {
-    write(app, move |w, s, _| wf_mcp::calib::plan_test(w, s, rule, build, target, None)).await
+    write(app, move |w, s, _| {
+        wf_mcp::calib::plan_test(w, s, wf_mcp::calib::PlanRequest { rule, build, target, ..Default::default() })
+    })
+    .await
 }
 
 /// Plans a test of the damage a Warframe build takes from an enemy.
