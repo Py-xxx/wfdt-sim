@@ -169,6 +169,8 @@ fn steady(manual_reload: bool) -> Realism {
         growth_hit_rate: 0.0,
         incoming_hit_rate: 1.0,
         enemy_fire_share: 1.0,
+        enemy_ai: false,
+        player_movement: 0.0,
         melee_arc: 180.0,
     }
 }
@@ -842,6 +844,7 @@ fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
         armor_reduction: 0.0,
         curse: 0.0,
         field: None,
+        pull: None,
     };
     m(&mut x);
     EnemyEffect::Mark(x)

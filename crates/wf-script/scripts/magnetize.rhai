@@ -9,6 +9,7 @@ fn on_cast(a) {
         radius: 300,
         targets: 1,
         immobilize: true,
+        pull: #{ to: 1.0, reach: 2.0 * a.value("Targeted: field radius"), speed: a.value("Targeted: magnetic pull") },
         vulnerability: a.value("Targeted: damage multiplier") - 1.0,
         field: #{
             radius: a.value("Targeted: field radius"),
@@ -23,5 +24,6 @@ fn on_cast(a) {
             },
         },
     });
-    a.note("the held (protective) form and the pull on nearby enemies are not modelled");
+    a.rule("ability.pull");
+    a.note("the held (protective) form is not modelled; the drag range (4/6/7/8 m) is not in the data, taken as twice the field radius (8 m at max rank, scaled by Range); dragged enemies move at 1 m/s x magnetic pull to within 1 m");
 }

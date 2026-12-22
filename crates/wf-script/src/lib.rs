@@ -65,7 +65,10 @@ What the cast does to enemies (maps; distances in metres from the player; types 
                                  explosion when a marked enemy dies; sparks when it is damaged;
                                  growth: hits on it crit at 300% (Crystallize);
                                  disarm: it cannot attack the player while marked (blind, held);
-                                 slow 0.5: it attacks half as often while marked
+                                 slow 0.5: it attacks (and moves) half as often while marked;
+                                 pull: #{to, speed, reach, on_player}: marked enemies (and any within
+                                 reach of the anchor) move at speed m/s to within `to` m of the marked
+                                 enemy nearest the player, or of the player with on_player
   a.strike(#{hits: [#{type, damage}], radius, procs})          damage once to enemies in range
   a.pulse(#{hit: #{type, damage}, every, targets, radius, seconds, count, status_chance})
                                  damage every `every` s to the nearest `targets` enemies in range

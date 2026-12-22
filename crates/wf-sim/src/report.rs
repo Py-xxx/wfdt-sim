@@ -101,6 +101,9 @@ pub struct SimReport {
     /// What enemies did to the player, when they attack.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub survival: Option<SurvivalReport>,
+    /// Enemy fire and status effects in numbers to compare with the game.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incoming: Option<IncomingReport>,
     /// Median damage per second of fight time.
     pub timeline: Vec<f64>,
     /// Per-run distributions (clear time, time to kill, time to death,
@@ -422,6 +425,7 @@ pub fn aggregate(
             })
             .collect(),
         survival: None,
+        incoming: None,
         timeline,
         histograms,
         trace: runs.first().map(|r| r.trace.clone()).unwrap_or_default(),
@@ -429,6 +433,94 @@ pub fn aggregate(
         notes,
         rules: report,
     }
+}
+
+// enemy realism ------------------------------------------------------------
+
+/// Enemy fire and status effects on the player, per run, named for
+/// comparing with Simulacrum recordings. Rates per 10 s count from spawn
+/// to the end of the fight or to being downed.
+#[derive(Debug, Clone, Serialize)]
+pub struct IncomingReport {
+    /// Shots (swings) per enemy per 10 s it was alive.
+    pub shots_per_enemy_10s: Spread,
+    /// What the fire model gives one enemy of each type in 10 s from its
+    /// first shot, in the open (average pauses, no line-of-sight breaks).
+    pub model_shots_10s: BTreeMap<String, f64>,
+    /// Bursts per enemy per 10 s alive.
+    pub bursts_per_enemy_10s: Spread,
+    /// Pellets that reached the player (blocked ones included) per 10 s.
+    pub hits_per_10s: Spread,
+    /// Share of pellets fired that reached the player.
+    pub hit_share: Spread,
+    /// Damage to Overguard, shields and health per hit that landed.
+    pub damage_per_hit: Spread,
+    /// When the player was downed, over the runs that went down.
+    pub time_to_down: Option<Spread>,
+    pub downed_share: f64,
+    /// Mean distance of the shooter over shots.
+    pub shot_distance: Spread,
+    pub reloads: Spread,
+    pub cover_pauses: Spread,
+    /// Status procs on the player per run and per 10 s, by type.
+    pub procs: BTreeMap<String, Spread>,
+    pub procs_per_10s: BTreeMap<String, Spread>,
+    /// Damage from status ticks per run, by type, and their share of all
+    /// damage taken.
+    pub status_damage: BTreeMap<String, Spread>,
+    pub status_damage_share: Spread,
+    pub energy_drained: Spread,
+}
+
+/// The incoming numbers over the runs, when enemies attacked.
+pub fn incoming(runs: &[RunResult], attackers: &BTreeMap<String, Gun>) -> Option<IncomingReport> {
+    use crate::fight::enemy_ai::RunIncoming;
+    let v: Vec<&RunIncoming> = runs.iter().filter_map(|r| r.incoming.as_ref()).collect();
+    if v.is_empty() {
+        return None;
+    }
+    let per = |x: f64, secs: f64| if secs > 0.0 { x * 10.0 / secs } else { 0.0 };
+    let s = |f: &dyn Fn(&RunIncoming) -> f64| Spread::of(v.iter().map(|x| f(x)));
+    let downs: Vec<f64> = v.iter().filter_map(|x| x.downed_at).collect();
+    let kinds: BTreeSet<&String> = v.iter().flat_map(|x| x.procs.keys().chain(x.status_damage.keys())).collect();
+    let by_kind = |f: &dyn Fn(&RunIncoming, &str) -> f64| -> BTreeMap<String, Spread> {
+        kinds.iter().map(|k| ((*k).clone(), Spread::of(v.iter().map(|x| f(x, k))))).collect()
+    };
+    let procs = |x: &RunIncoming, k: &str| f64::from(x.procs.get(k).copied().unwrap_or(0));
+    let sdmg = |x: &RunIncoming, k: &str| x.status_damage.get(k).copied().unwrap_or(0.0);
+    let damage_taken: Vec<f64> = runs.iter().filter_map(|r| r.survival.as_ref().map(|s| s.damage_taken)).collect();
+    Some(IncomingReport {
+        shots_per_enemy_10s: s(&|x| per(f64::from(x.shots), x.enemy_seconds)),
+        model_shots_10s: attackers
+            .iter()
+            .map(|(k, g)| (k.clone(), crate::fight::enemy_ai::expected_shots(g, 10.0)))
+            .collect(),
+        bursts_per_enemy_10s: s(&|x| per(f64::from(x.bursts), x.enemy_seconds)),
+        hits_per_10s: s(&|x| per(f64::from(x.hits), x.seconds)),
+        hit_share: s(&|x| if x.pellets > 0 { f64::from(x.hits) / f64::from(x.pellets) } else { 0.0 }),
+        damage_per_hit: Spread::of(
+            v.iter().filter(|x| x.hits_landed > 0).map(|x| x.hit_damage / f64::from(x.hits_landed)),
+        ),
+        time_to_down: (!downs.is_empty()).then(|| Spread::of(downs.iter().copied())),
+        downed_share: downs.len() as f64 / v.len() as f64,
+        shot_distance: Spread::of(v.iter().filter(|x| x.shots > 0).map(|x| x.shot_distance / f64::from(x.shots))),
+        reloads: s(&|x| f64::from(x.reloads)),
+        cover_pauses: s(&|x| f64::from(x.cover_pauses)),
+        procs: by_kind(&procs),
+        procs_per_10s: by_kind(&|x, k| per(procs(x, k), x.seconds)),
+        status_damage: by_kind(&sdmg),
+        status_damage_share: Spread::of(v.iter().zip(damage_taken.iter().chain(std::iter::repeat(&0.0))).map(
+            |(x, total)| {
+                let st: f64 = x.status_damage.values().sum();
+                if *total > 0.0 {
+                    st / total
+                } else {
+                    0.0
+                }
+            },
+        )),
+        energy_drained: s(&|x| x.energy_drained),
+    })
 }
 
 #[cfg(test)]

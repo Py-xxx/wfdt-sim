@@ -136,14 +136,25 @@ pub struct Realism {
     /// (`realism.growth_hits`).
     #[serde(default = "default_growth")]
     pub growth_hit_rate: f64,
-    /// Share of enemy shots and swings that hit the player
-    /// (`realism.incoming_hits`).
+    /// With the enemy AI: a scale on its hit chance (1 = the model as is,
+    /// `realism.ai_modifiers`). Without it: share of enemy shots and swings
+    /// that hit the player (`realism.incoming_hits`).
     #[serde(default = "default_incoming")]
     pub incoming_hit_rate: f64,
-    /// Share of the time each enemy is shooting at the player: line of
-    /// sight, cover, AI pauses (`enemy.fire_share`).
+    /// With the enemy AI: chance each burst goes ahead (1 = always,
+    /// `realism.ai_modifiers`). Without it: share of the time each enemy is
+    /// shooting at the player (`enemy.fire_share`).
     #[serde(default = "default_fire_share")]
     pub enemy_fire_share: f64,
+    /// Enemies fire, move and take cover as the AI model says
+    /// (`enemy.burst_fire`, `enemy.aim_graph`, `enemy.ai_movement`). Off:
+    /// steady fire at the weapon's rate, for checking defences.
+    #[serde(default = "yes")]
+    pub enemy_ai: bool,
+    /// Share of the time the player sprints, slides, jumps or wall-runs,
+    /// which spoils enemy aim (`enemy.player_movement`).
+    #[serde(default = "default_movement")]
+    pub player_movement: f64,
     /// Width in degrees of the arc in front of the player a melee swing
     /// sweeps (`melee.sweep_arc`); 360 hits all around.
     #[serde(default = "default_melee_arc")]
@@ -155,10 +166,14 @@ fn default_melee_arc() -> f64 {
 }
 
 fn default_incoming() -> f64 {
-    0.3
+    1.0
 }
 
 fn default_fire_share() -> f64 {
+    1.0
+}
+
+fn default_movement() -> f64 {
     0.4
 }
 
@@ -184,8 +199,10 @@ impl Realism {
                 aiming: false,
                 energy_per_s: 1.5,
                 growth_hit_rate: 0.5,
-                incoming_hit_rate: 0.5,
-                enemy_fire_share: 0.6,
+                incoming_hit_rate: 1.0,
+                enemy_fire_share: 1.0,
+                enemy_ai: true,
+                player_movement: 0.2,
                 melee_arc: 180.0,
             },
             Preset::Good => Realism {
@@ -199,8 +216,10 @@ impl Realism {
                 aiming: true,
                 energy_per_s: 3.0,
                 growth_hit_rate: 0.8,
-                incoming_hit_rate: 0.3,
-                enemy_fire_share: 0.4,
+                incoming_hit_rate: 1.0,
+                enemy_fire_share: 1.0,
+                enemy_ai: true,
+                player_movement: 0.4,
                 melee_arc: 180.0,
             },
             Preset::Perfect => Realism {
@@ -214,8 +233,10 @@ impl Realism {
                 aiming: true,
                 energy_per_s: 1000.0,
                 growth_hit_rate: 1.0,
-                incoming_hit_rate: 0.15,
-                enemy_fire_share: 0.25,
+                incoming_hit_rate: 1.0,
+                enemy_fire_share: 1.0,
+                enemy_ai: true,
+                player_movement: 0.6,
                 melee_arc: 180.0,
             },
         }

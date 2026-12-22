@@ -23,8 +23,10 @@ const FIELDS: { key: string; label: string; unit?: "share" | "s" | "/s" | "bool"
   { key: "aiming", label: "Aiming down sights", unit: "bool" },
   { key: "energy_per_s", label: "Energy income", unit: "/s" },
   { key: "growth_hit_rate", label: "Shots that hit a crystal growth", unit: "share" },
-  { key: "incoming_hit_rate", label: "Enemy shots that hit you", unit: "share" },
-  { key: "enemy_fire_share", label: "Time each enemy fires at you", unit: "share" },
+  { key: "player_movement", label: "Time you spend moving fast (spoils enemy aim)", unit: "share" },
+  { key: "enemy_ai", label: "Enemy AI (bursts, cover, aim by range)", unit: "bool" },
+  { key: "incoming_hit_rate", label: "Scale on enemy hit chance", unit: "share" },
+  { key: "enemy_fire_share", label: "Enemy bursts that go ahead", unit: "share" },
   { key: "melee_arc", label: "Melee swing arc", unit: "°" },
 ];
 const PRESETS = ["casual", "good", "perfect"] as const;

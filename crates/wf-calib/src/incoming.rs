@@ -126,9 +126,10 @@ pub fn plan(cat: &StoreCatalog, input: IncomingInput) -> Result<Plan, String> {
         hypotheses.push(Hypothesis {
             name: name.into(),
             statement: format!(
-                "{} preset: {:.0}% of enemy fire hits, each enemy firing {:.0}% of the time",
+                "{} preset: enemy AI fire, player moving {:.0}% of the time, hit chance x{:.2}, bursts going ahead {:.0}%",
                 if name == "default" { "good (default)" } else { name },
-                real.incoming_hit_rate * 100.0,
+                real.player_movement * 100.0,
+                real.incoming_hit_rate,
                 real.enemy_fire_share * 100.0
             ),
             values,
@@ -149,8 +150,10 @@ pub fn plan(cat: &StoreCatalog, input: IncomingInput) -> Result<Plan, String> {
     ));
     notes.push(
         "the per-hit numbers check enemy.damage_scaling and player.armor/player.shields; shots in 10 s checks \
-         enemy.fire_timing; time to down picks the preset whose incoming fire fits (realism.incoming_hits and \
-         enemy.fire_share together). Enemy status effects are not simulated (enemy.no_status)."
+         enemy.fire_timing (with the enemy AI: enemy.burst_fire, enemy.heavy_sustained); time to down picks \
+         the preset whose incoming fire fits (enemy.aim_graph and enemy.player_movement; without the AI, \
+         realism.incoming_hits and enemy.fire_share). Enemy status procs on the player are simulated \
+         (player_status.*)."
             .into(),
     );
     if gun.pellets > 1 {
@@ -205,6 +208,7 @@ mod tests {
             magazine: Some(magazine),
             reload,
             melee: false,
+            ..Default::default()
         }
     }
 

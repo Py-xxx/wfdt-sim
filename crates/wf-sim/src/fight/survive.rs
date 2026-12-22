@@ -4,7 +4,7 @@
 //! abilities reduce, heal and protect.
 
 use super::*;
-use wf_engine::defense::{self, Pools, OVERSHIELD_CAP, RECHARGE_DELAY, RECHARGE_DELAY_GATED};
+use wf_engine::defense::{self, HitMods, Pools, OVERSHIELD_CAP, RECHARGE_DELAY, RECHARGE_DELAY_GATED};
 use wf_engine::frame::Defense;
 
 /// A melee enemy swings only this close (`enemy.melee_timing`).
@@ -53,7 +53,10 @@ impl<'a> Run<'a> {
     }
 
     fn armor_now(&self) -> f64 {
-        self.s.defense.as_ref().map(|d| d.armor).unwrap_or(0.0) + self.bonus(|d| d.armor_bonus) + self.grow_armor()
+        let armor =
+            self.s.defense.as_ref().map(|d| d.armor).unwrap_or(0.0) + self.bonus(|d| d.armor_bonus) + self.grow_armor();
+        // Heat and Corrosive procs on the player (`player_status.*`).
+        armor * self.pst.armor_keep(self.t)
     }
 
     /// Brings healing and shield recharge up to now.
@@ -194,6 +197,10 @@ impl<'a> Run<'a> {
             self.push(until.max(t + 0.05), EvKind::EnemyAttack(u));
             return;
         }
+        if self.ai_on() {
+            self.ai_attack(u);
+            return;
+        }
         let share = self.s.realism.enemy_fire_share.clamp(0.0, 1.0);
         if share < 1.0 {
             self.rules.add("enemy.fire_share");
@@ -215,55 +222,13 @@ impl<'a> Run<'a> {
         } else {
             self.rules.add("enemy.fire_timing");
         }
-        self.rules.add("enemy.damage_scaling");
-        self.rules.add("enemy.no_status");
         self.rules.add("realism.incoming_hits");
-        if let Some(sv) = self.out.survival.as_mut() {
-            sv.attacks += 1;
-        }
-        let ranged = !g.melee;
-        // Evasion: chances to be hit multiply across effects.
-        let evade = if ranged && self.s.frame.is_some() {
-            1.0 - self
-                .active_defenses()
-                .into_iter()
-                .map(|(i, di)| 1.0 - self.defense_spec(i, di).evasion.clamp(0.0, 1.0))
-                .product::<f64>()
-        } else {
-            0.0
-        };
-        for _ in 0..g.pellets.max(1) {
-            if self.rng.chance(self.s.realism.incoming_hit_rate) {
-                if evade > 0.0 {
-                    self.rules.add("defense.evasion");
-                    if self.rng.chance(evade) {
-                        if let Some(sv) = self.out.survival.as_mut() {
-                            sv.evaded += 1;
-                        }
-                        continue;
-                    }
-                }
-                self.take_hit(g.other, g.toxin, ranged);
-                if self.me.dead {
-                    return;
-                }
-            }
+        self.ai.out.shots += 1;
+        if self.land_attack(u, g, self.s.realism.incoming_hit_rate) {
+            return;
         }
         // Slowed enemies attack less often.
-        let slow = if self.units[u].overguard > 0.0 {
-            0.0
-        } else {
-            self.units[u]
-                .marks
-                .iter()
-                .filter(|(_, until)| *until > t)
-                .filter_map(|(i, _)| self.mark_spec(*i).map(|m| m.slow))
-                .fold(0.0, f64::max)
-                .clamp(0.0, 0.95)
-        };
-        if slow > 0.0 {
-            self.rules.add("ability.slow");
-        }
+        let slow = self.slow_of(u);
         let stretch = 1.0 / (1.0 - slow);
         let next = match g.magazine {
             Some(m) if m > 0 => {
@@ -281,16 +246,63 @@ impl<'a> Run<'a> {
         self.push(next, EvKind::EnemyAttack(u));
     }
 
-    /// One hit on the player.
-    fn take_hit(&mut self, other: f64, toxin: f64, ranged: bool) {
+    /// One attack of `g` from `u`: each pellet hits with chance `p`, past
+    /// evasion, and may proc. True when the player is down.
+    pub(super) fn land_attack(&mut self, u: usize, g: &Gun, p: f64) -> bool {
+        let _ = u;
+        self.rules.add("enemy.damage_scaling");
+        if let Some(sv) = self.out.survival.as_mut() {
+            sv.attacks += 1;
+        }
+        let ranged = !g.melee;
+        // Evasion: chances to be hit multiply across effects.
+        let evade = if ranged && self.s.frame.is_some() {
+            1.0 - self
+                .active_defenses()
+                .into_iter()
+                .map(|(i, di)| 1.0 - self.defense_spec(i, di).evasion.clamp(0.0, 1.0))
+                .product::<f64>()
+        } else {
+            0.0
+        };
+        for _ in 0..g.pellets.max(1) {
+            self.ai.out.pellets += 1;
+            if self.rng.chance(p) {
+                if evade > 0.0 {
+                    self.rules.add("defense.evasion");
+                    if self.rng.chance(evade) {
+                        if let Some(sv) = self.out.survival.as_mut() {
+                            sv.evaded += 1;
+                        }
+                        continue;
+                    }
+                }
+                self.ai.out.hits += 1;
+                if let Some(dealt) = self.hit_player(g.other, g.toxin, ranged, false, false) {
+                    self.ai.out.hits_landed += 1;
+                    self.ai.out.hit_damage += dealt;
+                    if !self.me.dead {
+                        self.maybe_proc(g);
+                    }
+                }
+                if self.me.dead {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// One hit on the player, or a status tick (`dot`: not counted as a
+    /// hit; `bleed`: past armor). The damage dealt, or None when blocked.
+    pub(super) fn hit_player(&mut self, other: f64, toxin: f64, ranged: bool, dot: bool, bleed: bool) -> Option<f64> {
         self.me_update();
         let t = self.t;
-        let sv_hit = |r: &mut Run| {
-            if let Some(sv) = r.out.survival.as_mut() {
+        if !dot {
+            if let Some(sv) = self.out.survival.as_mut() {
                 sv.hits += 1;
             }
-        };
-        sv_hit(self);
+        }
         let shields_empty = self.me.shield + self.me.overshield <= 0.0;
         if t < self.me.invuln_until || t < self.me.gate_until {
             if t < self.me.invuln_until {
@@ -299,13 +311,18 @@ impl<'a> Run<'a> {
             if t < self.me.gate_until {
                 self.me.regen_at = self.me.regen_at.max(t + RECHARGE_DELAY_GATED);
             }
-            if let Some(sv) = self.out.survival.as_mut() {
-                sv.blocked += 1;
+            if !dot {
+                self.rules.add("player_status.blocked_no_proc");
+                if let Some(sv) = self.out.survival.as_mut() {
+                    sv.blocked += 1;
+                }
             }
-            return;
+            return None;
         }
         // A blocking charge stops the hit outright (Mesmer Skin).
-        if let Some((i, di)) = self.active_defenses().into_iter().find(|&(i, di)| self.fs.def[i][di].blocks > 0) {
+        let charge =
+            if dot { None } else { self.active_defenses().into_iter().find(|&(i, di)| self.fs.def[i][di].blocks > 0) };
+        if let Some((i, di)) = charge {
             self.rules.add("ability.block_charges");
             let inv = self.defense_spec(i, di).block_invulnerable;
             let st = &mut self.fs.def[i][di];
@@ -319,7 +336,7 @@ impl<'a> Run<'a> {
                 self.fs.def[i][di].until = t;
                 self.spent(i);
             }
-            return;
+            return None;
         }
         let mut keep = 1.0;
         for (i, di) in self.active_defenses() {
@@ -342,14 +359,16 @@ impl<'a> Run<'a> {
             overguard: self.me.overguard,
             armor: self.armor_now(),
         };
-        let r = defense::apply_hit(&mut p, other, toxin, keep);
+        let mods = HitMods { skip_armor: bleed, ..self.pst.mods(t) };
+        let r = defense::apply_hit_with(&mut p, other, toxin, keep, mods);
         self.me.health = p.health;
         self.me.shield = p.shield;
         self.me.overshield = p.overshield;
         self.me.overguard = p.overguard;
         if r.to_shield > 0.0 || r.gate || shields_empty {
             let delay = if self.me.shield <= 0.0 { RECHARGE_DELAY_GATED } else { RECHARGE_DELAY };
-            self.me.regen_at = t + delay;
+            // Magnetic stops recharge until it ends (`player_status.magnetic`).
+            self.me.regen_at = (t + delay).max(self.pst.magnetic_until());
         }
         if r.gate {
             self.rules.add("player.shield_gate");
@@ -376,5 +395,6 @@ impl<'a> Run<'a> {
             }
             self.trace(|| "the player dies".to_string());
         }
+        Some(r.to_overguard + r.to_shield + r.to_health)
     }
 }
