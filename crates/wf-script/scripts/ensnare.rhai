@@ -8,6 +8,8 @@ fn on_cast(a) {
         radius: 2.0 * a.value("spread radius"),
         immobilize: true,
         disarm: true,
+        pull: #{ to: 1.5, speed: 10.0 },
     });
-    a.note("held enemies are those within twice the spread radius of the player (target and branch pulls); the pull itself is not modelled");
+    a.rule("ability.pull");
+    a.note("held enemies are those within twice the spread radius of the player (target and branch pulls); all are pulled to within 1.5 m of the held enemy nearest the player at 10 m/s");
 }

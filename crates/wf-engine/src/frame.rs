@@ -446,6 +446,23 @@ pub struct Mark {
     /// it to enemies inside (Magnetize).
     #[serde(default)]
     pub field: Option<Box<Field>>,
+    /// Pulls enemies together (Ensnare, Magnetize, Strangledome: `ability.pull`).
+    #[serde(default)]
+    pub pull: Option<Pull>,
+}
+
+/// A pull: enemies marked by the cast, and unmarked ones within `reach` of
+/// the anchor, move at `speed` m/s until within `to` m of it. The anchor is
+/// the marked enemy nearest the player, or the player with `on_player`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pull {
+    pub to: f64,
+    pub speed: f64,
+    #[serde(default)]
+    pub reach: f64,
+    #[serde(default)]
+    pub on_player: bool,
 }
 
 /// Magnetize's field (`ability.magnetize_field`): it stores `absorb` of the

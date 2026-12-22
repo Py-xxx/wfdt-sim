@@ -145,6 +145,15 @@ const HOLSTER: &str = "https://wiki.warframe.com/w/Holster?oldid=2797787";
 const PRIMARY_DEXTERITY: &str = "https://wiki.warframe.com/w/Primary_Dexterity?oldid=2821994";
 const VIGOROUS_SWAP: &str = "https://wiki.warframe.com/w/Vigorous_Swap?oldid=2792672";
 const FURAX_BODY_COUNT: &str = "https://wiki.warframe.com/w/Amalgam_Furax_Body_Count?oldid=2831726";
+// enemy realism
+const ACCURACY: &str = "https://wiki.warframe.com/w/Accuracy?oldid=2789449";
+const ENEMY_BEHAVIOR: &str = "https://wiki.warframe.com/w/Enemy_Behavior?oldid=2827587";
+const LANCER: &str = "https://wiki.warframe.com/w/Lancer?oldid=2798818";
+const HEAVY_GUNNER: &str = "https://wiki.warframe.com/w/Heavy_Gunner?oldid=2759560";
+const SLASH: &str = "https://wiki.warframe.com/w/Damage/Slash_Damage?oldid=2836355";
+const TOXIN: &str = "https://wiki.warframe.com/w/Damage/Toxin_Damage?oldid=2832154";
+const MAGNETIC: &str = "https://wiki.warframe.com/w/Damage/Magnetic_Damage?oldid=2821925";
+const IMPACT: &str = "https://wiki.warframe.com/w/Damage/Impact_Damage?oldid=2830212";
 const NONE: &str = "";
 
 macro_rules! rule {
@@ -497,6 +506,80 @@ pub static RULES: &[Rule] = &[
     rule!("enemy.movement", Assumed, NONE,
         "Melee units run at 6 m/s to 2 m from the player; other units walk at 4 m/s to 12 m and stop.",
         "Placeholder speeds until behaviour archetypes are measured."),
+    // enemy realism ------------------------------------------------------
+    // Enemy AI fire, movement and pulls, and enemy status effects on the
+    // player (crates/wf-sim/src/fight/enemy_ai.rs, movement.rs).
+    rule!("enemy.weapon_stats", Assumed, ENEMIES,
+        "An enemy's gun uses the player version's fire rate, magazine, reload and spool as the weapon data lists them; with no weapon in the data it fires once a second with no reload.",
+        "Enemy weapon versions may differ from the player's; a Simulacrum count of shots in a burst and the time between bursts would settle it."),
+    rule!("enemy.burst_fire", Assumed, LANCER,
+        "Ranged enemies other than heavies fire in bursts: the attack's BurstCount where the enemy data lists one, else 5 shots (the Elite Lancer's listed count), at the weapon's fire rate, then pause 1-2 s (uniform) before the next burst.",
+        "The Lancer page says Lancers mostly fire in bursts; it gives no counts or pauses."),
+    rule!("enemy.heavy_sustained", Assumed, HEAVY_GUNNER,
+        "Heavy units (type Heavy) keep firing until the magazine is empty, spooling up like the player weapon (timing.spool), then reload; they never take cover.",
+        "The Heavy Gunner page describes suppressing fire that peaks after spooling and advises attacking while she reloads; the Enemy Behavior page says heavy units do not hide."),
+    rule!("enemy.cover_after_reload", Assumed, ENEMY_BEHAVIOR,
+        "After reloading, a non-heavy ranged enemy takes cover with 50% chance for 2-4 s (uniform): it neither fires nor moves.",
+        "The Enemy Behavior page says units that run dry are more likely to strafe, back off or take cover; the chance and time are guesses."),
+    rule!("enemy.acquire", Assumed, ACCURACY,
+        "An enemy's first attack comes 1-1.5 s (uniform) after it spawns; its hit chance starts at 50% of its aim curve and rises linearly to the full curve over 2 s from its first shot.",
+        "The Accuracy page says enemies need time to reach full aim once aware of the player; the times are guesses."),
+    rule!("enemy.aim_graph", Assumed, ACCURACY,
+        "Each ranged shot (each pellet) hits with a chance that depends on range and weapon type (piecewise linear): rifle 80% at 0 m, 70% at 10, 45% at 25, 25% at 50; heavy 70/60/40/20%; pistol 90% at 0, 75% at 8, 40% at 20, 15% at 40; shotgun 90% at 0, 70% at 5, 35% at 12, 10% at 25; sniper 30% at 0, 50% at 10, 80% at 30, 60% at 60.",
+        "The Accuracy page (a section marked speculation) says each enemy weapon has an AimGraph of hit chance by range, pistols best up close and snipers best at range; the graphs are images with no values."),
+    rule!("enemy.player_movement", Assumed, ACCURACY,
+        "Ranged hit chance is multiplied by 1 - 0.5 x realism player_movement (share of time the player sprints, slides, jumps or wall-runs): casual 20%, good 40%, perfect 60%.",
+        "Update 15.5 on the Accuracy page: player movement lowers enemy accuracy, more the faster the player moves; the size is a guess."),
+    rule!("enemy.melee_hits", Assumed, NONE,
+        "A melee swing within reach (2.5 m) hits 80% of the time, once a second.",
+        "Swing speed and how often a swing whiffs are not in the data."),
+    rule!("realism.ai_modifiers", Assumed, NONE,
+        "With the enemy AI on, realism incoming_hit_rate multiplies the AI's hit chance and enemy_fire_share is the chance each burst goes ahead (otherwise the enemy holds for a burst and a pause); both are 1 in every preset.",
+        "Kept as knobs for calibration against Simulacrum time-to-down runs."),
+    rule!("enemy.ai_movement", Assumed, ENEMY_BEHAVIOR,
+        "Every 0.5 s each enemy picks a course: melee units run at 6 m/s to 2 m from the player; gunners walk at 4 m/s into a range band (rifle 10-20 m, heavy 8-15, pistol 6-15, shotgun 4-10, sniper 25-40) and hold there; units push apart to keep 1.5 m between them; slows cut movement speed like attack speed.",
+        "The page says melee units rush and gunners use cover and avoid other enemies while pathing; speeds and bands are guesses."),
+    rule!("ability.slow_movement", WikiStated, MOLECULAR_PRIME,
+        "A slow (Molecular Prime's) slows enemy movement as well as their attacks."),
+    rule!("ability.pull", Assumed, NONE,
+        "A pull (Ensnare, Magnetize, Strangledome) moves enemies in a straight line at the script's pull speed until they are within its gather distance of the anchor (the marked enemy nearest the player, or the player); units with Overguard are not pulled.",
+        "The ability pages give pull ranges but not pull speeds."),
+    rule!("player_status.procs", WikiStated, STATUS,
+        "Each enemy pellet that lands procs at its attack's status chance, the type drawn in proportion to its damage types; a player carries at most one stack of each type, so a new proc refreshes it; Overguard grants status immunity."),
+    rule!("player_status.blocked_no_proc", Assumed, NONE,
+        "Hits stopped by invulnerability, a shield gate or a blocking charge proc nothing.",
+        "The pages do not say whether a blocked hit can still proc."),
+    rule!("player_status.dot_ticks", Assumed, DOT,
+        "Player damage-over-time procs tick once a second for 6 s, the first tick 1 s after the proc, on the hit's total damage at the enemy's level.",
+        "Taken from how enemy procs tick."),
+    rule!("player_status.slash", WikiStated, STATUS,
+        "Slash on the player: bleed for 10% of the hit's damage per second for 6 s, past armor."),
+    rule!("player_status.slash_shields", WikiStated, SLASH,
+        "Bleed does not bypass shields: its ticks hit shields first."),
+    rule!("player_status.toxin", WikiStated, TOXIN,
+        "Toxin on the player: 50% of the hit's damage per second as Toxin for 6 s; Toxin skips player shields but not Overguard."),
+    rule!("player_status.heat_dot", Assumed, STATUS,
+        "Heat on the player: 50% of the hit's damage per second as Heat for 6 s.",
+        "The page says 50% base Heat damage over 6 seconds for players; we read it as per second, as for enemies."),
+    rule!("player_status.heat_strip", WikiStated, HEAT,
+        "Heat strips the player's armor by 15.9%, 29.3%, 40.5% then 50% over 2 s and gives it back over 6 s once the proc ends."),
+    rule!("player_status.gas", WikiStated, STATUS,
+        "Gas on the player: 50% of the hit's damage per second as Gas for 6 s."),
+    rule!("player_status.corrosive", WikiStated, STATUS,
+        "Corrosive on the player: armor -26% for 8 s."),
+    rule!("player_status.strips_add", Assumed, NONE,
+        "Heat and Corrosive armor losses on the player add together.",
+        "Not stated for players."),
+    rule!("player_status.viral", WikiStated, STATUS,
+        "Viral on the player: damage to health x2 for 6 s."),
+    rule!("player_status.magnetic", Assumed, MAGNETIC,
+        "Magnetic on the player: damage to shields x2, no shield recharge, and 30 energy drained at once and each second, for 3 s.",
+        "The Magnetic page says 3 s and 90 energy in all since a patch; the Status Effect page says 4 s and 20 energy a second."),
+    rule!("player_status.no_effect", WikiStated, IMPACT,
+        "Impact procs do nothing to players (no stagger); Electricity on the player only hurts allies within 3 m (Status Effect page)."),
+    rule!("player_status.not_simulated", Assumed, STATUS,
+        "Puncture (player deals less damage), Cold (player slowed), Radiation (player accuracy) and Blast procs on the player are counted but have no effect here.",
+        "Their effects change the player's own damage and timing, which the fight does not tie to enemy procs yet."),
     // Weapon timing
     rule!("timing.fire_rate", WikiStated, FIRE,
         "Modded fire rate = base × (1 + fire rate bonus); shots are 1 / fire rate apart."),

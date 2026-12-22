@@ -1132,15 +1132,50 @@ fn print_sim(r: &SimReport) {
             println!("attacks disarmed  {}", spread(&s.disarmed));
         }
         for (k, g) in &s.attackers {
+            let burst = match (g.melee, g.burst) {
+                (true, _) => String::new(),
+                (false, 0) => ", fires until empty".into(),
+                (false, b) => format!(", bursts of {b}"),
+            };
             println!(
-                "  {k}: {} {} per hit x{} every {} s{}{}",
+                "  {k}: {} {} per hit x{} every {} s{}{}{}, status {}%",
                 g.attack,
                 num1(g.other + g.toxin),
                 g.pellets,
                 num(g.interval),
                 g.weapon.as_ref().map(|w| format!(" ({w})")).unwrap_or_default(),
-                if g.melee { ", melee" } else { "" }
+                if g.melee { ", melee" } else { "" },
+                burst,
+                num(g.status_chance * 100.0)
             );
+        }
+    }
+    if let Some(i) = &r.incoming {
+        println!("incoming (compare with the game; rates from spawn to the end or to being downed)");
+        println!("  shots/enemy/10s {}", spread(&i.shots_per_enemy_10s));
+        for (k, n) in &i.model_shots_10s {
+            println!("    {k}: {} shots in 10 s of open fire from the first shot (model)", num1(*n));
+        }
+        println!("  bursts/enemy/10s {}", spread(&i.bursts_per_enemy_10s));
+        println!("  hits/10s        {}", spread(&i.hits_per_10s));
+        println!("  hit share       {}", spread(&i.hit_share));
+        println!("  damage per hit  {}", spread(&i.damage_per_hit));
+        match &i.time_to_down {
+            Some(t) => println!("  time to down    {}   downed in {}% of runs", spread(t), num(i.downed_share * 100.0)),
+            None => println!("  time to down    never downed"),
+        }
+        println!("  shot distance   {} m", spread(&i.shot_distance));
+        println!("  reloads         {}   cover pauses {}", spread(&i.reloads), spread(&i.cover_pauses));
+        for (k, p) in &i.procs {
+            let per = i.procs_per_10s.get(k).map(|x| num1(x.median)).unwrap_or_default();
+            let dmg = i.status_damage.get(k).filter(|d| d.p90 > 0.0).map(|d| format!(", damage {}", spread(d)));
+            println!("  {k:<9} procs  {}   ({per}/10s){}", spread(p), dmg.unwrap_or_default());
+        }
+        if i.status_damage_share.p90 > 0.0 {
+            println!("  status share of damage taken {}", spread(&i.status_damage_share));
+        }
+        if i.energy_drained.p90 > 0.0 {
+            println!("  energy drained  {}", spread(&i.energy_drained));
         }
     }
     if !r.timeline.is_empty() {

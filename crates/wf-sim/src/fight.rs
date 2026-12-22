@@ -49,7 +49,7 @@ pub struct Template {
 
 /// One enemy type's attack on the player, already level-scaled
 /// (`enemy.damage_scaling`, `enemy.fire_timing`, `enemy.melee_timing`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Gun {
     /// The wiki attack used (`Shot Damage`, `Melee Damage`).
     pub attack: String,
@@ -64,6 +64,14 @@ pub struct Gun {
     pub magazine: Option<u32>,
     pub reload: f64,
     pub melee: bool,
+    /// Enemy AI (`enemy.aim_graph`, `enemy.burst_fire`): aim curve, shots
+    /// per burst (0: until the magazine is empty), spool shots, and status
+    /// chance per pellet with the damage share of each type.
+    pub aim: Aim,
+    pub burst: u32,
+    pub spool: Option<f64>,
+    pub status_chance: f64,
+    pub procs: Vec<(DamageType, f64)>,
 }
 
 /// The player's defences at the start, when enemies attack.
@@ -331,6 +339,8 @@ pub struct RunResult {
     pub timeline: Vec<f64>,
     /// What enemies did to the player, when they attack.
     pub survival: Option<RunSurvival>,
+    /// Enemy fire and status effects, for comparing with the game.
+    pub incoming: Option<RunIncoming>,
     /// Companion attacks made, and the damage of their hits (their status
     /// ticks count under the status's own source).
     pub companion_attacks: u32,
@@ -437,6 +447,8 @@ enum EvKind {
     },
     /// A swap to this gun ends (On Equip effects start).
     Equip(usize),
+    /// Enemy AI and the player's status effects (enemy realism).
+    Incoming(AiEv),
     End,
 }
 
@@ -506,9 +518,11 @@ struct Strip {
 struct Unit {
     template: usize,
     spawn_t: f64,
-    /// When the unit started walking from `pos0` (spawn, or a Bind pull).
+    /// When the unit started walking from `pos0` (spawn, or a Bind pull)
+    /// towards `dest` (`movement.rs`).
     move_t: f64,
     pos0: (f64, f64),
+    dest: (f64, f64),
     speed: f64,
     stop: f64,
     health: f64,
@@ -771,6 +785,9 @@ pub struct Run<'a> {
     /// Whipclaw's combo (casts in a row) and when it was last cast.
     whip_combo: u32,
     whip_last: f64,
+    /// Enemy AI and the player's status effects (enemy realism).
+    ai: AiState,
+    pst: PlayerStatus,
 }
 
 /// (weapon, combo steps, active casts, marks, precepts, extra buffs).
@@ -797,6 +814,11 @@ mod fields;
 mod powers;
 use fields::FieldState;
 mod survive;
+// enemy realism
+pub mod enemy_ai;
+mod movement;
+use enemy_ai::{AiEv, AiState, PlayerStatus};
+pub use enemy_ai::{Aim, RunIncoming};
 use powers::{GrowState, InfectState, Src};
 
 fn falloff_factor(f: &Option<Falloff>, d: f64) -> f64 {
@@ -884,6 +906,8 @@ impl<'a> Run<'a> {
             spreading: false,
             whip_combo: 0,
             whip_last: f64::NEG_INFINITY,
+            ai: AiState::default(),
+            pst: PlayerStatus::default(),
         };
         if let Some(f) = &s.frame {
             let n = f.resolved.outcomes.len();
@@ -957,14 +981,7 @@ impl<'a> Run<'a> {
         if !un.alive {
             return un.death_pos;
         }
-        let (x, y) = un.pos0;
-        let d0 = (x * x + y * y).sqrt();
-        let travel = (un.speed * (self.t - un.move_t).max(0.0)).min((d0 - un.stop).max(0.0));
-        if d0 <= 0.0 || travel <= 0.0 {
-            return un.pos0;
-        }
-        let k = (d0 - travel) / d0;
-        (x * k, y * k)
+        movement::along(un.pos0, un.dest, un.speed, self.t - un.move_t)
     }
 
     fn alive_units(&self) -> Vec<usize> {
@@ -1559,6 +1576,7 @@ impl<'a> Run<'a> {
                     let d = self.rng.f64();
                     let un = &mut self.units[v];
                     un.pos0 = (pos.0 + d * a.cos(), pos.1 + d * a.sin());
+                    un.dest = movement::toward_player(un.pos0, un.stop);
                     un.move_t = t;
                     pulled += 1;
                 }
@@ -2566,7 +2584,7 @@ impl<'a> Run<'a> {
                     (0.0, 0.0)
                 };
                 let moving = sc.moving && !dummy;
-                if moving {
+                if moving && !self.s.realism.enemy_ai {
                     self.rules.add("enemy.movement");
                 }
                 let (speed, stop) = match (moving, tpl.melee) {
@@ -2579,6 +2597,7 @@ impl<'a> Run<'a> {
                     spawn_t: self.t,
                     move_t: self.t,
                     pos0: (sc.distance + ox, oy),
+                    dest: movement::toward_player((sc.distance + ox, oy), stop),
                     speed,
                     stop,
                     health: if dummy { f64::INFINITY } else { tpl.scaled.health },
@@ -2603,14 +2622,7 @@ impl<'a> Run<'a> {
                     last_src: Src::Weapon,
                     last_weapon: 0,
                 });
-                if self.me.on && !dummy {
-                    if let Some(g) = &tpl.gun {
-                        let u = self.units.len() - 1;
-                        self.units[u].phase = self.rng.f64() * survive::FIRE_CYCLE;
-                        let first = self.t + 1.0 + self.rng.f64() * g.interval;
-                        self.push(first, EvKind::EnemyAttack(u));
-                    }
-                }
+                self.ai_spawn(self.units.len() - 1);
             }
             if dummy {
                 break;
@@ -2787,6 +2799,7 @@ impl<'a> Run<'a> {
                 EvKind::Precept(i) => self.precept_buff(i),
                 EvKind::Charge { cast, effect, generation } => self.charge(cast, effect, generation),
                 EvKind::Infect { cast, generation } => self.infect_tick(cast, generation),
+                EvKind::Incoming(e) => self.ai_event(e),
                 EvKind::End => self.ended = true,
             }
         }
@@ -2798,6 +2811,7 @@ impl<'a> Run<'a> {
             self.me_update();
         }
         let end = self.t;
+        self.ai_finish(end);
         self.combo_accum();
         if self.multi() {
             let role = self.s.weapons[self.cur].role.clone();

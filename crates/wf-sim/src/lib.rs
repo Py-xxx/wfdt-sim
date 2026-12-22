@@ -14,7 +14,7 @@ pub mod rng;
 pub mod scaling;
 pub mod scenario;
 
-pub use fight::{Gun, RunResult, TraceLine};
+pub use fight::{Aim, Gun, RunIncoming, RunResult, TraceLine};
 pub use report::{SimReport, Spread};
 pub use scenario::{Preset, Realism, RealismInput, Scenario, ScenarioKind, Spawn};
 
@@ -123,7 +123,33 @@ pub fn enemy_gun(foe: &Foe, level: f64, melee: bool) -> Option<Gun> {
         }
         _ => (1.0, None, 0.0, None),
     };
-    Some(Gun { attack: attack.name.clone(), weapon, other, toxin, pellets, interval, magazine, reload, melee })
+    let kind = e.kind.as_deref().unwrap_or("").to_ascii_lowercase();
+    let aim = fight::Aim::of(foe.weapon.as_ref(), &kind, melee);
+    // Heavies fire until the magazine is empty (`enemy.heavy_sustained`);
+    // others in bursts (`enemy.burst_fire`).
+    let burst = match (aim, attack.burst_count) {
+        (fight::Aim::Heavy, _) => 0,
+        (_, Some(b)) if b >= 1.0 => b.round() as u32,
+        _ => fight::enemy_ai::DEFAULT_BURST,
+    };
+    let spool = foe.weapon.as_ref().and_then(|w| w.spool.as_ref()).map(|s| s.value).filter(|s| *s > 0.0);
+    let procs = attack.damage.iter().map(|(t, d)| (t.clone(), *d)).filter(|(_, d)| *d > 0.0).collect();
+    Some(Gun {
+        attack: attack.name.clone(),
+        weapon,
+        other,
+        toxin,
+        pellets,
+        interval,
+        magazine,
+        reload,
+        melee,
+        aim,
+        burst,
+        spool: if melee { None } else { spool },
+        status_chance: attack.status_chance.unwrap_or(0.0).max(0.0),
+        procs,
+    })
 }
 
 /// Simulates with the weapon, mods and enemies already looked up; `units`
@@ -400,6 +426,7 @@ pub fn simulate_resolved(
     if let Some(d) = &setup.defense {
         let attackers =
             setup.templates.iter().filter_map(|t| t.gun.clone().map(|g| (t.scaled.name.clone(), g))).collect();
+        report.incoming = report::incoming(&results, &attackers);
         report.survival = Some(report::survival(&results, d, attackers));
     }
     let ids: std::collections::BTreeSet<&'static str> = report.rules.used.iter().copied().chain(rules.ids()).collect();

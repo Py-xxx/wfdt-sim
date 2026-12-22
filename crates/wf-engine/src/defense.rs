@@ -72,6 +72,27 @@ pub struct HitResult {
 /// Toxin, and everything once shields are empty, goes to health through
 /// armor and reductions.
 pub fn apply_hit(p: &mut Pools, other: f64, toxin: f64, keep: f64) -> HitResult {
+    apply_hit_with(p, other, toxin, keep, HitMods::default())
+}
+
+/// Status effects on the player that change how a hit lands
+/// (`player_status.*`): Magnetic and Viral multiply damage to shields and
+/// health; bleed ticks skip armor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitMods {
+    pub shield: f64,
+    pub health: f64,
+    pub skip_armor: bool,
+}
+
+impl Default for HitMods {
+    fn default() -> Self {
+        HitMods { shield: 1.0, health: 1.0, skip_armor: false }
+    }
+}
+
+/// [`apply_hit`] with status modifiers; `HitMods::default()` changes nothing.
+pub fn apply_hit_with(p: &mut Pools, other: f64, toxin: f64, keep: f64, m: HitMods) -> HitResult {
     let mut r = HitResult::default();
     if p.overguard > 0.0 {
         let total = other + toxin;
@@ -79,12 +100,12 @@ pub fn apply_hit(p: &mut Pools, other: f64, toxin: f64, keep: f64) -> HitResult 
         p.overguard -= r.to_overguard;
         return r;
     }
-    let armor_keep = 1.0 - armor_reduction(p.armor);
+    let armor_keep = if m.skip_armor { 1.0 } else { 1.0 - armor_reduction(p.armor) } * m.health;
     let mut to_health = toxin * keep * armor_keep;
     if other > 0.0 {
         let had = p.shield + p.overshield;
         if had > 0.0 {
-            let d = other * keep * SHIELD_SHARE;
+            let d = other * keep * SHIELD_SHARE * m.shield;
             let from_over = d.min(p.overshield);
             p.overshield -= from_over;
             let from_shield = (d - from_over).min(p.shield);
@@ -146,5 +167,19 @@ mod tests {
         // Shields empty: health takes it through armor and 50% reduction.
         let r = apply_hit(&mut p, 40.0, 0.0, 0.5);
         assert_eq!((r.to_health, p.health), (10.0, 80.0));
+    }
+
+    #[test]
+    fn status_mods_scale_shields_and_health() {
+        let mut p = Pools { health: 100.0, shield: 50.0, overshield: 0.0, overguard: 0.0, armor: 300.0 };
+        // Magnetic x2 on shields: 20 non-Toxin -> 20 shield points, not 10.
+        let mag = HitMods { shield: 2.0, ..HitMods::default() };
+        assert_eq!(apply_hit_with(&mut p, 20.0, 0.0, 1.0, mag).to_shield, 20.0);
+        // Viral x2 on health, through 50% armor: 20 Toxin -> 20.
+        let viral = HitMods { health: 2.0, ..HitMods::default() };
+        assert_eq!(apply_hit_with(&mut p, 0.0, 20.0, 1.0, viral).to_health, 20.0);
+        // A bleed tick skips armor: 10 Toxin-path damage -> 10.
+        let bleed = HitMods { skip_armor: true, ..HitMods::default() };
+        assert_eq!(apply_hit_with(&mut p, 0.0, 10.0, 1.0, bleed).to_health, 10.0);
     }
 }

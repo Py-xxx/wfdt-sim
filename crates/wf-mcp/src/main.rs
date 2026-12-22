@@ -366,7 +366,9 @@ struct EvaluateArgs {
     /// Or the name of a scenario the user saved in the app's Settings.
     scenario: Value,
     /// Player preset ("casual", "good", "perfect") or {"preset": "good", "accuracy": 0.9, ...};
-    /// incoming_hit_rate and enemy_fire_share set how much enemy fire lands. Omitted: the user's
+    /// enemies fire under an AI model (bursts, cover, aim by range); player_movement (share of time
+    /// moving fast) spoils their aim, incoming_hit_rate and enemy_fire_share scale it (1 = as is),
+    /// enemy_ai false gives steady fire. Omitted: the user's
     /// setting from the app, else "good" (results list what came from settings in from_settings).
     #[serde(default)]
     realism: Option<Value>,
