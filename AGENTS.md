@@ -168,6 +168,11 @@ M14 in short:
   (73.8 s). Both hinge on Ensnare's `ability.disarm` (Assumed).
 
 2026-12-23 changes:
+- New build (Builds screen): menus for build type, frame, casts, weapons, companion, focus,
+  faction, levels, mission, energy, survival, Forma and notes become a prompt for any Claude
+  Code session (`app/src/lib/buildPrompt.ts`, `app/src/components/newBuild.tsx`). It names the
+  project folder (from the database path), AGENTS.md, the MCP tools and the rules. Nothing runs
+  in the app; answers are kept in localStorage.
 - Saved builds can be deleted, renamed and favourited (schema v8 `favorite` column; MCP
   `manage_build`; star, Rename and Delete in the app's Builds screen; favourites list first).
 - Null Star was cast once and never again (its particle pulse kept the cast "on"). Kept-up
@@ -191,27 +196,39 @@ M14 in short:
 
 ### Next
 
-1. **In-game testing** (the user is starting now on a Windows PC with a fresh database):
-   plan from the app's Tests screen or with `plan_test`, record with `record_test`, and
-   store single numbers with `measured_values`. Order:
-   1. Lancer fire (`enemy.burst_fire`)
-   2. Heavy Gunner (`enemy.aim_graph`)
-   3. Butcher (`enemy.melee_timing`, `enemy.melee_hits`, `enemy.ai_movement`)
-   4. Melee arc (`melee_arc`)
-   5. Companion attack rate (`companion.attack_rate`)
-   6. Companion aggro (`companion.aggro`, `companion.decoy_aggro`)
-   7. Abilities the user plays
+The agreed list (2026-12-23), in order:
 
-   A test plans a fight with `scenario` + `observe` (`fight.<path>` keys, i.e. any spread
-   in a sim report) + `realism`. It is judged against the 10–90% range widened by 10%.
-   The user does 5 tries and reports medians.
-2. When a test contradicts a rule, fix the model, cite the measurement in the rule
-   (status Measured), and re-run stale results (`stale_results`).
-3. Unverified: the app's M12/M13 screens haven't been looked at, and the Butcher, melee
-   arc, companion aggro and ability-number presets in `app/src/lib/presets.ts` haven't been
-   planned against a real database. The Jobs screen's new Warframe search section and
-   per-level line (M14) type-check but haven't been seen with a real job.
-4. Test `ability.disarm` (Ensnare on Elite Lancers): every Nova ranking depends on it.
+1. **In-game tests** (the user, on the Windows PC). Plan from the app's Tests screen or with
+   `plan_test`, record with `record_test`, store single numbers with `measured_values`; 5 tries,
+   medians. A test plans a fight with `scenario` + `observe` (`fight.<path>` keys, any spread in
+   a sim report) + `realism`, judged against the 10–90% range widened by 10%. Order:
+   1. Lancer fire (`enemy.burst_fire`, `enemy.aim_graph`): the 0.1 aim scale is a guess and
+      every survival number depends on it.
+   2. Ensnare on Elite Lancers (`ability.disarm`, also Terrify): Nova's Helminth picks lean on it.
+   3. Heavy Gunner, Butcher (`enemy.melee_timing`, `enemy.melee_hits`, `enemy.ai_movement`),
+      melee arc (`melee_arc`), companion attack rate and aggro (`companion.attack_rate`,
+      `companion.aggro`, `companion.decoy_aggro`).
+   4. Molecular Prime on Lancers: do primed enemies fire 50–75% slower (`ability.slow`)?
+   When a test contradicts a rule, fix the model, cite the measurement (status Measured) and
+   re-run stale results (`stale_results`).
+2. **Claude's options meanwhile** (the user picks):
+   a. Nova search with the user's weapons (Exergis, Furis Incarnon).
+   b. Energy realism per mission (Zenurik, squad energy, Vacuum): Nova uses up ~800 energy a
+      fight, which decides Pillage over Molecular Prime.
+   c. Look through the app screens on the Windows build together.
+3. **Bugs and model gaps:** energy too tight (above); 10 Cold stacks are a 95% slow, not a 3 s
+   freeze; shield recharge mods and arcanes aren't read; enemies all aggro at once with line of
+   sight, no Eximus auras, no Acolytes; no Blast, Bind or faction procs on the player; no
+   finishers or mercy kills; Titania's size and Razorflies aggro.
+4. **Frame search gaps:** the weapon stays fixed during it; no augments; conditional mods the
+   fight reads are never candidates; greedy (pairs and a swap pass help); 46 subsumables
+   unscripted (Silence, Antimatter Drop among them).
+5. **Unverified app work:** M12–M14 screens with real data; Builds star/rename/delete; the Jobs
+   Warframe search section with a real job; the Butcher, melee arc, companion aggro and ability
+   presets in `app/src/lib/presets.ts` against a real database; the New Build prompt dialog.
+6. **Later:** adding frames (paused); `companion_search` with real data; Exalted weapons in the
+   synergy universe; Simulacrum checks for Covenant absorbed totals, holograms with Galvanized
+   stacks, Spores spread counts.
 
 ### Open items and known simplifications
 

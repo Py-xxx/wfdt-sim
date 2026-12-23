@@ -218,6 +218,10 @@ frames, enemies, companions, rules) from any screen.
   and Forma; frame stats, casts and EHP; the companion's board; carried weapons; the
   synergy links and the latest audit. There's a JSON editor and side-by-side compare.
   Star a build to keep it at the top; Rename and Delete are in the build's header.
+  **New build** asks what you want from menus (build type, frame, weapons, companion, how
+  it should perform, faction, levels, mission, energy, survival, Forma, notes) and writes a
+  prompt to paste into any Claude Code session: it says where the project and database
+  are, which tools to use, and what to report back. Your last answers are remembered.
 - **Results**: a stored fight replayed from its seed: damage distribution (median and
   10–90% range), DPS over time, buff uptimes, energy, ammo, survival. New sections:
   - **Incoming fire**: shots per enemy, hits per 10 s, damage per hit, time to be downed,

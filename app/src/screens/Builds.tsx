@@ -2,13 +2,14 @@
 // what one hit does, the Warframe's stats and casts, an editor, and
 // side-by-side comparison.
 import { useEffect, useMemo, useState } from "react";
-import { Copy, GitCompare, Pencil, Save, Star, Trash2 } from "lucide-react";
+import { Copy, GitCompare, Pencil, Plus, Save, Star, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, useArt, usePoll, type Json, type SavedBuild } from "@/lib/api";
 import { useNav } from "@/lib/nav";
 import { ConfidenceBadge, DamageBar, Empty, ErrorBox, Figure, PageHeader, Section, Stat, Tag } from "@/components/bits";
 import { ArcaneCard, EmptySlot, ModCard, Pips, Polarity, Thumb, rarity } from "@/components/mods";
 import { Synergies } from "@/components/synergy";
+import { NewBuildDialog } from "@/components/newBuild";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +28,7 @@ export function Builds() {
   const current = builds.find((b) => b.name.toLowerCase() === selected?.toLowerCase());
   const [picked, setPicked] = useState<string[]>([]);
   const [comparing, setComparing] = useState(false);
+  const [creating, setCreating] = useState(false);
   const toggle = (n: string) => setPicked((p) => (p.includes(n) ? p.filter((x) => x !== n) : [...p, n]));
   const star = async (b: SavedBuild) => {
     try {
@@ -40,6 +42,9 @@ export function Builds() {
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="Builds">
+        <Button size="sm" onClick={() => setCreating(true)}>
+          <Plus /> New build
+        </Button>
         <Button size="sm" variant="outline" disabled={picked.length < 2} onClick={() => setComparing(true)}>
           <GitCompare /> Compare {picked.length > 0 && `(${picked.length})`}
         </Button>
@@ -47,7 +52,9 @@ export function Builds() {
       <div className="grid min-h-0 flex-1 grid-cols-[260px_1fr]">
         <ScrollArea className="border-r border-sidebar-border bg-[#0c0f14]">
           <ErrorBox error={list.error} />
-          {builds.length === 0 && !list.loading && <Empty>No saved builds. Claude saves them with save_build.</Empty>}
+          {builds.length === 0 && !list.loading && (
+            <Empty>No saved builds. Press New build for a prompt to give Claude; it saves them with save_build.</Empty>
+          )}
           <ul className="flex flex-col gap-0.5 p-2">
             {builds.map((b) => {
               const on = b.name === current?.name;
@@ -116,6 +123,7 @@ export function Builds() {
         </div>
       </div>
       <CompareDialog open={comparing} onOpenChange={setComparing} names={picked} builds={builds} />
+      <NewBuildDialog open={creating} onOpenChange={setCreating} />
     </div>
   );
 }

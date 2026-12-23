@@ -267,7 +267,8 @@ ranked builds; **Builds** lays a build out as a mod board (cards with the mod's 
 rarity frame, drain in its slot, rank and the text at that rank; capacity and Forma as
 the optimizer fits them), with one hit, the Warframe's stats, casts and EHP, the
 companion's board and stats, the carried weapons, its synergies (the links its tags
-make and the latest audit Claude ran on it), a JSON editor, rename, delete and a favourite star
+make and the latest audit Claude ran on it), a JSON editor, rename, delete, a favourite star,
+and **New build**, which turns menu choices into a ready prompt for any Claude Code session
 (favourites are listed first), and side-by-side
 comparison; **Results** replays a stored fight from its seed
 with distributions, DPS over time, uptimes, energy and ammo, and survival. ⌘K searches
