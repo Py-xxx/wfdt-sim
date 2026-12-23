@@ -135,6 +135,84 @@ pub struct FrameStats {
     /// Adaptation: resistance gained per hit to its damage type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adaptation: Option<Adaptation>,
+    /// Mods and arcanes that act on orb pickups.
+    #[serde(default, skip_serializing_if = "OrbMods::is_none")]
+    pub orbs: OrbMods,
+}
+
+/// What orb pickups do beyond their own value (`orb.mods`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct OrbMods {
+    /// Equilibrium@2821745: a health orb gives this share of its value as
+    /// energy, an energy orb as health (rounded down).
+    #[serde(default)]
+    pub equilibrium: f64,
+    /// Arcane Energize@2787392: on an energy orb, `chance` of `energy` more,
+    /// then `cooldown` seconds before it can again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energize: Option<Energize>,
+    /// Health Conversion@2832663: each health orb adds `armor`, up to
+    /// `stacks`; health damage takes a stack `seconds` later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health_conversion: Option<HealthConversion>,
+}
+
+impl OrbMods {
+    pub fn is_none(&self) -> bool {
+        *self == OrbMods::default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Energize {
+    pub chance: f64,
+    pub energy: f64,
+    pub cooldown: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HealthConversion {
+    pub armor: f64,
+    pub stacks: u32,
+    pub seconds: f64,
+}
+
+/// Reads the orb effects from mod and arcane text at their rank.
+pub fn orb_mods(texts: &[(String, String)], rules: &mut RulesUsed) -> OrbMods {
+    let mut o = OrbMods::default();
+    for (name, raw) in texts {
+        let t = raw.replace(['\r', '\n'], " ");
+        let lower = t.to_ascii_lowercase();
+        if lower.contains("health pickups give") {
+            o.equilibrium += number_after(&t, "pickups give +").unwrap_or(0.0) / 100.0;
+            rules.add("orb.equilibrium");
+        } else if lower.contains("on energy pickup") && lower.contains("replenish") {
+            o.energize = Some(Energize {
+                chance: number_before(&t, "% chance").unwrap_or(0.0) / 100.0,
+                energy: number_after(&t, "replenish ").unwrap_or(0.0),
+                cooldown: number_before(&t, "s cooldown").unwrap_or(0.0),
+            });
+            rules.add("orb.energize");
+        } else if lower.contains("health orbs grant") {
+            o.health_conversion = Some(HealthConversion {
+                armor: number_after(&t, "orbs grant ").unwrap_or(0.0),
+                stacks: number_after(&t, "up to ").unwrap_or(1.0) as u32,
+                seconds: number_after(&t, "stack after ").unwrap_or(3.0),
+            });
+            rules.add("orb.health_conversion");
+        } else {
+            continue;
+        }
+        let _ = name;
+    }
+    o
+}
+
+fn number_before(text: &str, key: &str) -> Option<f64> {
+    let lower = text.to_ascii_lowercase();
+    let head = &text[..lower.find(key)?];
+    let start = head.rfind(|c: char| !(c.is_ascii_digit() || c == '.')).map(|i| i + 1).unwrap_or(0);
+    head[start..].parse().ok()
 }
 
 /// Adaptation@2833907: each hit adds `per_hit` resistance to the hit's
@@ -863,7 +941,7 @@ pub fn resolve_frame(
 
     // Stat lines: mods (with set bonuses), arcanes, shards.
     let mut lines: Vec<(String, ResolvedMod, f64)> = Vec::new();
-    let resolve_named = |name: &str, rank: Option<u32>, arcane: bool| -> Result<(ResolvedMod, Mod), String> {
+    let resolve_named = |name: &str, rank: Option<u32>, arcane: bool| -> Result<(ResolvedMod, Mod, String), String> {
         let mut found: Vec<Mod> = cat
             .mods(name)
             .into_iter()
@@ -893,13 +971,15 @@ pub fn resolve_frame(
         let max = m.ranks.len().saturating_sub(1) as u32;
         let r = rank.unwrap_or(max).min(max);
         let raw = m.ranks.get(r as usize).map(|x| x.raw.clone()).unwrap_or_default();
-        Ok((ResolvedMod { name: m.name.clone(), rank: Some(r), stats: parse_rank(&raw) }, m))
+        Ok((ResolvedMod { name: m.name.clone(), rank: Some(r), stats: parse_rank(&raw) }, m, raw.join(" ")))
     };
+    let mut texts: Vec<(String, String)> = Vec::new();
     let mut set_ids: Vec<Option<String>> = Vec::new();
     for bm in &fb.mods {
         match bm {
             BuildMod::Named { name, rank } => {
-                let (rm, m) = resolve_named(name, *rank, false)?;
+                let (rm, m, raw) = resolve_named(name, *rank, false)?;
+                texts.push((rm.name.clone(), raw));
                 set_ids.push(m.set.as_ref().map(|s| s.id.to_string()));
                 lines.push((rm.name.clone(), rm, 1.0));
             }
@@ -934,7 +1014,8 @@ pub fn resolve_frame(
     for a in &fb.arcanes {
         match a {
             BuildMod::Named { name, rank } => {
-                let (rm, _) = resolve_named(name, *rank, true)?;
+                let (rm, _, raw) = resolve_named(name, *rank, true)?;
+                texts.push((rm.name.clone(), raw));
                 lines.push((rm.name.clone(), rm, 1.0));
             }
             BuildMod::Custom { custom } => {
@@ -1076,6 +1157,7 @@ pub fn resolve_frame(
         health_regen,
         fixed_gate,
         adaptation,
+        orbs: orb_mods(&texts, rules),
     };
     if energy_f + health_f + shield_f + armor_f != 0.0 {
         rules.add("frame.flat_after");
@@ -1157,6 +1239,7 @@ mod tests {
             health_regen: 0.0,
             fixed_gate: None,
             adaptation: None,
+            orbs: Default::default(),
         }
     }
 

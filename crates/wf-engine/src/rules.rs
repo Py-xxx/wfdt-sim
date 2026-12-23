@@ -161,6 +161,10 @@ const RESERVOIRS: &str = "https://wiki.warframe.com/w/Reservoirs?oldid=2821603";
 const PRISMATIC_GEM: &str = "https://wiki.warframe.com/w/Prismatic_Gem?oldid=2821928";
 const CRYSTALLIZE: &str = "https://wiki.warframe.com/w/Crystallize?oldid=2825559";
 const FRACTURED_BLAST: &str = "https://wiki.warframe.com/w/Fractured_Blast?oldid=2815758";
+const PICKUPS: &str = "https://wiki.warframe.com/w/Pickups?oldid=2836730";
+const EQUILIBRIUM: &str = "https://wiki.warframe.com/w/Equilibrium?oldid=2821745";
+const ENERGIZE: &str = "https://wiki.warframe.com/w/Arcane_Energize?oldid=2787392";
+const HEALTH_CONVERSION: &str = "https://wiki.warframe.com/w/Health_Conversion?oldid=2832663";
 const NULL_STAR: &str = "https://wiki.warframe.com/w/Null_Star?oldid=2821512";
 const SHIELD: &str = "https://wiki.warframe.com/w/Shield?oldid=2830756";
 const REDUCTION: &str = "https://wiki.warframe.com/w/Damage_Reduction?oldid=2807853";
@@ -282,8 +286,8 @@ pub static RULES: &[Rule] = &[
     rule!("frame.channel", WikiStated, PEACEMAKER,
         "A channelled ability (Peacemaker, Razorwing) stays on until energy runs out or it is turned off; its Exalted weapon is only usable while it is on."),
     rule!("realism.energy_income", Assumed, NONE,
-        "A Warframe starts the fight with full energy; energy from outside the build (orbs, Zenurik, Energize, allies) comes in at the realism setting energy_per_s, off by default (casual and good 0; perfect never short), times any active energy multiplier (Nourish).",
-        "Simulacrum enemies drop no orbs (it has orb dispensers instead), so 0 matches a Simulacrum test; set energy_per_s for a squad or Zenurik."),
+        "A Warframe starts the fight with full energy; energy from outside the fight's own orbs (Zenurik, allies' Energize, a squad) comes in at the realism setting energy_per_s, off by default (casual and good 0; perfect never short), times any active energy multiplier (Nourish). Orbs from kills are simulated (orb.drops).",
+        "Set energy_per_s for a squad or Zenurik."),
     rule!("ability.roar", WikiStated, ROAR,
         "Roar adds its bonus as faction damage (additive with Bane mods, used twice for DoTs) for its duration; it cannot be recast while active."),
     rule!("ability.shooting_gallery", WikiStated, GALLERY,
@@ -1093,7 +1097,21 @@ pub static RULES: &[Rule] = &[
         "Warframes do not regenerate energy by default; mods such as Energy Siphon (+0.6/s) give regeneration, which stops while most channelled abilities are on (Effigy, Spectral Scream, Immolation at full heat) and for about 1 s after each cast. Energy orbs are not regeneration and keep coming.",
         "Energy Siphon's \"Squad receives +0.6 Energy Regen/s\" is read as energy per second (older imports read it as +60% Energy Max)."),
     rule!("realism.no_orbs_simulacrum", WikiStated, SIMULACRUM,
-        "The Simulacrum has energy, health and ammo dispensers on its spawn stage; energy_per_s 0 models a test where the player does not walk back to them."),
+        "The Simulacrum has energy, health and ammo dispensers on its spawn stage and its enemies drop no orbs; Simulacrum test plans turn orbs off, and energy_per_s 0 models a test where the player does not walk back to the dispensers."),
+    rule!("orb.drops", Assumed, PICKUPS,
+        "A killed enemy drops an energy orb 10.85% of the time and no health orb; an Eximus drops an energy orb and two health orbs.",
+        "The Pickups drop table gives the Eximus row (100% energy, 200% health) and the Sniper row (10.85% energy, 0% health); the rows for normal, light and heavy units are blank, so every non-Eximus unit is taken as the Sniper row (the page's 159-kill sample found 9.43% energy and no health orbs)."),
+    rule!("orb.values", WikiStated, PICKUPS,
+        "An energy orb restores 25 energy (times an active energy multiplier such as Nourish) and a health orb 50 health, at once, up to the maximum."),
+    rule!("realism.orb_pickup", Assumed, NONE,
+        "The player picks up a dropped orb with the realism share orb_pickup (casual 50%, good 70%, perfect 100%), orb_delay seconds after the kill (5, 3, 1.5 s).",
+        "How often a player walks over orbs, and how soon, depends on the mission, the map and Vacuum; a guess."),
+    rule!("orb.equilibrium", WikiStated, EQUILIBRIUM,
+        "Equilibrium: a health orb also gives 110% of its base value as energy, an energy orb 110% as health, rounded down."),
+    rule!("orb.energize", WikiStated, ENERGIZE,
+        "Arcane Energize: on an energy orb, a 60% chance of 150 more energy, then 15 s before it can again; the extra energy is not an orb."),
+    rule!("orb.health_conversion", WikiStated, HEALTH_CONVERSION,
+        "Health Conversion: each health orb adds 450 armor, up to 3 stacks; health damage takes one stack 3 s later, one at a time."),
     rule!("ability.spores_recast", WikiStated, SPORES,
         "Recasting Spores on a live outbreak costs half its energy, takes away 20% of its damage per second (20% - 10% x (Strength - 100%), at least 5%) and grows a new set of spores on its target, up to 12 on one enemy; the target is a host whose death spreads them."),
     rule!("ability.spores_recast_timing", Assumed, NONE,

@@ -513,6 +513,8 @@ pub fn plan(catalog: &dyn Catalog, enemies: &dyn EnemyCatalog, input: PlanInput)
     // report can be asked for with `observe`, and for a rule with
     // alternatives every number whose 10–90% ranges separate is kept.
     if let Some(sc) = &scenario {
+        // Simulacrum enemies drop no orbs (`realism.no_orbs_simulacrum`).
+        let sc = &Scenario { orbs: false, ..sc.clone() };
         let (units, _) = wf_sim::lookup_units(enemies, sc)?;
         let realism = realism.clone().unwrap_or_else(|| Realism::preset(Preset::Perfect));
         let opts = SimOptions { runs: 200, seed: 1, trace_seconds: 0.0, realism };

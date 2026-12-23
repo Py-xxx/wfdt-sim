@@ -61,6 +61,10 @@ pub struct Scenario {
     /// Warframe (its health, shields and armor are needed).
     #[serde(default)]
     pub enemies_attack: Option<bool>,
+    /// Whether enemies drop health and energy orbs (`orb.drops`). Off for
+    /// the Simulacrum, which has none (`realism.no_orbs_simulacrum`).
+    #[serde(default = "yes")]
+    pub orbs: bool,
 }
 
 fn default_distance() -> f64 {
@@ -91,6 +95,7 @@ impl Scenario {
             waves: None,
             moving: false,
             enemies_attack: None,
+            orbs: true,
         }
     }
 
@@ -128,10 +133,11 @@ pub struct Realism {
     pub ammo_pickup_chance: f64,
     /// Aiming down sights while firing (for `When Aiming` effects).
     pub aiming: bool,
-    /// Warframe energy per second from orbs, Zenurik, Energize and allies
-    /// (`realism.energy_income`): off by default, as in the Simulacrum
-    /// (`realism.no_orbs_simulacrum`); 1000 never runs short. Mods such as
-    /// Energy Siphon regenerate on top (`frame.energy_regen`).
+    /// Warframe energy per second from outside the fight's own orbs
+    /// (Zenurik, allies' Energize; `realism.energy_income`): off by default;
+    /// 1000 never runs short. Orbs from kills are simulated on their own
+    /// (`orb.drops`), and mods such as Energy Siphon regenerate on top
+    /// (`frame.energy_regen`).
     #[serde(default = "default_energy")]
     pub energy_per_s: f64,
     /// Share of shots at a crystallized enemy that hit its growth
@@ -161,6 +167,20 @@ pub struct Realism {
     /// sweeps (`melee.sweep_arc`); 360 hits all around.
     #[serde(default = "default_melee_arc")]
     pub melee_arc: f64,
+    /// Share of dropped orbs the player picks up (`realism.orb_pickup`).
+    #[serde(default = "default_orb_pickup")]
+    pub orb_pickup: f64,
+    /// Seconds from a kill to picking up its orbs (`realism.orb_pickup`).
+    #[serde(default = "default_orb_delay")]
+    pub orb_delay: f64,
+}
+
+fn default_orb_pickup() -> f64 {
+    0.7
+}
+
+fn default_orb_delay() -> f64 {
+    3.0
 }
 
 fn default_melee_arc() -> f64 {
@@ -206,6 +226,8 @@ impl Realism {
                 enemy_ai: true,
                 player_movement: 0.2,
                 melee_arc: 180.0,
+                orb_pickup: 0.5,
+                orb_delay: 5.0,
             },
             Preset::Good => Realism {
                 accuracy: 0.8,
@@ -223,6 +245,8 @@ impl Realism {
                 enemy_ai: true,
                 player_movement: 0.4,
                 melee_arc: 180.0,
+                orb_pickup: 0.7,
+                orb_delay: 3.0,
             },
             Preset::Perfect => Realism {
                 accuracy: 1.0,
@@ -240,6 +264,8 @@ impl Realism {
                 enemy_ai: true,
                 player_movement: 0.6,
                 melee_arc: 180.0,
+                orb_pickup: 1.0,
+                orb_delay: 1.5,
             },
         }
     }

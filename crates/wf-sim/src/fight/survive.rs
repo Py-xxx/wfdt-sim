@@ -66,13 +66,15 @@ impl<'a> Run<'a> {
         self.active_defenses().into_iter().map(|(i, di)| pick(self.defense_spec(i, di))).sum()
     }
 
-    fn health_max(&self) -> f64 {
+    pub(super) fn health_max(&self) -> f64 {
         self.s.defense.as_ref().map(|d| d.health).unwrap_or(0.0) + self.bonus(|d| d.health_bonus)
     }
 
     fn armor_now(&self) -> f64 {
-        let armor =
-            self.s.defense.as_ref().map(|d| d.armor).unwrap_or(0.0) + self.bonus(|d| d.armor_bonus) + self.grow_armor();
+        let armor = self.s.defense.as_ref().map(|d| d.armor).unwrap_or(0.0)
+            + self.bonus(|d| d.armor_bonus)
+            + self.grow_armor()
+            + self.orb_armor();
         // Heat and Corrosive procs on the player (`player_status.*`).
         armor * self.pst.armor_keep(self.t)
     }
@@ -458,7 +460,11 @@ impl<'a> Run<'a> {
         };
         let mods = HitMods { skip_armor: bleed, ..self.pst.mods(t) };
         let r = defense::apply_hit_with(&mut p, other, toxin, keep, mods);
+        let health_hit = p.health < self.me.health;
         self.me.health = p.health;
+        if health_hit {
+            self.orb_armor_hit();
+        }
         self.me.shield = p.shield;
         self.me.overshield = p.overshield;
         self.me.overguard = p.overguard;

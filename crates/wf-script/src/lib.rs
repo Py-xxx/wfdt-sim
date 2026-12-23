@@ -991,6 +991,7 @@ pub fn validate(source: &str, ability: &Ability) -> Validation {
         health_regen: 0.0,
         fixed_gate: None,
         adaptation: None,
+        orbs: Default::default(),
     };
     let mut setups = vec![
         ("100% stats".to_string(), stats(1.0, 1.0, 1.0, 1.0), false),
@@ -1079,6 +1080,7 @@ mod tests {
             health_regen: 0.0,
             fixed_gate: None,
             adaptation: None,
+            orbs: Default::default(),
         }
     }
 

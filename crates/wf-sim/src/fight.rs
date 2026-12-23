@@ -42,6 +42,8 @@ pub struct Template {
     pub scaled: Scaled,
     pub melee: bool,
     pub boss: bool,
+    /// Spawned as an Eximus (drops more orbs, `orb.drops`).
+    pub eximus: bool,
     pub count: u32,
     /// How it attacks the player, when it has an attack in the data.
     pub gun: Option<Gun>,
@@ -425,6 +427,10 @@ enum EvKind {
     },
     /// Pillage's stolen shields reach the player.
     ShieldReturn(f64),
+    /// The player picks up an orb (true: health).
+    Orb(bool),
+    /// Health damage took a Health Conversion stack.
+    OrbArmorDecay,
     /// An enemy attacks the player.
     EnemyAttack(usize),
     /// The companion attacks (or reloads, or waits for a target).
@@ -711,6 +717,11 @@ struct Me {
     dead: bool,
     /// Adaptation stacks: damage type, resistance, until (`frame.adaptation`).
     adapt: Vec<(DamageType, f64, f64)>,
+    /// Health Conversion stacks, and whether one is about to go.
+    orb_armor: u32,
+    orb_armor_pending: bool,
+    /// When Arcane Energize can go off again.
+    energize_ready: f64,
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -803,6 +814,7 @@ mod fields;
 mod powers;
 pub use companion::{RunCompanion, SimCompanion};
 use fields::FieldState;
+mod orbs;
 mod realism;
 mod survive;
 // enemy realism
@@ -1611,6 +1623,7 @@ impl<'a> Run<'a> {
             let sum: f64 = blast.iter().map(|(_, h)| *h).sum();
             self.blast_radial(u, sum);
         }
+        self.orb_drops(u);
         // Ammo pickup.
         if self.rng.chance(self.s.realism.ammo_pickup_chance) {
             let p = self.profile_any();
@@ -2679,6 +2692,8 @@ impl<'a> Run<'a> {
                 EvKind::Equip(w) => self.fire_trigger_by(Trigger::Equip, Some(w)),
                 EvKind::CastEnd(i) => self.cast_end(i),
                 EvKind::ShieldReturn(x) => self.shield_return(x),
+                EvKind::Orb(health) => self.orb_pickup(health),
+                EvKind::OrbArmorDecay => self.orb_armor_decay(),
                 EvKind::EnergyTick => self.energy_tick(),
                 EvKind::Spawn(w) => self.spawn(w),
                 EvKind::Land(l) => self.land(l),
@@ -2798,7 +2813,7 @@ impl<'a> Run<'a> {
         let income = f.income * mult;
         let regen = self.regen_between(t0, t);
         let heat = self.heat_drain_between(t0, t);
-        self.stat_add("energy_from_orbs", income * dt);
+        self.stat_add("energy_from_outside", income * dt);
         self.stat_add("energy_from_regen", regen);
         self.stat_add("immolation_heat_drain_energy", heat);
         let drain: f64 = f

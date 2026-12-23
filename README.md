@@ -89,8 +89,13 @@ never drains its stored damage), so reports list it.
 `thicc scripts --check` validates every built-in script against the stored ability data.
 
 The simulator spends energy on casts, keeps buffs up (`keep_up`), and drops a channel
-(Peacemaker, Razorwing) when energy runs out; energy income is a realism setting
-(`energy_per_s`). Abilities are short Rhai scripts (`crates/wf-script/scripts/`); scripts
+(Peacemaker, Razorwing) when energy runs out. Killed enemies drop orbs as the wiki's drop
+table says: an energy orb (25 energy) about one kill in nine, and an Eximus drops an energy orb
+plus two health orbs (50 health each). The player picks up a share of them a few seconds later
+(realism `orb_pickup` and `orb_delay`; good: 70% after 3 s). Equilibrium, Arcane Energize and
+Health Conversion act on each pickup, and the Warframe search tries them. Simulacrum test
+plans turn orbs off (scenario `"orbs": false`). Other energy (Zenurik, a squad) is the
+realism setting `energy_per_s`. Abilities are short Rhai scripts (`crates/wf-script/scripts/`); scripts
 written through the MCP server are validated before they can be promoted.
 
 ```bash

@@ -174,6 +174,11 @@ M14 in short:
   casts with charges are now recast at half (`frame.recast_charges`, Assumed), refilling
   them. Through the Helminth its cap is 75% (wiki).
 - Frame search: survival differences under two deaths' worth of runs are noise.
+- Health and energy orbs from kills (`crates/wf-sim/src/fight/orbs.rs`; scenario `orbs`,
+  realism `orb_pickup`/`orb_delay`), with Equilibrium, Arcane Energize and Health Conversion
+  read from their text (`FrameStats.orbs`). Simulacrum plans turn orbs off. With orbs, the
+  Nova search picked no health mods (Blind Rage, Transient Fortitude, Precision Intensify,
+  Narrow Minded, Archon Flow, Energy Siphon, Arcane Energize, Helminth Pillage).
 - Nova re-check (Braton Prime, levels 100/200/300): the search now picks Blind Rage, Archon
   Intensify, Power Drift, Augur Secrets, Fleeting Expertise and strength shards, with only
   Adaptation and Regenerating Vitality for survival; Helminth Terrify for Molecular Prime
@@ -220,9 +225,11 @@ M14 in short:
   shots on a good player), following the user's play: most enemy shots miss. The old
   full-size curves are the `high` reading of `enemy.aim_graph`. `enemy.*` fire rules are
   Assumed until the Lancer fire test.
-- No health or energy orbs: any steady chip damage eventually kills, so a fight whose weapon
-  can't clear the waves rewards survival mods. A realism setting for orb pickups is a
-  candidate next step.
+- Orbs (2026-12-23): kills drop them per the Pickups drop table. The rows for normal and
+  heavy units are blank, so every non-Eximus unit uses the Sniper row: 10.85% energy, no
+  health. Pickup share and delay are realism guesses (`realism.orb_pickup`). No Vacuum,
+  Zenurik, Universal orbs, Synth Deconstruct or squad orbs. Regular enemies give no health
+  back, so long fights with a weak weapon still wear the player down.
 - Player status: Blast, Bind and faction procs aren't simulated. Puncture's size is
   ambiguous on the wiki (alt `literal`).
 - No finishers or mercy kills, so those triggers link to nothing (synergy notes say so).

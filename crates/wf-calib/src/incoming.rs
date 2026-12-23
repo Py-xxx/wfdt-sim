@@ -50,6 +50,8 @@ pub fn plan(cat: &StoreCatalog, input: IncomingInput) -> Result<Plan, String> {
         enemies: vec![Spawn { unit: enemy.to_string(), count: count.max(1), eximus: false }],
         duration: 120.0,
         enemies_attack: Some(true),
+        // A Simulacrum test: no orbs (`realism.no_orbs_simulacrum`).
+        orbs: false,
         ..Scenario::single(enemy, level)
     };
     let (units, mut notes) = wf_sim::lookup_units(cat, &sc)?;

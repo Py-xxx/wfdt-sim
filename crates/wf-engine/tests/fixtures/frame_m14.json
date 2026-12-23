@@ -1,5 +1,5 @@
 {
- "note": "Real records from data/wfsim.db (data version 12, 2026-12-22): Nova Prime, her abilities and Roar, and the mods M14 fixed.",
+ "note": "Real records from data/wfsim.db (data version 12, 2026-12-22): Nova Prime, her abilities and Roar, and the mods M14 fixed; plus Equilibrium, Arcane Energize and Health Conversion (orb mods).",
  "warframe": {
   "id": "/Lotus/Powersuits/AntiMatter/NovaPrime",
   "name": "Nova Prime",
@@ -2440,6 +2440,368 @@
     }
    ],
    "extra": {}
+  },
+  {
+   "id": "/Lotus/Upgrades/Mods/Warframe/AvatarPickupBonusMod",
+   "name": "Equilibrium",
+   "polarity": {
+    "value": "Naramon",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Uncommon",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 4,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 10,
+    "source": "public_export"
+   },
+   "mod_type": "WARFRAME",
+   "compat_name": "WARFRAME",
+   "wiki_type": "Warframe",
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [
+    "AVATAR_PICKUP_BONUS_AMOUNT"
+   ],
+   "incompatible": [
+    "/Lotus/Upgrades/Mods/Warframe/Beginner/AvatarPickupBonusModBeginner",
+    "/Lotus/Upgrades/Mods/Warframe/Intermediate/AvatarPickupBonusModIntermediate"
+   ],
+   "conflict_group": "/Lotus/Upgrades/Mods/Warframe/AvatarPickupBonusMod",
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": false,
+   "codex_secret": false,
+   "description": "Health pickups give +110% Energy. Energy pickups give +110% Health.",
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "Health pickups give +10% Energy. Energy pickups give +10% Health."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "Health pickups give +20% Energy. Energy pickups give +20% Health."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "Health pickups give +30% Energy. Energy pickups give +30% Health."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "Health pickups give +40% Energy. Energy pickups give +40% Health."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 4,
+     "raw": [
+      "Health pickups give +50% Energy. Energy pickups give +50% Health."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 5,
+     "raw": [
+      "Health pickups give +60% Energy. Energy pickups give +60% Health."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 6,
+     "raw": [
+      "Health pickups give +70% Energy. Energy pickups give +70% Health."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 7,
+     "raw": [
+      "Health pickups give +80% Energy. Energy pickups give +80% Health."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 8,
+     "raw": [
+      "Health pickups give +90% Energy. Energy pickups give +90% Health."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 9,
+     "raw": [
+      "Health pickups give +100% Energy. Energy pickups give +100% Health."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 10,
+     "raw": [
+      "Health pickups give +110% Energy. Energy pickups give +110% Health."
+     ],
+     "stats": []
+    }
+   ],
+   "extra": {
+    "wiki.Introduced": "9.7.2",
+    "wiki.Tradable": true,
+    "wiki.Transmutable": true
+   }
+  },
+  {
+   "id": "/Lotus/Upgrades/CosmeticEnhancers/Utility/GolemArcaneRadialEnergyOnEnergyPickup",
+   "name": "Arcane Energize",
+   "polarity": {
+    "value": "Universal",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Legendary",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 0,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 5,
+    "source": "public_export"
+   },
+   "mod_type": "ARCANE",
+   "compat_name": "Warframe",
+   "wiki_type": "Warframe",
+   "compat_tags": [],
+   "incompat_tags": [
+    "OPERATOR_SUIT"
+   ],
+   "upgrade_types": [
+    "GAMEPLAY_FREE_REVIVE_COUNT"
+   ],
+   "incompatible": [],
+   "conflict_group": null,
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": false,
+   "codex_secret": true,
+   "description": "On Energy Pickup:\r\n60% chance to replenish 150 Energy to self and allies within 15m\r\n15s cooldown",
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "On Energy Pickup:\r\n60% chance to replenish 25 Energy to self and allies within 15m\r\n15s cooldown"
+     ],
+     "stats": []
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "On Energy Pickup:\r\n60% chance to replenish 50 Energy to self and allies within 15m\r\n15s cooldown"
+     ],
+     "stats": []
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "On Energy Pickup:\r\n60% chance to replenish 75 Energy to self and allies within 15m\r\n15s cooldown"
+     ],
+     "stats": []
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "On Energy Pickup:\r\n60% chance to replenish 100 Energy to self and allies within 15m\r\n15s cooldown\r\n+1 Arcane Revive",
+      "+1 Arcane Revive"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Arcane Revive"
+       },
+       "value": 1.0,
+       "percent": false,
+       "condition": "On Energy Pickup",
+       "qualifier": null,
+       "raw": "+1 Arcane Revive"
+      },
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Arcane Revive"
+       },
+       "value": 1.0,
+       "percent": false,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+1 Arcane Revive"
+      }
+     ]
+    },
+    {
+     "rank": 4,
+     "raw": [
+      "On Energy Pickup:\r\n60% chance to replenish 125 Energy to self and allies within 15m\r\n15s cooldown\r\n+1 Arcane Revive",
+      "+1 Arcane Revive"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Arcane Revive"
+       },
+       "value": 1.0,
+       "percent": false,
+       "condition": "On Energy Pickup",
+       "qualifier": null,
+       "raw": "+1 Arcane Revive"
+      },
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Arcane Revive"
+       },
+       "value": 1.0,
+       "percent": false,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+1 Arcane Revive"
+      }
+     ]
+    },
+    {
+     "rank": 5,
+     "raw": [
+      "On Energy Pickup:\r\n60% chance to replenish 150 Energy to self and allies within 15m\r\n15s cooldown\r\n+1 Arcane Revive",
+      "+1 Arcane Revive"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Arcane Revive"
+       },
+       "value": 1.0,
+       "percent": false,
+       "condition": "On Energy Pickup",
+       "qualifier": null,
+       "raw": "+1 Arcane Revive"
+      },
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Arcane Revive"
+       },
+       "value": 1.0,
+       "percent": false,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+1 Arcane Revive"
+      }
+     ]
+    }
+   ],
+   "arcane": "Warframe",
+   "extra": {}
+  },
+  {
+   "id": "/Lotus/Upgrades/Mods/Warframe/HealthPickupGivesArmourMod",
+   "name": "Health Conversion",
+   "polarity": {
+    "value": "Vazarin",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Rare",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 10,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 5,
+    "source": "public_export"
+   },
+   "mod_type": "WARFRAME",
+   "compat_name": "WARFRAME",
+   "wiki_type": "Warframe",
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [],
+   "incompatible": [],
+   "conflict_group": null,
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": false,
+   "codex_secret": false,
+   "description": "Health Orbs grant 450 Armor, stacking up to 3x. Taking damage will consume a stack after 3s.",
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "Health Orbs grant 75 Armor, stacking up to 3x. Taking damage will consume a stack after 3s."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "Health Orbs grant 150 Armor, stacking up to 3x. Taking damage will consume a stack after 3s."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "Health Orbs grant 225 Armor, stacking up to 3x. Taking damage will consume a stack after 3s."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "Health Orbs grant 300 Armor, stacking up to 3x. Taking damage will consume a stack after 3s."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 4,
+     "raw": [
+      "Health Orbs grant 375 Armor, stacking up to 3x. Taking damage will consume a stack after 3s."
+     ],
+     "stats": []
+    },
+    {
+     "rank": 5,
+     "raw": [
+      "Health Orbs grant 450 Armor, stacking up to 3x. Taking damage will consume a stack after 3s."
+     ],
+     "stats": []
+    }
+   ],
+   "extra": {
+    "wiki.Introduced": "18.5",
+    "wiki.Tradable": true,
+    "wiki.Transmutable": false
+   }
   }
  ]
 }

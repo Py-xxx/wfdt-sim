@@ -121,3 +121,23 @@ fn adaptation_is_read_from_its_text() {
     assert!(rules.contains(&"frame.adaptation"));
     assert!(!f.notes.iter().any(|n| n.contains("Adaptation")), "{:?}", f.notes);
 }
+
+/// orb.equilibrium, orb.energize, orb.health_conversion: read from the mods'
+/// own text at max rank.
+#[test]
+fn orb_mods_are_read_from_their_text() {
+    let (rf, rules) = frame(serde_json::json!({
+        "warframe": "Nova Prime", "mods": ["Equilibrium", "Health Conversion"], "arcanes": ["Arcane Energize"]
+    }));
+    let o = rf.stats.orbs;
+    assert!(close(o.equilibrium, 1.1), "{o:?}");
+    let e = o.energize.unwrap();
+    assert!(close(e.chance, 0.6) && close(e.energy, 150.0) && close(e.cooldown, 15.0), "{e:?}");
+    let h = o.health_conversion.unwrap();
+    assert!(close(h.armor, 450.0) && h.stacks == 3 && close(h.seconds, 3.0), "{h:?}");
+    for r in ["orb.equilibrium", "orb.energize", "orb.health_conversion"] {
+        assert!(rules.contains(&r), "{r}");
+    }
+    let (plain, _) = frame(serde_json::json!({"warframe": "Nova Prime"}));
+    assert!(plain.stats.orbs.is_none());
+}

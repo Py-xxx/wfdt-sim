@@ -99,6 +99,7 @@ fn stats() -> FrameStats {
         health_regen: 0.0,
         fixed_gate: None,
         adaptation: None,
+        orbs: Default::default(),
     }
 }
 
@@ -246,6 +247,9 @@ fn steady() -> Realism {
         incoming_hit_rate: 1.0,
         enemy_fire_share: 1.0,
         melee_arc: 180.0,
+        // No orbs: these fights check other things.
+        orb_pickup: 0.0,
+        orb_delay: 3.0,
         enemy_ai: false,
         player_movement: 0.0,
     }

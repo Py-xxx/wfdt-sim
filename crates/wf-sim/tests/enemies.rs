@@ -154,6 +154,7 @@ fn player(enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved {
         health_regen: 0.0,
         fixed_gate: None,
         adaptation: None,
+        orbs: Default::default(),
     };
     let outcome = CastOutcome {
         ability: "Test Ability".into(),

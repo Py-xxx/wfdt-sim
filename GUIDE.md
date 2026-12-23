@@ -340,6 +340,9 @@ A scenario file (`room.json`). Scenario kinds are `single_target`, `room` and `d
 ## What's not simulated yet
 
 Reports list these where they matter, so a result never silently leaves them out:
+- Orbs come from kills only, at the wiki's drop rates, and regular enemies drop no health
+  orbs. Vacuum, Zenurik, squadmates and dispensers aren't simulated (`energy_per_s` covers
+  outside energy).
 - Finishers and mercy kills (Exodia Might, Arcane Ultimatum/Trickery/Escapist link to
   nothing).
 - Blast, Bind and some faction procs on you.

@@ -181,6 +181,7 @@ pub fn simulate_resolved(
                 scaled: scaling::scale(e, scenario.level, s.eximus, scenario.steel_path, &mut rules),
                 melee,
                 boss: kind.contains("boss"),
+                eximus: s.eximus,
                 count: s.count.max(1),
                 gun: enemy_gun(foe, scenario.level, melee),
             }

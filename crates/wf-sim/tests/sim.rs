@@ -172,6 +172,9 @@ fn steady(manual_reload: bool) -> Realism {
         enemy_ai: false,
         player_movement: 0.0,
         melee_arc: 180.0,
+        // No orbs: these fights check other things.
+        orb_pickup: 0.0,
+        orb_delay: 3.0,
     }
 }
 
@@ -797,6 +800,7 @@ fn with_casts(w: &W, enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved
         health_regen: 0.0,
         fixed_gate: None,
         adaptation: None,
+        orbs: Default::default(),
     };
     let outcome = CastOutcome {
         ability: "Test Ability".into(),
@@ -2067,4 +2071,43 @@ fn pillage_takes_armor_and_returns_shields() {
     // casts take all of it, later ones nothing.
     assert!(close(ab(&run, "pillage_taken"), 200.0, 1e-6), "{}", ab(&run, "pillage_taken"));
     assert!(ab(&run, "pillage_shields") > 0.0);
+}
+
+/// orb.drops, orb.values, realism.orb_pickup: Eximus kills drop an energy
+/// orb and two health orbs; Equilibrium turns each into the other pool and
+/// Health Conversion stacks armor. No orbs in a Simulacrum scenario.
+#[test]
+fn eximus_kills_drop_orbs_the_mods_convert() {
+    let w = W::auto(100.0);
+    let mut r = with_casts(&w, vec![], vec![]);
+    let f = r.frame.as_mut().unwrap();
+    f.stats.orbs = wf_engine::frame::OrbMods {
+        equilibrium: 1.1,
+        energize: None,
+        health_conversion: Some(wf_engine::frame::HealthConversion { armor: 450.0, stacks: 3, seconds: 3.0 }),
+    };
+    let mut foe = attacker(&[(Impact, 1.0)]);
+    foe.enemy.health = s(50.0);
+    let sc = |eximus: bool, orbs: bool| Scenario {
+        enemies: vec![Spawn { unit: "Tank".into(), count: 4, eximus }],
+        duration: 30.0,
+        orbs,
+        ..Scenario::single("Tank", 1.0)
+    };
+    let realism = Realism { orb_pickup: 1.0, orb_delay: 0.5, ..steady(true) };
+    let rep = run_r(&r, &sc(true, true), std::slice::from_ref(&foe), realism.clone());
+    assert_eq!(rep.kills.median, 4.0);
+    // The fight ends with the last kill, before its orbs are reached.
+    assert_eq!((ab(&rep, "energy_orbs"), ab(&rep, "health_orbs")), (3.0, 6.0));
+    assert_eq!(ab(&rep, "health_conversion_stacks"), 6.0);
+    assert!(rep.rules.used.contains(&"orb.drops") && rep.rules.used.contains(&"orb.values"));
+    assert!(rep.rules.used.contains(&"realism.orb_pickup"));
+    // Regular units: an energy orb now and then, never a health orb.
+    let plain = run_r(&r, &sc(false, true), std::slice::from_ref(&foe), realism.clone());
+    assert_eq!(ab(&plain, "health_orbs"), 0.0);
+    assert!(ab(&plain, "energy_orbs") <= 2.0);
+    // The Simulacrum has none.
+    let sim = run_r(&r, &sc(true, false), std::slice::from_ref(&foe), realism);
+    assert_eq!((ab(&sim, "energy_orbs"), ab(&sim, "health_orbs")), (0.0, 0.0));
+    assert!(!sim.rules.used.contains(&"orb.drops"));
 }
