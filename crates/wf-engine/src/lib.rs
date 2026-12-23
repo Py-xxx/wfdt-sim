@@ -20,7 +20,8 @@ pub mod target;
 pub use build::{AttackRef, Buff, BuffKind, Build, BuildMod, CompanionBuild, CustomMod, Loadout};
 pub use calc::{calculate, HitReport, ResolvedMod};
 pub use frame::{
-    CastMode, CastOutcome, CastPlan, FrameBuild, FrameStats, HelminthSwap, ResolvedFrame, SlotAbility, TimedBuff,
+    Adaptation, CastMode, CastOutcome, CastPlan, FrameBuild, FrameStats, HelminthSwap, ResolvedFrame, SlotAbility,
+    TimedBuff,
 };
 pub use resolve::{resolve, Catalog, Resolved, ResolvedCompanion};
 pub use target::{Location, Part, Statuses, Target};

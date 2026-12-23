@@ -15,7 +15,7 @@ use wf_core::{
     ReloadStyle, SourceKind, SourceRef, Warframe, Weapon,
 };
 
-const SCHEMA_VERSION: i32 = 7;
+const SCHEMA_VERSION: i32 = 8;
 const SCHEMA_V1: &str = include_str!("schema.sql");
 const SCHEMA_V2: &str = include_str!("schema_v2.sql");
 const SCHEMA_V3: &str = include_str!("schema_v3.sql");
@@ -23,6 +23,7 @@ const SCHEMA_V4: &str = include_str!("schema_v4.sql");
 const SCHEMA_V5: &str = include_str!("schema_v5.sql");
 const SCHEMA_V6: &str = include_str!("schema_v6.sql");
 const SCHEMA_V7: &str = include_str!("schema_v7.sql");
+const SCHEMA_V8: &str = include_str!("schema_v8.sql");
 
 pub mod app;
 pub use app::{Job, JobStatus, PatchNote, RunRecord, SavedBuild, ScriptRecord, TestRecord};
@@ -171,6 +172,12 @@ impl Store {
             let tx = self.conn.transaction()?;
             tx.execute_batch(SCHEMA_V7)?;
             tx.pragma_update(None, "user_version", 7)?;
+            tx.commit()?;
+        }
+        if v < 8 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(SCHEMA_V8)?;
+            tx.pragma_update(None, "user_version", 8)?;
             tx.commit()?;
         }
         Ok(())

@@ -11,8 +11,10 @@ use std::sync::OnceLock;
 fn number_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^(?:(Squad receives)\s+)?([+-]\d+(?:\.\d+)?|x\d+(?:\.\d+)?)(%|m\b|s\b)?\s*(?:to\s+)?(.*)$")
-            .unwrap()
+        Regex::new(
+            r"^(?:((?:Squad|Warframe) receives)\s+)?([+-]\d+(?:\.\d+)?|x\d+(?:\.\d+)?)(%|m\b|s\b)?\s*(?:to\s+)?(.*)$",
+        )
+        .unwrap()
     })
 }
 
@@ -53,6 +55,11 @@ const PHRASES: &[Phrase] = &[
     ("Weak Point Damage", || Stat::WeakPointDamage),
     ("Weakpoint Damage", || Stat::WeakPointDamage),
     ("Shield Recharge", || Stat::ShieldRecharge),
+    ("Max Shield Capacity", || Stat::Shield),
+    ("Max Health", || Stat::Health),
+    ("Health Regen", || Stat::HealthRegen),
+    ("Health Regenerated", || Stat::HealthRegen),
+    ("Max Energy", || Stat::Energy),
     ("Finisher Damage", || Stat::FinisherDamage),
     ("Status Damage", || Stat::StatusDamage),
     ("Overguard Max", || Stat::Overguard),
@@ -228,7 +235,8 @@ pub fn parse_rank(lines: &[String]) -> Vec<StatMod> {
             let unit = caps.get(3).map(|m| m.as_str());
             let percent = multiplier || unit == Some("%");
             let (stat, qualifier) = match_stat(&caps[4]);
-            let squad = caps.get(1).map(|_| "Squad".to_string());
+            // "Squad receives" (auras) is a condition; "Warframe receives" (Energy Nexus) is the frame itself.
+            let squad = caps.get(1).filter(|m| m.as_str().starts_with("Squad")).map(|_| "Squad".to_string());
             out.push(StatMod {
                 stat,
                 value: clean_f32_noise(if percent { n / 100.0 } else { n }),
@@ -291,8 +299,18 @@ mod tests {
         assert_eq!(one("+2s Combo Duration").stat, Stat::ComboDuration);
         assert_eq!(one("+100% Energy Max").stat, Stat::Energy);
         assert_eq!(one("Squad receives +0.6 Energy Regen/s").stat, Stat::EnergyRegen);
+        let nexus = one("Warframe receives +3 Energy Regen/s");
+        assert_eq!((nexus.stat, nexus.value, nexus.condition.as_deref()), (Stat::EnergyRegen, 3.0, None));
         assert_eq!(one("+100% Energy Max").qualifier, None);
         assert_eq!(one("+50% to Headshot Multiplier").stat, Stat::HeadshotMultiplier);
+        // Archon Shard and Catalyzing Shields wording.
+        let s = one("+225 Armor");
+        assert_eq!((s.stat, s.value, s.percent), (Stat::Armor, 225.0, false));
+        assert_eq!(one("+225 Max Health").stat, Stat::Health);
+        assert_eq!(one("+7.5 Health Regen/s").stat, Stat::HealthRegen);
+        let s = one("x0.20 Max Shield Capacity");
+        assert_eq!((s.stat, s.percent), (Stat::Shield, true));
+        assert!((s.value + 0.8).abs() < 1e-9);
     }
 
     #[test]

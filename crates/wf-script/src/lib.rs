@@ -49,6 +49,8 @@ Saying what the cast does:
              element:<Type> | extra_hit:<Type> | vulnerability | vulnerability:<Type>
   a.channel(weapon)              channelled: drains energy while on; weapon = the Exalted
                                  weapon it gives, or "" for none
+  a.channel_drain(x)             the channel's base drain per second in place of the article's
+                                 (Gloom 0: it drains per enemy instead, see mark aura)
   a.cast_time(seconds)           cast animation before Casting Speed (default 1 s)
   a.energy_cost(x)               base energy cost, where the article gives none or 0
                                  (Efficiency still applies)
@@ -83,6 +85,16 @@ What the cast does to enemies (maps; distances in metres from the player; types 
   a.mark(#{..., spread_on_death, armor_strip})  spread_on_death: a marked infected enemy spreads
                                  its infection however it dies; armor_strip 0.5: half its armor
                                  gone for good (Fire Blast)
+  a.mark(#{..., line_width, recast_unaffected, aura, drain_per_enemy, drain_cap, pillage})
+                                 line_width 2.5: only enemies in a strip that wide toward the
+                                 nearest enemy, twice as wide at full radius (Condemn);
+                                 recast_unaffected: kept up by casting again on enemies it doesn't
+                                 hold (Ensnare); aura: not put on enemies, it holds those inside its
+                                 radius while on, growing from wave_start at wave_speed (Gloom);
+                                 drain_per_enemy, drain_cap: energy per s per enemy in the aura
+                                 (after Efficiency and Duration), at most drain_cap enemies;
+                                 pillage 0.25: takes 25% of current shields, else of armor, and gives
+                                 the player the total as shields and overshields after the cast
   a.mark(#{..., targets, cone, armor_reduction, curse, field})
                                  targets: at most this many, nearest first (Terrify 20; 1 = the
                                  player's target); cone: only within this many degrees around the
@@ -126,7 +138,7 @@ What grows with the fight:
 What the cast does for the player (fractions: 0.8 = 80% less damage):
   a.defense(#{seconds, damage_reduction, cap, charges, per_charge, charge_every, radius,
               per_kill, decay, floor, ranged_only, overguard, overshield, invulnerable,
-              heal_per_s, health_bonus, armor_bonus, evasion})
+              heal_per_s, health_bonus, armor_bonus, evasion, lifesteal})
                                  on from the cast for `seconds` (default: as long as the cast's
                                  other effects); reduction = damage_reduction + per_charge x
                                  charges left, at most cap; one charge leaves every charge_every s
@@ -135,6 +147,7 @@ What the cast does for the player (fractions: 0.8 = 80% less damage):
                                  ranged_only: not against melee (Shatter Shield); overguard,
                                  overshield, invulnerable (s) come once at the cast;
                                  evasion 0.5: half of enemy shots miss while on (Razorwing);
+                                 lifesteal 0.05: heals 5% of weapon and ability damage dealt (Gloom);
                                  blocks: enemy hits stopped outright, one charge each, each
                                  giving block_invulnerable s of invulnerability (Mesmer Skin)
 How the cast plays out (ability realism):
@@ -175,7 +188,7 @@ Example (Roar):
   }
 "#;
 
-const BUILTIN: [(&str, &str); 54] = [
+const BUILTIN: [(&str, &str); 56] = [
     ("rhino_stomp", include_str!("../scripts/rhino_stomp.rhai")),
     ("terrify", include_str!("../scripts/terrify.rhai")),
     ("soul_punch", include_str!("../scripts/soul_punch.rhai")),
@@ -191,6 +204,8 @@ const BUILTIN: [(&str, &str); 54] = [
     ("collective_curse", include_str!("../scripts/collective_curse.rhai")),
     ("preserving_shell", include_str!("../scripts/preserving_shell.rhai")),
     ("shatter_shield", include_str!("../scripts/shatter_shield.rhai")),
+    ("gloom", include_str!("../scripts/gloom.rhai")),
+    ("pillage", include_str!("../scripts/pillage.rhai")),
     ("iron_skin", include_str!("../scripts/iron_skin.rhai")),
     ("molecular_prime", include_str!("../scripts/molecular_prime.rhai")),
     ("null_star", include_str!("../scripts/null_star.rhai")),
@@ -262,6 +277,7 @@ pub enum Origin {
 struct Out {
     effects: Vec<(Buff, f64)>,
     channel: Option<String>,
+    drain_base: Option<f64>,
     cast_time: Option<f64>,
     refreshable: bool,
     energy_multiplier: Option<(f64, f64)>,
@@ -439,7 +455,13 @@ impl Cast {
                 if !(0.0..=360.0).contains(&mk.cone) {
                     return err(format!("{kind}: cone is 0 to 360 degrees, got {}", mk.cone));
                 }
-                for (what, v) in [("armor_reduction", mk.armor_reduction), ("curse", mk.curse)] {
+                for (what, v) in [
+                    ("armor_reduction", mk.armor_reduction),
+                    ("curse", mk.curse),
+                    ("line_width", mk.line_width),
+                    ("drain_per_enemy", mk.drain_per_enemy),
+                    ("pillage", mk.pillage),
+                ] {
                     if !(v.is_finite() && v >= 0.0) {
                         return err(format!("{kind}: {what} must be 0 or more, got {v}"));
                     }
@@ -592,6 +614,7 @@ impl Cast {
         // Strength can take a reduction past 100%; `cap` (at most 1) stops it.
         fraction("floor", d.floor)?;
         fraction("evasion", d.evasion)?;
+        fraction("lifesteal", d.lifesteal)?;
         if let Some(c) = d.cap {
             fraction("cap", c)?;
         }
@@ -693,6 +716,14 @@ fn engine() -> Engine {
     });
     e.register_fn("channel", |a: &mut Cast, weapon: &str| {
         a.0.borrow_mut().out.channel = Some(weapon.to_string());
+    });
+    e.register_fn("channel_drain", |a: &mut Cast, x: Dynamic| -> R<()> {
+        let x = num(&x, "channel drain")?;
+        if !(x.is_finite() && x >= 0.0) {
+            return err(format!("channel_drain: energy per second is 0 or more, got {x}"));
+        }
+        a.0.borrow_mut().out.drain_base = Some(x);
+        Ok(())
     });
     e.register_fn("cast_time", |a: &mut Cast, s: Dynamic| -> R<()> {
         let s = num(&s, "cast time")?;
@@ -806,7 +837,7 @@ fn run(e: &Engine, ast: &AST, slot: &SlotAbility, stats: &FrameStats) -> Result<
     let mut notes = o.notes.clone();
     let drain = match &o.channel {
         Some(_) if o.weapon_attack.is_some() => None,
-        Some(_) => match a.drain {
+        Some(_) => match o.drain_base.or(a.drain) {
             Some(d) => Some(stats.drain(d)),
             None => return Err(format!("{} is scripted as channelled but its article lists no energy drain", a.name)),
         },
@@ -956,6 +987,10 @@ pub fn validate(source: &str, ability: &Ability) -> Validation {
         battery: wf_engine::frame::GAUSS_BATTERY,
         energy_regen: 0.0,
         sources: vec![],
+        slot_strength: [0.0; 4],
+        health_regen: 0.0,
+        fixed_gate: None,
+        adaptation: None,
     };
     let mut setups = vec![
         ("100% stats".to_string(), stats(1.0, 1.0, 1.0, 1.0), false),
@@ -1040,6 +1075,10 @@ mod tests {
             battery: wf_engine::frame::GAUSS_BATTERY,
             energy_regen: 0.0,
             sources: vec![],
+            slot_strength: [0.0; 4],
+            health_regen: 0.0,
+            fixed_gate: None,
+            adaptation: None,
         }
     }
 
@@ -1063,6 +1102,40 @@ mod tests {
         let sub =
             sc.cast(&SlotAbility { ability: roar(), helminth: true, variant: None }, &stats(2.0, 1.0, 1.0)).unwrap();
         assert!((sub.effects[0].buff.value - 0.6).abs() < 1e-12); // 30% × 200%
+    }
+
+    /// ability.null_star_defense: 90% cap, 75% through the Helminth.
+    #[test]
+    fn null_star_caps_lower_through_the_helminth() {
+        let ns = Ability {
+            name: "Null Star".into(),
+            frame: Some("Nova".into()),
+            cost: Some(25.0),
+            drain: None,
+            cost_per_target: None,
+            channelled: false,
+            subsumable: true,
+            values: vec![
+                val("Blast damage", Scaling::Strength, &[150.0, 200.0, 250.0, 300.0], ""),
+                val("damage reduction per particle", Scaling::Strength, &[5.0], "%"),
+                val("particles", Scaling::Duration, &[12.0], ""),
+                val("attack interval", Scaling::None, &[1.0], "s"),
+                val("attack radius", Scaling::Range, &[10.0], "m"),
+                val("damage reduction cap", Scaling::None, &[90.0], "%"),
+                val("Blast status chance", Scaling::None, &[100.0], "%"),
+            ],
+            source: "Null Star@2821512".into(),
+            notes: vec![],
+            unparsed: vec![],
+        };
+        let sc = Scripts::default();
+        let cap = |helminth| {
+            sc.cast(&SlotAbility { ability: ns.clone(), helminth, variant: None }, &stats(1.0, 1.0, 1.0))
+                .unwrap()
+                .defense[0]
+                .cap
+        };
+        assert_eq!((cap(false), cap(true)), (Some(0.9), Some(0.75)));
     }
 
     #[test]

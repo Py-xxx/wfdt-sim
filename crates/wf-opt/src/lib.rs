@@ -12,6 +12,7 @@
 //!    how the build does in the other scenarios.
 
 pub mod capacity;
+pub mod frame_search;
 pub mod loadout;
 pub mod pet;
 pub mod pool;
@@ -19,6 +20,7 @@ pub mod screen;
 pub mod search;
 
 use capacity::Fit;
+pub use frame_search::{FrameSearch, FrameSearchResult, HelminthChoice, HelminthSearch, LevelResult, LevelScore};
 pub use loadout::{optimize_loadout, LoadoutRequest, LoadoutResult};
 pub use pet::{CompanionSearch, CompanionSearchResult};
 use pool::{PoolMod, Skipped};
@@ -42,6 +44,14 @@ use wf_sim::{SimReport, Spread};
 pub trait OptCatalog: Catalog + EnemyCatalog {
     /// Every mod of an export type (`SECONDARY`, ...).
     fn mods_of_type(&self, mod_type: &str) -> Vec<Mod>;
+    /// Every ability the Helminth can give.
+    fn subsumable_abilities(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// The subsumable abilities that have a script (the frame search tries these).
+    fn helminth_abilities(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

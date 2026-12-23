@@ -95,6 +95,10 @@ fn stats() -> FrameStats {
         battery: 0.75,
         energy_regen: 0.0,
         sources: vec![],
+        slot_strength: [0.0; 4],
+        health_regen: 0.0,
+        fixed_gate: None,
+        adaptation: None,
     }
 }
 
@@ -188,6 +192,12 @@ fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
         armor_strip: 0.0,
         targets: 0,
         cone: 0.0,
+        line_width: 0.0,
+        recast_unaffected: false,
+        aura: false,
+        drain_per_enemy: 0.0,
+        drain_cap: 0,
+        pillage: 0.0,
         armor_reduction: 0.0,
         curse: 0.0,
         field: None,
@@ -652,4 +662,50 @@ fn holstering_channel_stops_guns() {
     // 100 energy at 1/s outlasts the fight: no shot fired.
     assert_eq!(source(&rep, "direct"), 0.0, "{:?}", rep.damage_by_source);
     assert!(ability(&rep, "holstered_seconds") > 9.0);
+}
+
+/// ability.line_wave (Condemn): a mark with a strip takes only the enemies
+/// in a narrow band toward the nearest one; without it, everyone in range.
+#[test]
+fn a_wave_strip_takes_only_enemies_in_its_band() {
+    let held = |width: f64| {
+        let mut c = cast();
+        c.enemy = vec![mark(|m| {
+            m.seconds = 1000.0;
+            m.radius = 40.0;
+            m.line_width = width;
+        })];
+        frame(1e-6, stats(), vec![c])
+    };
+    let units = [enemy("Tank", 1e12)];
+    let sc = crowd(60, 30.0, 1.0);
+    let all = run(&held(0.0), &sc, &units, 20);
+    let strip = run(&held(2.5), &sc, &units, 20);
+    let (a, b) = (ability(&all, "test_ability_marked"), ability(&strip, "test_ability_marked"));
+    assert_eq!(a, 60.0);
+    assert!((1.0..=15.0).contains(&b), "{b} in the strip");
+    assert!(strip.rules.used.contains(&"ability.line_wave"));
+}
+
+/// ability.recast_unaffected (Ensnare): kept up, it is cast again while it
+/// lasts when a new wave brings enemies it doesn't hold.
+#[test]
+fn holds_are_recast_on_new_enemies() {
+    let held = |recast: bool| {
+        let mut c = cast();
+        c.enemy = vec![mark(|m| {
+            m.seconds = 1000.0;
+            m.radius = 1000.0;
+            m.targets = 3;
+            m.recast_unaffected = recast;
+        })];
+        frame(1e-6, stats(), vec![c])
+    };
+    let units = [enemy("Tank", 1e12)];
+    let sc = crowd(9, 10.0, 10.0);
+    let once = run(&held(false), &sc, &units, 1);
+    let again = run(&held(true), &sc, &units, 1);
+    assert_eq!(ability(&once, "test_ability_marked"), 3.0);
+    assert_eq!(ability(&again, "test_ability_marked"), 9.0);
+    assert!(again.rules.used.contains(&"ability.recast_unaffected"));
 }

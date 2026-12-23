@@ -420,6 +420,17 @@ struct OptimizeArgs {
     /// "companion_search": {"precepts": true, "weapon_mods": true, "precept_slots": 10, "weapon_slots": 8,
     /// "budget": 80, "runs": 20} also searches each companion's mods by simulation (greedy, one mod a step);
     /// the searched companion joins the candidates and the result lists what was added.
+    /// "frame_search": {"mods": true, "helminth": {"enabled": true, "keep": [abilities]}, "shards": true,
+    /// "tauforged": true, "arcanes": true, "exclude": [], "capacity": 60, "max_forma": null, "budget": 500,
+    /// "runs": 20, "rerank": 5} searches the first frame setup on the best weapon build: the Helminth
+    /// ability (scripted subsumables, each in the slots worth trying), then mods (aura and Exilus slots,
+    /// capacity 60 + aura, Forma as needed), arcanes and Archon Shards, one at a time (pairs when single
+    /// ones stall), then a swap pass; only mods the engine reads, no augments. The frame needs "casts".
+    /// The searched setup joins the candidates first; "frame_search" in the result says what was added,
+    /// how the Helminth choices ranked and which subsumables have no script.
+    /// "levels": [100, 200, 300] fights every candidate at each level: falling short of "min_survival"
+    /// (default 0.95 with levels) at a level ranks lower, then the geometric mean across levels; each
+    /// build lists its per-level values and survival.
     request: Value,
 }
 
@@ -451,6 +462,16 @@ struct SaveBuildArgs {
     build: Value,
     #[serde(default)]
     notes: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ManageBuildArgs {
+    /// The saved build's name.
+    name: String,
+    /// "delete", "rename" (needs new_name), "favorite" or "unfavorite".
+    action: String,
+    #[serde(default)]
+    new_name: Option<String>,
 }
 
 // ---------------------------------------------------------------- tools
@@ -742,6 +763,32 @@ impl Server {
         .await
     }
 
+    #[tool(description = "Delete, rename, favourite or unfavourite a saved build. Delete only when the user asks.")]
+    async fn manage_build(&self, Parameters(a): Parameters<ManageBuildArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(move |st, _| {
+            let w = st.writer.lock().map_err(|e| e.to_string())?;
+            let missing = || format!("no saved build named {:?}", a.name);
+            match a.action.as_str() {
+                "delete" => {
+                    w.delete_build(&a.name).map_err(|e| e.to_string())?.then_some(()).ok_or_else(missing)?;
+                    Ok(json!({"deleted": a.name}))
+                }
+                "rename" => {
+                    let to = a.new_name.as_deref().ok_or("rename needs new_name")?;
+                    let b = w.rename_build(&a.name, to).map_err(|e| e.to_string())?;
+                    Ok(json!({"renamed": a.name, "to": b.name}))
+                }
+                "favorite" | "unfavorite" => {
+                    let on = a.action == "favorite";
+                    w.set_build_favorite(&a.name, on).map_err(|e| e.to_string())?.then_some(()).ok_or_else(missing)?;
+                    Ok(json!({"name": a.name, "favorite": on}))
+                }
+                x => Err(format!("unknown action {x:?}: delete, rename, favorite or unfavorite")),
+            }
+        })
+        .await
+    }
+
     #[tool(description = "How much a result depends on unconfirmed rules: reruns the build (same seed) with each \
         rule it used switched to its alternative readings and reports the change. With a scenario it measures the \
         simulated objective; without, one hit's damage per shot.")]
@@ -914,8 +961,9 @@ fn start_optimize(state: Arc<State>, mut request: Value) -> Out {
     let store = tools::open(&state.db)?;
     let mut d = Defaults::default();
     d.request(&store, &mut request)?;
-    let loadout =
-        ["companions", "frames", "companion_search"].iter().any(|k| request.get(*k).is_some_and(|v| !v.is_null()));
+    let loadout = ["companions", "frames", "companion_search", "frame_search", "levels"]
+        .iter()
+        .any(|k| request.get(*k).is_some_and(|v| !v.is_null()));
     let lreq: wf_opt::LoadoutRequest = serde_json::from_value(request.clone()).map_err(|e| format!("request: {e}"))?;
     let req = lreq.weapon.clone();
     // Fail fast on a bad build or scenario.

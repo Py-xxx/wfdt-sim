@@ -423,6 +423,8 @@ enum EvKind {
         cast: usize,
         amount: f64,
     },
+    /// Pillage's stolen shields reach the player.
+    ShieldReturn(f64),
     /// An enemy attacks the player.
     EnemyAttack(usize),
     /// The companion attacks (or reloads, or waits for a target).
@@ -707,6 +709,8 @@ struct Me {
     /// Shields replenished since the last gate (sets the next gate's length).
     replenished: f64,
     dead: bool,
+    /// Adaptation stacks: damage type, resistance, until (`frame.adaptation`).
+    adapt: Vec<(DamageType, f64, f64)>,
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -1847,6 +1851,7 @@ impl<'a> Run<'a> {
                     self.field_absorb(u, p.raw_pellet * k);
                 }
                 self.curse_spread(u, d);
+                self.lifesteal(d);
             }
             if main {
                 self.out.direct_damage += l.health;
@@ -2673,6 +2678,7 @@ impl<'a> Run<'a> {
                 EvKind::Player => self.player_step(),
                 EvKind::Equip(w) => self.fire_trigger_by(Trigger::Equip, Some(w)),
                 EvKind::CastEnd(i) => self.cast_end(i),
+                EvKind::ShieldReturn(x) => self.shield_return(x),
                 EvKind::EnergyTick => self.energy_tick(),
                 EvKind::Spawn(w) => self.spawn(w),
                 EvKind::Land(l) => self.land(l),
@@ -2803,7 +2809,8 @@ impl<'a> Run<'a> {
             .filter(|(i, _)| self.fs.until[*i] > t0)
             .filter_map(|(_, o)| o.drain)
             .sum::<f64>()
-            + heat / dt;
+            + heat / dt
+            + self.aura_drain();
         let income = income + regen / dt;
         let mut e = self.fs.energy + (income - drain) * dt;
         self.out.energy_spent += drain * dt;
@@ -2817,6 +2824,9 @@ impl<'a> Run<'a> {
                         self.fs.covered[i] += out_at - since;
                     }
                     self.fs.until[i] = out_at;
+                    for d in &mut self.fs.def[i] {
+                        d.until = d.until.min(out_at);
+                    }
                     self.out.channel_drops += 1;
                     let name = f.resolved.outcomes[i].ability.clone();
                     self.trace(|| format!("{name} ends: out of energy"));
@@ -2864,6 +2874,10 @@ impl<'a> Run<'a> {
                 wf_engine::CastMode::KeepUp if o.lasts() <= 0.0 => self.fs.casts[i] == 0,
                 wf_engine::CastMode::KeepUp => !on || (o.refreshable && self.fs.until[i] - t < REFRESH_LEAD),
             };
+            // Held enemies can't be taken again, others can (`ability.recast_unaffected`).
+            let due = due || (mode == wf_engine::CastMode::KeepUp && on && self.unaffected_in_reach(i));
+            // Particles and other charges are topped up at half (`frame.recast_charges`).
+            let due = due || (mode == wf_engine::CastMode::KeepUp && on && self.charges_low(i));
             // Spores again on a live outbreak, at half cost (`ability.spores_recast`).
             let live = !due && self.spores_recast_due(i);
             if (!due && !live) || !self.cast_useful(i) {
@@ -2980,6 +2994,21 @@ impl<'a> Run<'a> {
     }
 
     /// The mark cast `i` puts on enemies, if it has one.
+    /// Whether cast `i` is a mark that may be cast again on enemies it
+    /// doesn't hold, and one in its reach is free (`ability.recast_unaffected`).
+    fn unaffected_in_reach(&mut self, i: usize) -> bool {
+        let Some(m) = self.mark_spec(i).filter(|m| m.recast_unaffected) else { return false };
+        let t = self.t;
+        let free = self
+            .mark_targets_of(m, Some(i))
+            .into_iter()
+            .any(|(u, _)| !self.units[u].marks.iter().any(|&(c, until)| c == i && until > t));
+        if free {
+            self.rules.add("ability.recast_unaffected");
+        }
+        free
+    }
+
     fn mark_spec(&self, i: usize) -> Option<&'a Mark> {
         let s: &'a Setup = self.s;
         s.frame.as_ref()?.resolved.outcomes.get(i)?.enemy.iter().find_map(|e| match e {
@@ -3070,6 +3099,7 @@ impl<'a> Run<'a> {
         let dealt = self.apply(u, &l, source);
         self.src = before;
         self.curse_spread(u, dealt);
+        self.lifesteal(dealt);
         if proc {
             self.ability_proc(u, dt, damage);
         }
@@ -3080,9 +3110,18 @@ impl<'a> Run<'a> {
         let name = self.ability_name(i);
         self.rules.add("ability.marks_at_cast");
         match e {
+            // An aura holds whoever is inside it while on (`ability.aura`).
+            EnemyEffect::Mark(m) if m.aura => self.rules.add("ability.aura"),
             EnemyEffect::Mark(m) => {
                 let mut now = 0;
-                for (u, d) in self.mark_targets(m) {
+                let targets = self.mark_targets_of(m, Some(i));
+                // Enemies this cast takes that it didn't hold already.
+                let fresh = targets
+                    .iter()
+                    .filter(|&&(u, _)| !self.units[u].marks.iter().any(|&(c, until)| c == i && until > t));
+                let fresh = fresh.count() as f64;
+                self.stat_add(&format!("{}_marked", name.to_lowercase().replace(' ', "_")), fresh);
+                for (u, d) in targets {
                     let delay = if m.wave_speed > 0.0 { ((d - m.wave_start) / m.wave_speed).max(0.0) } else { 0.0 };
                     if delay <= 0.0 {
                         self.put_mark(u, i);
@@ -3132,6 +3171,9 @@ impl<'a> Run<'a> {
         }
         if m.armor_reduction > 0.0 {
             self.rules.add("ability.mark_strip_largest");
+        }
+        if m.pillage > 0.0 {
+            self.pillage(u, i, m.pillage);
         }
         if m.armor_strip > 0.0 && self.units[u].sundered < m.armor_strip {
             self.rules.add("ability.armor_strip");

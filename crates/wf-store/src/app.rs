@@ -14,8 +14,25 @@ pub struct SavedBuild {
     pub weapon: String,
     pub build: Value,
     pub notes: Option<String>,
+    /// Favourites are listed first.
+    #[serde(default)]
+    pub favorite: bool,
     pub created_at: String,
     pub updated_at: String,
+}
+
+const BUILD_COLS: &str = "name, weapon, build, notes, favorite, created_at, updated_at";
+
+fn build_row(r: &Row) -> rusqlite::Result<SavedBuild> {
+    Ok(SavedBuild {
+        name: r.get(0)?,
+        weapon: r.get(1)?,
+        build: json(Some(r.get(2)?))?.unwrap_or(Value::Null),
+        notes: r.get(3)?,
+        favorite: r.get::<_, i64>(4)? != 0,
+        created_at: r.get(5)?,
+        updated_at: r.get(6)?,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,38 +168,49 @@ impl Store {
     pub fn saved_build(&self, name: &str) -> Result<Option<SavedBuild>> {
         Ok(self
             .conn
-            .query_row(
-                "SELECT name, weapon, build, notes, created_at, updated_at FROM builds WHERE name = ?1",
-                params![name.trim()],
-                |r| {
-                    Ok(SavedBuild {
-                        name: r.get(0)?,
-                        weapon: r.get(1)?,
-                        build: json(Some(r.get(2)?))?.unwrap_or(Value::Null),
-                        notes: r.get(3)?,
-                        created_at: r.get(4)?,
-                        updated_at: r.get(5)?,
-                    })
-                },
-            )
+            .query_row(&format!("SELECT {BUILD_COLS} FROM builds WHERE name = ?1"), params![name.trim()], build_row)
             .optional()?)
     }
 
+    /// Favourites first, then the most recently changed.
     pub fn saved_builds(&self) -> Result<Vec<SavedBuild>> {
-        let mut st = self.conn.prepare(
-            "SELECT name, weapon, build, notes, created_at, updated_at FROM builds ORDER BY updated_at DESC, name",
-        )?;
-        let rows = st.query_map([], |r| {
-            Ok(SavedBuild {
-                name: r.get(0)?,
-                weapon: r.get(1)?,
-                build: json(Some(r.get(2)?))?.unwrap_or(Value::Null),
-                notes: r.get(3)?,
-                created_at: r.get(4)?,
-                updated_at: r.get(5)?,
-            })
-        })?;
+        let mut st = self
+            .conn
+            .prepare(&format!("SELECT {BUILD_COLS} FROM builds ORDER BY favorite DESC, updated_at DESC, name"))?;
+        let rows = st.query_map([], build_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Deletes a saved build; false when there was none by that name.
+    pub fn delete_build(&self, name: &str) -> Result<bool> {
+        Ok(self.conn.execute("DELETE FROM builds WHERE name = ?1", params![name.trim()])? > 0)
+    }
+
+    /// Renames a saved build, refusing a name another build already has.
+    pub fn rename_build(&self, name: &str, new_name: &str) -> Result<SavedBuild> {
+        let new_name = new_name.trim();
+        if new_name.is_empty() {
+            bail!("a saved build needs a name");
+        }
+        let old = self.saved_build(name)?.with_context(|| format!("no saved build named {name:?}"))?;
+        if let Some(other) = self.saved_build(new_name)? {
+            if !other.name.eq_ignore_ascii_case(&old.name) {
+                bail!("a build named {:?} already exists", other.name);
+            }
+        }
+        self.conn.execute(
+            "UPDATE builds SET name = ?2, updated_at = ?3 WHERE name = ?1",
+            params![old.name, new_name, now()],
+        )?;
+        self.saved_build(new_name)?.context("build vanished after renaming")
+    }
+
+    /// Marks or unmarks a saved build as a favourite.
+    pub fn set_build_favorite(&self, name: &str, favorite: bool) -> Result<bool> {
+        Ok(self
+            .conn
+            .execute("UPDATE builds SET favorite = ?2 WHERE name = ?1", params![name.trim(), favorite as i64])?
+            > 0)
     }
 
     // ---- jobs ----------------------------------------------------------------
@@ -670,6 +698,18 @@ mod tests {
         let all = s.saved_builds().unwrap();
         assert_eq!(all.len(), 1, "names are case-insensitive");
         assert_eq!(all[0].notes.as_deref(), Some("renamed case"));
+
+        s.save_build("Soma", "Soma", &b, None).unwrap();
+        assert!(s.set_build_favorite("braton test", true).unwrap());
+        assert_eq!(s.saved_builds().unwrap()[0].name, "braton test", "favourites first");
+        assert!(s.rename_build("Soma", "braton TEST").is_err(), "a name already taken");
+        let r = s.rename_build("braton test", "Braton steel path").unwrap();
+        assert!(r.favorite, "renaming keeps the favourite");
+        s.save_build("Braton steel path", "Braton", &b, Some("again")).unwrap();
+        assert!(s.saved_build("braton steel path").unwrap().unwrap().favorite, "saving keeps it too");
+        assert!(s.delete_build("SOMA").unwrap());
+        assert!(!s.delete_build("Soma").unwrap());
+        assert_eq!(s.saved_builds().unwrap().len(), 1);
 
         let id = s.create_job("optimize", &json!({"weapon": "Braton"}), Some(3)).unwrap();
         s.job_started(id).unwrap();

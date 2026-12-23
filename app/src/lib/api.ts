@@ -32,6 +32,7 @@ export interface SavedBuild {
   weapon: string;
   build: Json;
   notes: string | null;
+  favorite: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -76,6 +77,9 @@ export const api = {
   buildDetail: (build: Json) => invoke<Json>("build_detail", { build }),
   saveBuild: (name: string, build: Json, notes: string | null) =>
     invoke<Json>("save_build", { name, build, notes }),
+  deleteBuild: (name: string) => invoke<Json>("delete_build", { name }),
+  renameBuild: (name: string, newName: string) => invoke<Json>("rename_build", { name, newName }),
+  favoriteBuild: (name: string, favorite: boolean) => invoke<Json>("favorite_build", { name, favorite }),
   runs: (kind?: string, limit = 200) => invoke<RunRow[]>("runs", { kind: kind ?? null, limit }),
   runReport: (id: number) => invoke<Json>("run_report", { id }),
   compare: (builds: Json[], scenario: Json, realism: Json | null, runs = 100) =>

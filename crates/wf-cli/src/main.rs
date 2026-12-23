@@ -114,7 +114,8 @@ enum Cmd {
     },
     /// Search a whole loadout: optimize the weapon, then try its best builds with each Warframe setup and companion.
     Loadout {
-        /// Request as JSON or a path: an optimize request plus "frames", "companions" and "beam".
+        /// Request as JSON or a path: an optimize request plus "frames", "companions", "beam",
+        /// "companion_search", "frame_search" and "levels".
         request: String,
         /// Print the full result as JSON.
         #[arg(long)]
@@ -635,6 +636,55 @@ fn main() -> Result<()> {
                         mods.join(", "),
                         c.companion_gain_pct.map(|g| format!("  companion {g:+.0}%")).unwrap_or_default()
                     );
+                    for l in &c.levels {
+                        println!(
+                            "     level {:>5}: {:.2} ({:.2}–{:.2}){}",
+                            l.level,
+                            l.value,
+                            l.range.0,
+                            l.range.1,
+                            l.survival_chance.map(|s| format!("  survival {:.0}%", s * 100.0)).unwrap_or_default()
+                        );
+                    }
+                }
+                if let Some(f) = &r.frame_search {
+                    let fb = &f.frame;
+                    let names = |v: &[wf_engine::BuildMod]| -> String {
+                        v.iter()
+                            .map(|m| match m {
+                                wf_engine::BuildMod::Named { name, .. } => name.clone(),
+                                wf_engine::BuildMod::Custom { custom } => custom.name.clone(),
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    println!("warframe search ({} simulations, {}):", f.simulations, f.stopped);
+                    if let Some(h) = &fb.helminth {
+                        println!("  helminth: {} for {}", h.ability, h.replaces);
+                    }
+                    println!("  mods: {}", names(&fb.mods));
+                    if !fb.arcanes.is_empty() {
+                        println!("  arcanes: {}", names(&fb.arcanes));
+                    }
+                    if !fb.shards.is_empty() {
+                        println!("  shards: {}", fb.shards.join(", "));
+                    }
+                    if let Some(fit) = &f.fit {
+                        println!(
+                            "  capacity: {} of {} (aura +{}), {} Forma",
+                            fit.fit.drain, fit.fit.capacity, fit.aura_capacity, fit.fit.forma
+                        );
+                    }
+                    println!("  added in order: {}", f.added.join("; "));
+                    for h in f.helminth_ranking.iter().take(6) {
+                        println!(
+                            "  {}: {:.2}{}{}",
+                            h.choice,
+                            h.value,
+                            h.survival_chance.map(|s| format!("  survival {:.0}%", s * 100.0)).unwrap_or_default(),
+                            if h.final_mods { "" } else { "  (given mods)" }
+                        );
+                    }
                 }
                 for n in &r.notes {
                     println!("note: {n}");

@@ -18,7 +18,8 @@ fn on_cast(a) {
     a.defense(#{
         charges: n,
         per_charge: a.value("damage reduction per particle"),
-        cap: a.raw("damage reduction cap"),
+        // Through the Helminth the cap is 75% (Null Star article).
+        cap: if a.helminth { 0.75 } else { a.raw("damage reduction cap") },
         charge_every: every,
         radius: a.value("attack radius"),
     });

@@ -189,6 +189,11 @@ Talk to Claude in a session opened in the repo folder. It knows the tools. Thing
 - *"Find the best Soma Prime build against level 150 Grineer, 60 capacity, at most 2 Forma."*
 - *"Search a whole loadout: Soma Prime, Rhino or Mesa, Smeeta or Dorma, and search the
   companion's mods too."* (Companion mods are kept within 60 capacity.)
+- *"Find the strongest Nova build that scales: search her Helminth ability, mods and
+  shards, cast Molecular Prime and Null Star, Steel Path Grineer at levels 100, 200 and
+  300, with Braton Prime as the weapon."* Claude runs a frame search across those levels.
+  The Jobs screen shows the build and its time and survival at each level. It also shows
+  the order the search added things and how the Helminth choices compared.
 - Optimizer runs are **jobs**: they show live in the app's **Jobs** screen. Claude collects
   the result when it's done.
 
@@ -212,6 +217,7 @@ frames, enemies, companions, rules) from any screen.
 - **Builds**: your saved builds as a mod board: cards with art, drain per slot, capacity
   and Forma; frame stats, casts and EHP; the companion's board; carried weapons; the
   synergy links and the latest audit. There's a JSON editor and side-by-side compare.
+  Star a build to keep it at the top; Rename and Delete are in the build's header.
 - **Results**: a stored fight replayed from its seed: damage distribution (median and
   10–90% range), DPS over time, buff uptimes, energy, ammo, survival. New sections:
   - **Incoming fire**: shots per enemy, hits per 10 s, damage per hit, time to be downed,
@@ -337,6 +343,8 @@ Reports list these where they matter, so a result never silently leaves them out
 - Finishers and mercy kills (Exodia Might, Arcane Ultimatum/Trickery/Escapist link to
   nothing).
 - Blast, Bind and some faction procs on you.
-- Warframes without scripts. 19 frames, 54 abilities are scripted; ask Claude
-  *"which frames are scripted?"*.
+- Warframes without scripts. 19 frames and 56 abilities are scripted; ask Claude
+  *"which frames are scripted?"*. The frame search lists the Helminth abilities it could
+  not compare.
+- Augments. The frame search doesn't try them yet.
 - Anything marked Assumed is a guess until you test it. `thicc rules --assumed` lists them.

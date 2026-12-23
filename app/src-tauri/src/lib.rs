@@ -163,6 +163,39 @@ async fn save_build(app: tauri::State<'_, App>, name: String, build: Value, note
     .map_err(|e| e.to_string())?
 }
 
+/// Deletes a saved build.
+#[tauri::command]
+async fn delete_build(app: tauri::State<'_, App>, name: String) -> Out {
+    write(app, move |w, _, _| {
+        let s = w.lock().map_err(|e| e.to_string())?;
+        if !s.delete_build(&name).map_err(tools::err)? {
+            return Err(format!("no saved build named {name:?}"));
+        }
+        Ok(json!({"deleted": name}))
+    })
+    .await
+}
+
+/// Renames a saved build.
+#[tauri::command]
+async fn rename_build(app: tauri::State<'_, App>, name: String, new_name: String) -> Out {
+    write(app, move |w, _, _| {
+        let b = w.lock().map_err(|e| e.to_string())?.rename_build(&name, &new_name).map_err(tools::err)?;
+        Ok(json!({"renamed": b.name}))
+    })
+    .await
+}
+
+/// Marks or unmarks a saved build as a favourite.
+#[tauri::command]
+async fn favorite_build(app: tauri::State<'_, App>, name: String, favorite: bool) -> Out {
+    write(app, move |w, _, _| {
+        w.lock().map_err(|e| e.to_string())?.set_build_favorite(&name, favorite).map_err(tools::err)?;
+        Ok(json!({"favorite": favorite}))
+    })
+    .await
+}
+
 #[tauri::command]
 async fn runs(app: tauri::State<'_, App>, kind: Option<String>, limit: Option<usize>) -> Out {
     read(app, move |s, _| {
@@ -513,6 +546,9 @@ pub fn run() {
             builds,
             build_detail,
             save_build,
+            delete_build,
+            rename_build,
+            favorite_build,
             runs,
             run_report,
             compare,

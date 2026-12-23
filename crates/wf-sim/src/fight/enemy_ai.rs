@@ -22,6 +22,10 @@ pub const ACQUIRE: (f64, f64) = (1.0, 1.5);
 /// Aim starts at this share of the curve and is full after AIM_RAMP s.
 pub const AIM_START: f64 = 0.5;
 pub const AIM_RAMP: f64 = 2.0;
+/// The aim curves' scale (`enemy.aim_graph`): players report that most enemy
+/// shots miss, so the curve shapes (from the wiki's description) are scaled
+/// down; the "high" reading keeps them at full size.
+pub const AIM_SCALE: f64 = 0.1;
 /// Hit chance lost per unit of player movement (`enemy.player_movement`).
 pub const MOVE_PENALTY: f64 = 0.5;
 /// Melee swings within reach that land (`enemy.melee_hits`).
@@ -358,7 +362,9 @@ impl<'a> Run<'a> {
         let since = self.ai.units[u].first_shot.map(|f| self.t - f).unwrap_or(0.0);
         let ramp = AIM_START + (1.0 - AIM_START) * (since / AIM_RAMP).clamp(0.0, 1.0);
         let moving = 1.0 - MOVE_PENALTY * r.player_movement.clamp(0.0, 1.0);
-        (g.aim.hit_chance(d) * ramp * moving * r.incoming_hit_rate).clamp(0.0, 1.0)
+        let scale =
+            if self.rules.alt(&self.s.build.assume, "enemy.aim_graph") == Some("high") { 1.0 } else { AIM_SCALE };
+        (g.aim.hit_chance(d) * scale * ramp * moving * r.incoming_hit_rate).clamp(0.0, 1.0)
     }
 
     /// Enemy `u` attacks under the AI model (after the disarm check).
@@ -469,6 +475,7 @@ impl<'a> Run<'a> {
             .filter(|(_, until)| *until > t)
             .filter_map(|(i, _)| self.mark_spec(*i).map(|m| m.slow))
             .fold(0.0, f64::max)
+            .max(self.aura_slow(u))
             .clamp(0.0, 0.95);
         if slow > 0.0 {
             self.rules.add("ability.slow");
@@ -572,7 +579,7 @@ impl<'a> Run<'a> {
         let Some(mut d) = self.pst.dots[i] else { return };
         let kind = &DOT_KINDS[i];
         let (other, toxin) = if i == 1 { (0.0, d.per_tick) } else { (d.per_tick, 0.0) };
-        let dealt = self.hit_player(other, toxin, false, true, i == 0);
+        let dealt = self.hit_player(other, toxin, false, true, i == 0, &[(kind.clone(), 1.0)]);
         *self.ai.out.status_damage.entry(kind.to_string()).or_default() += dealt.unwrap_or(0.0);
         d.left -= 1;
         self.pst.dots[i] = (d.left > 0).then_some(d);

@@ -59,6 +59,8 @@ const EFFIGY: &str = "https://wiki.warframe.com/w/Effigy?oldid=2821420";
 const ELECTRIC_SHIELD: &str = "https://wiki.warframe.com/w/Electric_Shield?oldid=2823726";
 const ELEMENTAL_WARD: &str = "https://wiki.warframe.com/w/Elemental_Ward?oldid=2821418";
 const ENSNARE: &str = "https://wiki.warframe.com/w/Ensnare?oldid=2821474";
+const GLOOM: &str = "https://wiki.warframe.com/w/Gloom?oldid=2816186";
+const PILLAGE: &str = "https://wiki.warframe.com/w/Pillage?oldid=2817402";
 const FIRE_BLAST: &str = "https://wiki.warframe.com/w/Fire_Blast?oldid=2821422";
 const IMMOLATION: &str = "https://wiki.warframe.com/w/Immolation?oldid=2823544";
 const INFERNO: &str = "https://wiki.warframe.com/w/Inferno?oldid=2821423";
@@ -186,6 +188,11 @@ const ABILITIES: &str = "https://wiki.warframe.com/w/Abilities?oldid=2825540";
 const ONE_HANDED: &str = "https://wiki.warframe.com/w/One-Handed_Action?oldid=2744392";
 const ENERGY: &str = "https://wiki.warframe.com/w/Energy_Capacity?oldid=2814475";
 const SIMULACRUM: &str = "https://wiki.warframe.com/w/Simulacrum?oldid=2821896";
+const ARCHON_SHARD: &str = "https://wiki.warframe.com/w/Archon_Shard?oldid=2825218";
+const AURA: &str = "https://wiki.warframe.com/w/Aura?oldid=2830230";
+const PRECISION_INTENSIFY: &str = "https://wiki.warframe.com/w/Precision_Intensify?oldid=2812990";
+const CATALYZING: &str = "https://wiki.warframe.com/w/Catalyzing_Shields?oldid=2823144";
+const ADAPTATION: &str = "https://wiki.warframe.com/w/Adaptation?oldid=2833907";
 const REACTOR: &str = "https://wiki.warframe.com/w/Orokin_Reactor?oldid=2825406";
 const NONE: &str = "";
 
@@ -223,6 +230,14 @@ pub static RULES: &[Rule] = &[
         "The mod texts (Dispatch Overdrive, Exodia Brave) do not say whether status kills after a heavy count."),
     rule!("capacity.reactor", WikiStated, REACTOR,
         "A Warframe or companion at rank 30 with an Orokin Reactor has 60 mod capacity."),
+    rule!("capacity.aura", WikiStated, AURA,
+        "An aura adds its drain + rank to capacity; twice that in a slot of its polarity, 80% rounded down in a slot of another polarity, as is in a slot without one."),
+    rule!("opt.levels", Assumed, NONE,
+        "Across levels, a build that falls short of min_survival at a level ranks below one that doesn't (the shortfall summed over levels), then the geometric mean of the objective across levels decides.",
+        "A ranking choice, not a game mechanic: one slow level can outweigh two fast ones less than an average would let it."),
+    rule!("opt.frame_search", Assumed, NONE,
+        "The Warframe search adds mods, arcanes and shards greedily, one at a time, each kept only if it improves the whole loadout's simulation; only mods and arcanes that change the frame's resolved stats are tried, and no augments.",
+        "Greedy steps can miss pairs that are only good together; mods whose effects only the fight reads (conditional ones) are not candidates."),
     rule!("opt.polarity_slots", Assumed, NONE,
         "The optimizer treats a weapon's innate polarities as slots it can put any mod in, and counts a Forma for each slot it changes.",
         "The data lists innate polarities without their slot positions, and mod order decides elements; a build may need a Forma more to keep both."),
@@ -232,6 +247,16 @@ pub static RULES: &[Rule] = &[
     rule!("bind.pull", WikiStated, BIND,
         "When an enemy with Bind status dies, other enemies within 5 m + 1 m per Bind stack (15 m at 10) are pulled to its body.",
         "How close to the body they land is not stated; the simulator puts them within 1 m."),
+    rule!("frame.flat_after", WikiStated, ARCHON_SHARD,
+        "Flat Health, Shield, Energy and Armor bonuses (Archon Shards: +150 or +225 Tauforged) are added after all percentage bonuses; flat Health regeneration (+5 or +7.5/s) too."),
+    rule!("frame.squad_aura", WikiStated, AURA,
+        "An Aura's effect applies to the whole squad, the player who equips it included (Energy Siphon's +0.6 Energy Regen/s)."),
+    rule!("frame.slot_strength", WikiStated, PRECISION_INTENSIFY,
+        "Precision Intensify's Ability Strength counts only for the 4th ability slot, a Helminth ability placed there included; it adds to the other Strength bonuses."),
+    rule!("frame.catalyzing_shields", WikiStated, CATALYZING,
+        "Catalyzing Shields multiplies max shields by 0.8/0.6/0.4/0.2 (ranks 0-3) and makes every shield gate last 0.33/0.67/1.0/1.33 s, however much shield was replenished."),
+    rule!("frame.adaptation", WikiStated, ADAPTATION,
+        "Adaptation: each hit adds resistance (10% at max rank) to that hit's largest damage type, up to 90% per type; each hit of the type refreshes its 20 s. It multiplies with other reductions and does not protect Overguard; status ticks of a type count as that type."),
     rule!("frame.rank30_stats", WikiStated, WARFRAMES,
         "A rank-30 Warframe has +100 Health, +100 Shields and +50 Energy over its base; Health, Shield and Energy mods multiply the rank-30 value.",
         "Frames with other rank-up bonuses (Nidus and those in the wiki's exception table) are not handled."),
@@ -248,6 +273,9 @@ pub static RULES: &[Rule] = &[
     rule!("frame.recast", Assumed, NONE,
         "A kept-up ability is recast as soon as its effect ends, or 1 s before it ends when recasting refreshes it, if there is energy for it and it would do something now: an effect on enemies needs an enemy within its reach, a weapon buff a living enemy; defensive and placed casts always go.",
         "How a player times recasts; a real player is slower."),
+    rule!("frame.recast_charges", Assumed, NULL_STAR,
+        "A kept-up ability whose charges (Null Star's particles) are down to half or fewer is recast, which refills them to full.",
+        "The wiki says Null Star is recastable (Update 37.0) and that a recast replenishes the particles; when a player recasts is a guess."),
     rule!("frame.precast", Assumed, NONE,
         "Casts with a defensive effect, and placed objects, are cast before the fight starts (energy paid, no cast time), as a player arrives with them up.",
         "A player entering a room cold casts them under fire."),
@@ -294,7 +322,7 @@ pub static RULES: &[Rule] = &[
     rule!("ability.null_star", WikiStated, NULL_STAR,
         "Null Star's particles attack one enemy within 10 m (×Range) each second for 300 × Strength Blast with a guaranteed proc, one particle per attack."),
     rule!("ability.null_star_defense", WikiStated, NULL_STAR,
-        "Each Null Star particle gives 5% (×Strength) damage reduction, at most 90%; a particle leaves with each attack."),
+        "Each Null Star particle gives 5% (×Strength) damage reduction, at most 90% (75% through the Helminth); a particle leaves with each attack."),
     rule!("ability.preserving_shell", WikiStated, PRESERVING_SHELL,
         "Preserving Shell starts at 40% (×Strength) damage reduction, gains 3% (×Strength) per kill, decays toward its 25% minimum and stops at 90%, for its duration.",
         "The script decays at 1%/s with no delay after kills; the wiki has a 1 s / 2 s delay and 3%/s above 75%."),
@@ -563,8 +591,8 @@ pub static RULES: &[Rule] = &[
         "An enemy's first attack comes 1-1.5 s (uniform) after it spawns; its hit chance starts at 50% of its aim curve and rises linearly to the full curve over 2 s from its first shot.",
         "The Accuracy page says enemies need time to reach full aim once aware of the player; the times are guesses."),
     rule!("enemy.aim_graph", Assumed, ACCURACY,
-        "Each ranged shot (each pellet) hits with a chance that depends on range and weapon type (piecewise linear): rifle 80% at 0 m, 70% at 10, 45% at 25, 25% at 50; heavy 70/60/40/20%; pistol 90% at 0, 75% at 8, 40% at 20, 15% at 40; shotgun 90% at 0, 70% at 5, 35% at 12, 10% at 25; sniper 30% at 0, 50% at 10, 80% at 30, 60% at 60.",
-        "The Accuracy page (a section marked speculation) says each enemy weapon has an AimGraph of hit chance by range, pistols best up close and snipers best at range; the graphs are images with no values."),
+        "Each ranged shot (each pellet) hits with a chance that depends on range and weapon type (piecewise linear), scaled by 0.1: before the scale, rifle 80% at 0 m, 70% at 10, 45% at 25, 25% at 50; heavy 70/60/40/20%; pistol 90% at 0, 75% at 8, 40% at 20, 15% at 40; shotgun 90% at 0, 70% at 5, 35% at 12, 10% at 25; sniper 30% at 0, 50% at 10, 80% at 30, 60% at 60. A Lancer at 15 m lands about 5% of its shots on a good player.",
+        "The Accuracy page (a section marked conjecture) says each enemy weapon has an AimGraph of hit chance by range, pistols best up close and snipers best at range; the graphs are images with no values and the page gives no hit rate. The 0.1 scale follows the user's play (most enemy shots miss) until the Lancer fire test measures it; the \"high\" reading drops the scale."),
     rule!("enemy.player_movement", Assumed, ACCURACY,
         "Ranged hit chance is multiplied by 1 - 0.5 x realism player_movement (share of time the player sprints, slides, jumps or wall-runs): casual 20%, good 40%, perfect 60%.",
         "Update 15.5 on the Accuracy page: player movement lowers enemy accuracy, more the faster the player moves; the size is a guess."),
@@ -886,7 +914,28 @@ pub static RULES: &[Rule] = &[
         "Penance sacrifices the shields and overshields Harrow has at the cast and adds fire rate (35% x Strength) and reload speed (70% x Strength) for 4 s plus 1.54 s x Duration per 100 shields sacrificed, at most 120 s.",
         "Its heal and lifesteal are not modelled, so Harrow's survival with it is understated."),
     rule!("ability.condemn", WikiStated, CONDEMN,
-        "Condemn chains enemies in its wave in place for its duration."),
+        "Condemn's wave travels forward along the ground for its range (15-20 m x Range), 2.5 m wide x Range, and chains the enemies it reaches in place for its duration; each newly chained enemy gives 100-150 x Strength shields."),
+    rule!("ability.gloom", WikiStated, GLOOM,
+        "Gloom is a channelled aura from 4 m to 16 m x Range, growing at 2 m/s x Duration. Enemies inside are slowed 35% x Strength (at most 95%, none with Overguard); the player heals 5% x Strength of weapon and ability damage dealt; it drains 0.75 energy/s x Efficiency x Duration per enemy inside, at most 10."),
+    rule!("ability.aura", WikiStated, GLOOM,
+        "An aura holds every enemy inside its current radius while the cast is on: enemies that walk in are held, those outside are not."),
+    rule!("ability.lifesteal", Assumed, GLOOM,
+        "Life Steal heals a share of all weapon and ability damage dealt to shields and health, overkill not counted.",
+        "Whether damage to shields heals and how overkill counts are not stated on the Gloom page."),
+    rule!("ability.pillage", WikiStated, PILLAGE,
+        "Pillage (Helminth: 50 energy) takes 25% x Strength of each reached enemy's current shields, or of its total armor once it has no shields, never Overguard; 0.5 s after the expansion ends the player gets the total as shields, the excess as overshields."),
+    rule!("ability.pillage_radius", Assumed, PILLAGE,
+        "Pillage's pulse starts at 8 m x Range and grows at 20 m/s for 2 s x Duration; line of sight is not checked.",
+        "The wiki lists the growth speed for ranks 3-4 only and doesn't say whether Range scales it."),
+    rule!("ability.pillage_stack", Assumed, PILLAGE,
+        "Each Pillage takes another share of an enemy's total armor; the shares add up to 100%.",
+        "The wiki doesn't say how repeated casts combine."),
+    rule!("ability.line_wave", Assumed, CONDEMN,
+        "A travelling wave (Condemn) is a strip from the player toward the nearest enemy, its stated width at the player and twice that at full range.",
+        "The wiki says the wave grows in height and width as it travels but not by how much."),
+    rule!("ability.recast_unaffected", Assumed, ENSNARE,
+        "A holding ability kept up is cast again while it lasts whenever an enemy in its reach isn't held yet (Ensnare: \"cannot be recast on affected targets\"; Condemn gives shields only for newly chained enemies). Enemies already held stay held for their own time.",
+        "The wiki doesn't say whether a new Ensnare ends the old instance; the fight keeps both."),
     rule!("ability.mesmer_skin", WikiStated, MESMER_SKIN,
         "Mesmer Skin has 6 x Strength charges (rounded up); each stops an enemy attack outright and gives 1 s of invulnerability."),
     rule!("ability.block_charges", WikiStated, MESMER_SKIN,
@@ -1098,6 +1147,11 @@ macro_rules! alt {
 }
 
 pub static ALTERNATIVES: &[Alternative] = &[
+    alt!(
+        "enemy.aim_graph",
+        "high",
+        "The aim curves at full size (no 0.1 scale): a Lancer at 15 m lands about half its shots."
+    ),
     alt!("ability.spore_shots", "never", "Weapon hits never burst a spore; only kills and Toxic Lash spread Spores."),
     alt!("dot.first_tick", "on_proc", "The first DoT tick lands when the proc is applied, so 6 s gives 7 ticks."),
     alt!("status.distribution_quantized", "unrounded", "Proc weights use the damage values before 1/32 rounding."),

@@ -239,6 +239,8 @@ function Ranked({ sum }: { sum: Json }) {
                     ))}
                   </div>
                   <div className="text-[12px] text-[#c9ced8]">{(b.build?.mods ?? []).map(modName).join(" · ")}</div>
+                  <FrameLine b={b} />
+                  <LevelsLine obj={obj} levels={b.levels} />
                   {(b.elements?.length > 0 || b.build?.arcanes?.length > 0) && (
                     <div className="text-[11px] text-muted-foreground">
                       {b.elements?.join(" + ")}
@@ -256,7 +258,9 @@ function Ranked({ sum }: { sum: Json }) {
                 </TableCell>
                 <TableCell className="num text-right">{num(b.summary?.sustained_dps)}</TableCell>
                 <TableCell className="num text-right">
-                  {b.summary?.survival_chance == null ? "—" : pct(b.summary.survival_chance)}
+                  {(b.summary?.survival_chance ?? b.survival_chance) == null
+                    ? "—"
+                    : pct(b.summary?.survival_chance ?? b.survival_chance)}
                   {b.summary?.time_to_death != null && (
                     <div className="text-[11px] text-muted-foreground">dies {secs(b.summary.time_to_death)}</div>
                   )}
@@ -271,6 +275,7 @@ function Ranked({ sum }: { sum: Json }) {
           </TableBody>
         </Table>
       </Section>
+      {sum.frame_search && <FrameSearchReport obj={obj} f={sum.frame_search} />}
       {(sum.notes?.length > 0 || sum.assumed?.length > 0) && (
         <Section title="Notes">
           <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
@@ -301,5 +306,102 @@ function SearchStats({ s }: { s?: Json }) {
     <span className="num text-[11px] text-muted-foreground">
       {s.screened} screened · {s.simulated} simulated × {s.runs_each} · {num(s.seconds)} s
     </span>
+  );
+}
+
+/** A loadout's Warframe setup and companion, in one line. */
+function FrameLine({ b }: { b: Json }) {
+  const f = b.build?.frame;
+  const pet = b.build?.companion?.name;
+  if (!f && !pet) return null;
+  const parts: string[] = [];
+  if (f) {
+    parts.push(f.warframe);
+    if (f.helminth) parts.push(`${f.helminth.ability} for ${f.helminth.replaces}`);
+    if (f.mods?.length) parts.push(f.mods.map(modName).join(", "));
+    if (f.arcanes?.length) parts.push(f.arcanes.map(modName).join(", "));
+    if (f.shards?.length) parts.push(`shards: ${f.shards.join(", ")}`);
+  }
+  if (pet) parts.push(pet);
+  return <div className="mt-1 text-[11px] text-muted-foreground">{parts.join(" · ")}</div>;
+}
+
+/** The objective and survival at each level (loadouts ranked across levels). */
+function LevelsLine({ obj, levels }: { obj: string; levels?: Json[] }) {
+  if (!levels?.length) return null;
+  return (
+    <div className="mt-1 flex flex-wrap gap-x-3 text-[11px]">
+      {levels.map((l) => (
+        <span key={l.level} className="num">
+          <span className="text-muted-foreground">L{l.level}</span> {objectiveValue(obj, l.value)}
+          {l.survival_chance != null && (
+            <span className={l.survival_chance < 0.95 ? "text-destructive" : "text-muted-foreground"}>
+              {" "}
+              {pct(l.survival_chance)}
+            </span>
+          )}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** What the Warframe search added, how the Helminth choices ranked, capacity. */
+function FrameSearchReport({ obj, f }: { obj: string; f: Json }) {
+  const fit = f.fit;
+  return (
+    <Section
+      title="Warframe search"
+      right={
+        <span className="num text-[11px] text-muted-foreground">
+          {f.simulations} simulations · {f.stopped}
+        </span>
+      }
+    >
+      <div className="space-y-3">
+        <ol className="list-decimal space-y-0.5 pl-5 text-[12px] text-[#c9ced8]">
+          {(f.added ?? []).map((a: string, i: number) => (
+            <li key={i}>{a}</li>
+          ))}
+        </ol>
+        {fit && (
+          <div className="num text-[12px] text-muted-foreground">
+            capacity {fit.drain} of {fit.capacity} (aura +{fit.aura_capacity}) · {fit.forma} Forma
+            {fit.exilus && ` · Exilus: ${fit.exilus}`}
+          </div>
+        )}
+        {f.helminth_ranking?.length > 0 && (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Helminth</TableHead>
+                <TableHead className="w-32 text-right">{objectiveLabel(obj)}</TableHead>
+                <TableHead className="w-24 text-right">Survival</TableHead>
+                <TableHead className="w-28 text-right">Tried with</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {f.helminth_ranking.slice(0, 8).map((h: Json) => (
+                <TableRow key={h.choice}>
+                  <TableCell>{h.choice}</TableCell>
+                  <TableCell className="num text-right">{objectiveValue(obj, h.value)}</TableCell>
+                  <TableCell className="num text-right">
+                    {h.survival_chance == null ? "—" : pct(h.survival_chance)}
+                  </TableCell>
+                  <TableCell className="text-right text-[11px] text-muted-foreground">
+                    {h.final_mods ? "final mods" : "given mods"}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+        {f.not_compared?.length > 0 && (
+          <p className="text-[11px] text-muted-foreground">
+            Not compared (no script): {f.not_compared.join(", ")}
+          </p>
+        )}
+      </div>
+    </Section>
   );
 }

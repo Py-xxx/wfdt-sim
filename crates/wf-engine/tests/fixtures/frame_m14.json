@@ -1,0 +1,2445 @@
+{
+ "note": "Real records from data/wfsim.db (data version 12, 2026-12-22): Nova Prime, her abilities and Roar, and the mods M14 fixed.",
+ "warframe": {
+  "id": "/Lotus/Powersuits/AntiMatter/NovaPrime",
+  "name": "Nova Prime",
+  "kind": "warframe",
+  "health": {
+   "value": 270.0,
+   "source": "public_export"
+  },
+  "shield": {
+   "value": 270.0,
+   "source": "public_export"
+  },
+  "armor": {
+   "value": 135.0,
+   "source": "public_export"
+  },
+  "energy": {
+   "value": 215.0,
+   "source": "public_export"
+  },
+  "sprint_speed": {
+   "value": 1.2,
+   "source": "public_export"
+  },
+  "initial_energy": {
+   "value": 150.0,
+   "source": "wiki"
+  },
+  "health_rank30": null,
+  "shield_rank30": null,
+  "energy_rank30": null,
+  "mastery": {
+   "value": 0,
+   "source": "public_export"
+  },
+  "aura_polarity": {
+   "value": "Naramon",
+   "source": "wiki"
+  },
+  "exilus_polarity": null,
+  "polarities": {
+   "value": [
+    "Madurai",
+    "Madurai",
+    "Madurai"
+   ],
+   "source": "wiki"
+  },
+  "abilities": [
+   {
+    "id": "/Lotus/Powersuits/AntiMatter/Abilities/NullStarAbility",
+    "name": "Null Star",
+    "description": "Creates antimatter particles that orbit Nova and attack nearby targets. Each active particle reduces damage to Nova's Health and Shields."
+   },
+   {
+    "id": "/Lotus/Powersuits/AntiMatter/Abilities/AntiMatterDrop",
+    "name": "Antimatter Drop",
+    "description": "Launch a large particle of charged antimatter that will detonate on contact. Direct the particle by aiming, shoot it to charge it further. Deals <DT_EXPLOSION_COLOR>Blast Damage with a guaranteed Status Effect."
+   },
+   {
+    "id": "/Lotus/Powersuits/AntiMatter/Abilities/WormHoleAbility",
+    "name": "Wormhole",
+    "description": "Creates a wormhole allowing instantaneous travel. Hold the ability to visualize placement."
+   },
+   {
+    "id": "/Lotus/Powersuits/AntiMatter/Abilities/MolecularPrimeAbility",
+    "name": "Molecular Prime",
+    "description": "Primes all enemies in an expanding radius with volatile antimatter. Press the ability to slow down enemy movement, hold the ability to speed them up."
+   }
+  ],
+  "passive": {
+   "value": "Enemies killed while slowed down have 15% to drop health orbs. Enemies killed while sped up have 15% to drop energy orbs.",
+   "source": "wiki"
+  },
+  "subsumed": null,
+  "extra": {
+   "export.codexSecret": false,
+   "export.parentName": "/Lotus/Powersuits/AntiMatter/NovaBaseSuit",
+   "export.passiveDescription": "Enemies killed while slowed down have |CHANCE|% to drop health orbs. Enemies killed while sped up have |CHANCE|% to drop energy orbs.",
+   "export.stamina": 3,
+   "wiki.AugmentShop": [
+    "Cephalon Suda",
+    "Steel Meridian"
+   ],
+   "wiki.CodexSecret": false,
+   "wiki.Conclave": true,
+   "wiki.Description": "Nova Prime wreaks devastation on her enemies using volatile antimatter. Featuring altered mod polarities for greater customization.",
+   "wiki.Helmet": "NovaPrimeHelmet.png",
+   "wiki.Introduced": "15.7",
+   "wiki.MaxRank": 30,
+   "wiki.Playstyle": [
+    "Damage",
+    "Crowd Control"
+   ],
+   "wiki.Progenitor": "Electricity",
+   "wiki.SellPrice": 25000,
+   "wiki.Sex": "Female",
+   "wiki.SquadPortrait": "NovaPrimeLargePortrait.png",
+   "wiki.Tactical": "Null Star",
+   "wiki.Themes": "Antimatter Manipulation",
+   "wiki.Type": "Warframe",
+   "wiki.Vaulted": true
+  }
+ },
+ "abilities": [
+  {
+   "name": "Antimatter Drop",
+   "frame": "Nova",
+   "cost": 50.0,
+   "drain": null,
+   "channelled": false,
+   "subsumable": false,
+   "values": [
+    {
+     "label": "base Blast damage",
+     "scaling": "strength",
+     "ranks": [
+      100.0,
+      125.0,
+      150.0,
+      200.0
+     ],
+     "unit": "",
+     "raw": "100 / 125 / 150 / 200 (base {{D|Blast}} damage)"
+    },
+    {
+     "label": "absorb multiplier",
+     "scaling": "strength",
+     "ranks": [
+      2.0,
+      4.0,
+      6.0,
+      8.0
+     ],
+     "unit": "x",
+     "raw": "2x / 4x / 6x / 8x (absorb multiplier)"
+    },
+    {
+     "label": "contact damage",
+     "scaling": "strength",
+     "ranks": [
+      10.0
+     ],
+     "unit": "",
+     "raw": "10 (contact damage)"
+    },
+    {
+     "label": "explosion range",
+     "scaling": "range",
+     "ranks": [
+      5.0,
+      8.0,
+      10.0,
+      15.0
+     ],
+     "unit": "m",
+     "raw": "5 / 8 / 10 / 15 m (explosion range)"
+    },
+    {
+     "label": "orb limit",
+     "scaling": "none",
+     "ranks": [
+      1.0
+     ],
+     "unit": "",
+     "raw": "1 (orb limit)"
+    },
+    {
+     "label": "Blast status chance",
+     "scaling": "none",
+     "ranks": [
+      100.0
+     ],
+     "unit": "%",
+     "raw": "100% ({{D|Blast}} status chance)"
+    },
+    {
+     "label": "max hits absorbed",
+     "scaling": "none",
+     "ranks": [
+      5.0
+     ],
+     "unit": "x",
+     "raw": "5x (max hits absorbed)"
+    },
+    {
+     "label": "absorbed damage cap",
+     "scaling": "none",
+     "ranks": [
+      25000.0
+     ],
+     "unit": "",
+     "raw": "25,000 (absorbed damage cap)"
+    },
+    {
+     "label": "Wormhole damage absorb",
+     "scaling": "none",
+     "ranks": [
+      12500.0
+     ],
+     "unit": "",
+     "raw": "12,500 (Wormhole damage absorb)"
+    }
+   ],
+   "source": "Antimatter Drop@2821513",
+   "notes": [
+    "? m/s (orb travel speed)",
+    "\u221e (orb lifespan)"
+   ]
+  },
+  {
+   "name": "Molecular Prime",
+   "frame": "Nova",
+   "cost": 100.0,
+   "drain": null,
+   "channelled": false,
+   "subsumable": false,
+   "values": [
+    {
+     "label": "explosion Blast damage",
+     "scaling": "strength",
+     "ranks": [
+      150.0,
+      300.0,
+      500.0,
+      800.0
+     ],
+     "unit": "",
+     "raw": "150 / 300 / 500 / 800 (explosion {{D|Blast}} damage)"
+    },
+    {
+     "label": "slow/speed-up",
+     "scaling": "strength",
+     "ranks": [
+      35.0,
+      40.0,
+      45.0,
+      50.0
+     ],
+     "unit": "%",
+     "raw": "35% / 40% / 45% / 50% (slow/speed-up)"
+    },
+    {
+     "label": "wave duration",
+     "scaling": "duration",
+     "ranks": [
+      2.0,
+      3.0,
+      4.0,
+      6.0
+     ],
+     "unit": "s",
+     "raw": "2 / 3 / 4 / 6 s (wave duration)"
+    },
+    {
+     "label": "prime duration",
+     "scaling": "duration",
+     "ranks": [
+      10.0,
+      15.0,
+      20.0,
+      30.0
+     ],
+     "unit": "s",
+     "raw": "10 / 15 / 20 / 30 s (prime duration)"
+    },
+    {
+     "label": "explosion radius",
+     "scaling": "range",
+     "ranks": [
+      6.0,
+      7.0,
+      8.0,
+      10.0
+     ],
+     "unit": "m",
+     "raw": "6 / 7 / 8 / 10 m (explosion radius)"
+    },
+    {
+     "label": "starting wave radius",
+     "scaling": "none",
+     "ranks": [
+      5.0
+     ],
+     "unit": "m",
+     "raw": "5 m (starting wave radius)"
+    },
+    {
+     "label": "wave speed",
+     "scaling": "none",
+     "ranks": [
+      5.0
+     ],
+     "unit": "m/s",
+     "raw": "5 m/s (wave speed)"
+    },
+    {
+     "label": "Blast status chance",
+     "scaling": "none",
+     "ranks": [
+      20.0
+     ],
+     "unit": "%",
+     "raw": "20% ({{D|Blast}} status chance)"
+    },
+    {
+     "label": "Damage Vulnerability",
+     "scaling": "none",
+     "ranks": [
+      100.0
+     ],
+     "unit": "%",
+     "raw": "+100% ([[Damage Vulnerability]])"
+    },
+    {
+     "label": "slow/speed cap",
+     "scaling": "none",
+     "ranks": [
+      75.0
+     ],
+     "unit": "%",
+     "raw": "75% (slow/speed cap)"
+    }
+   ],
+   "source": "Molecular Prime@2832618"
+  },
+  {
+   "name": "Null Star",
+   "frame": "Nova",
+   "cost": 25.0,
+   "drain": null,
+   "channelled": false,
+   "subsumable": true,
+   "values": [
+    {
+     "label": "Blast damage",
+     "scaling": "strength",
+     "ranks": [
+      150.0,
+      200.0,
+      250.0,
+      300.0
+     ],
+     "unit": "",
+     "raw": "150 / 200 / 250 / 300 ({{D|Blast}} damage)"
+    },
+    {
+     "label": "damage reduction per particle",
+     "scaling": "strength",
+     "ranks": [
+      5.0
+     ],
+     "unit": "%",
+     "raw": "5% (damage reduction per particle)"
+    },
+    {
+     "label": "particles",
+     "scaling": "duration",
+     "ranks": [
+      12.0
+     ],
+     "unit": "",
+     "raw": "12 (particles)"
+    },
+    {
+     "label": "attack radius",
+     "scaling": "range",
+     "ranks": [
+      10.0
+     ],
+     "unit": "m",
+     "raw": "10 m (attack radius)"
+    },
+    {
+     "label": "attack interval",
+     "scaling": "none",
+     "ranks": [
+      1.0
+     ],
+     "unit": "s",
+     "raw": "1 s (attack interval)"
+    },
+    {
+     "label": "Blast status chance",
+     "scaling": "none",
+     "ranks": [
+      100.0
+     ],
+     "unit": "%",
+     "raw": "100% ({{D|Blast}} status chance)"
+    },
+    {
+     "label": "damage reduction cap",
+     "scaling": "none",
+     "ranks": [
+      90.0
+     ],
+     "unit": "%",
+     "raw": "90% (damage reduction cap)"
+    }
+   ],
+   "source": "Null Star@2821512",
+   "notes": [
+    "\u221e (particle duration)"
+   ]
+  },
+  {
+   "name": "Roar",
+   "frame": "Rhino",
+   "cost": 75.0,
+   "drain": null,
+   "channelled": false,
+   "subsumable": true,
+   "values": [
+    {
+     "label": "",
+     "scaling": "strength",
+     "ranks": [
+      10.0,
+      15.0,
+      25.0,
+      50.0
+     ],
+     "unit": "%",
+     "helminth": [
+      2.0,
+      9.0,
+      15.0,
+      30.0
+     ],
+     "raw": "10 / 15 / 25 / 50 %"
+    },
+    {
+     "label": "",
+     "scaling": "duration",
+     "ranks": [
+      30.0
+     ],
+     "unit": "s",
+     "raw": "30 s"
+    },
+    {
+     "label": "",
+     "scaling": "range",
+     "ranks": [
+      15.0,
+      20.0,
+      22.0,
+      25.0
+     ],
+     "unit": "m",
+     "raw": "15 / 20 / 22 / 25 m"
+    }
+   ],
+   "source": "Roar@2834850"
+  },
+  {
+   "name": "Wormhole",
+   "frame": "Nova",
+   "cost": 75.0,
+   "drain": null,
+   "channelled": false,
+   "subsumable": false,
+   "values": [
+    {
+     "label": "",
+     "scaling": "range",
+     "ranks": [
+      50.0
+     ],
+     "unit": "m",
+     "raw": "50 m"
+    },
+    {
+     "label": "max portals active",
+     "scaling": "none",
+     "ranks": [
+      1.0,
+      2.0,
+      3.0,
+      4.0
+     ],
+     "unit": "",
+     "raw": "1 / 2 / 3 / 4 (max portals active)"
+    },
+    {
+     "label": "number of uses",
+     "scaling": "none",
+     "ranks": [
+      4.0
+     ],
+     "unit": "",
+     "raw": "4 (number of uses)"
+    }
+   ],
+   "source": "Wormhole@2821514",
+   "notes": [
+    "\u221e (portal duration)",
+    "\u221e (projectile travels)"
+   ]
+  }
+ ],
+ "mods": [
+  {
+   "id": "/Lotus/Upgrades/Mods/Warframe/AvatarAbilityFourStrengthMod",
+   "name": "Precision Intensify",
+   "polarity": {
+    "value": "Madurai",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Rare",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 6,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 5,
+    "source": "public_export"
+   },
+   "mod_type": "WARFRAME",
+   "compat_name": "WARFRAME",
+   "wiki_type": "Warframe",
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [
+    "AVATAR_ABILITY_STRENGTH"
+   ],
+   "incompatible": [
+    "/Lotus/Upgrades/Mods/Sets/Umbra/WarframeUmbraModC",
+    "/Lotus/Upgrades/Mods/Warframe/AvatarAbilityStrengthMod",
+    "/Lotus/Upgrades/Mods/Warframe/Beginner/AvatarAbilityStrengthModBeginner",
+    "/Lotus/Upgrades/Mods/Warframe/Kahl/KahlAvatarAbilityStrengthMod"
+   ],
+   "conflict_group": "/Lotus/Upgrades/Mods/Sets/Umbra/WarframeUmbraModC",
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": false,
+   "codex_secret": false,
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "+15% Ability Strength for your 4th Ability"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.15,
+       "percent": true,
+       "condition": null,
+       "qualifier": "for your 4th Ability",
+       "raw": "+15% Ability Strength for your 4th Ability"
+      }
+     ]
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "+30% Ability Strength for your 4th Ability"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.3,
+       "percent": true,
+       "condition": null,
+       "qualifier": "for your 4th Ability",
+       "raw": "+30% Ability Strength for your 4th Ability"
+      }
+     ]
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "+45% Ability Strength for your 4th Ability"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.45,
+       "percent": true,
+       "condition": null,
+       "qualifier": "for your 4th Ability",
+       "raw": "+45% Ability Strength for your 4th Ability"
+      }
+     ]
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "+60% Ability Strength for your 4th Ability"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.6,
+       "percent": true,
+       "condition": null,
+       "qualifier": "for your 4th Ability",
+       "raw": "+60% Ability Strength for your 4th Ability"
+      }
+     ]
+    },
+    {
+     "rank": 4,
+     "raw": [
+      "+75% Ability Strength for your 4th Ability"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.75,
+       "percent": true,
+       "condition": null,
+       "qualifier": "for your 4th Ability",
+       "raw": "+75% Ability Strength for your 4th Ability"
+      }
+     ]
+    },
+    {
+     "rank": 5,
+     "raw": [
+      "+90% Ability Strength for your 4th Ability"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.9,
+       "percent": true,
+       "condition": null,
+       "qualifier": "for your 4th Ability",
+       "raw": "+90% Ability Strength for your 4th Ability"
+      }
+     ]
+    }
+   ],
+   "extra": {
+    "wiki.Introduced": "35",
+    "wiki.Tradable": true,
+    "wiki.Transmutable": false
+   }
+  },
+  {
+   "id": "/Lotus/Upgrades/Mods/Aura/PlayerEnergyRegenAuraMod",
+   "name": "Energy Siphon",
+   "polarity": {
+    "value": "Naramon",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Uncommon",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": -2,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 5,
+    "source": "public_export"
+   },
+   "mod_type": "AURA",
+   "compat_name": "AURA",
+   "wiki_type": "Aura",
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [
+    "AVATAR_POWER_RATE"
+   ],
+   "incompatible": [],
+   "conflict_group": null,
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": false,
+   "codex_secret": false,
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "Squad receives +0.1 Energy Regen/s"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "energy"
+       },
+       "value": 0.1,
+       "percent": false,
+       "condition": "Squad",
+       "qualifier": "Regen/s",
+       "raw": "Squad receives +0.1 Energy Regen/s"
+      }
+     ]
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "Squad receives +0.2 Energy Regen/s"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "energy"
+       },
+       "value": 0.2,
+       "percent": false,
+       "condition": "Squad",
+       "qualifier": "Regen/s",
+       "raw": "Squad receives +0.2 Energy Regen/s"
+      }
+     ]
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "Squad receives +0.3 Energy Regen/s"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "energy"
+       },
+       "value": 0.3,
+       "percent": false,
+       "condition": "Squad",
+       "qualifier": "Regen/s",
+       "raw": "Squad receives +0.3 Energy Regen/s"
+      }
+     ]
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "Squad receives +0.4 Energy Regen/s"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "energy"
+       },
+       "value": 0.4,
+       "percent": false,
+       "condition": "Squad",
+       "qualifier": "Regen/s",
+       "raw": "Squad receives +0.4 Energy Regen/s"
+      }
+     ]
+    },
+    {
+     "rank": 4,
+     "raw": [
+      "Squad receives +0.5 Energy Regen/s"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "energy"
+       },
+       "value": 0.5,
+       "percent": false,
+       "condition": "Squad",
+       "qualifier": "Regen/s",
+       "raw": "Squad receives +0.5 Energy Regen/s"
+      }
+     ]
+    },
+    {
+     "rank": 5,
+     "raw": [
+      "Squad receives +0.6 Energy Regen/s"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "energy"
+       },
+       "value": 0.6,
+       "percent": false,
+       "condition": "Squad",
+       "qualifier": "Regen/s",
+       "raw": "Squad receives +0.6 Energy Regen/s"
+      }
+     ]
+    }
+   ],
+   "extra": {
+    "wiki.Introduced": "5",
+    "wiki.Tradable": true,
+    "wiki.Transmutable": false
+   }
+  },
+  {
+   "id": "/Lotus/Upgrades/Mods/Warframe/DualStat/FixedShieldAndShieldGatingDuration",
+   "name": "Catalyzing Shields",
+   "polarity": {
+    "value": "Vazarin",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Rare",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 10,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 3,
+    "source": "public_export"
+   },
+   "mod_type": "WARFRAME",
+   "compat_name": "WARFRAME",
+   "wiki_type": "Warframe",
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [],
+   "incompatible": [],
+   "conflict_group": null,
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": false,
+   "codex_secret": false,
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "x0.80 Max Shield Capacity",
+      "0.33s Full Shield Gate immunity duration"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Max Shield Capacity"
+       },
+       "value": -0.2,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "x0.80 Max Shield Capacity"
+      }
+     ]
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "x0.60 Max Shield Capacity",
+      "0.67s Full Shield Gate immunity duration"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Max Shield Capacity"
+       },
+       "value": -0.4,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "x0.60 Max Shield Capacity"
+      }
+     ]
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "x0.40 Max Shield Capacity",
+      "1.0s Full Shield Gate immunity duration"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Max Shield Capacity"
+       },
+       "value": -0.6,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "x0.40 Max Shield Capacity"
+      }
+     ]
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "x0.20 Max Shield Capacity",
+      "1.33s Full Shield Gate immunity duration"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Max Shield Capacity"
+       },
+       "value": -0.8,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "x0.20 Max Shield Capacity"
+      }
+     ]
+    }
+   ],
+   "extra": {
+    "wiki.Conclave": false,
+    "wiki.Introduced": "34",
+    "wiki.Tradable": true,
+    "wiki.Transmutable": false
+   }
+  },
+  {
+   "id": "/Lotus/Upgrades/Mods/Nemesis/AvatarSentientArmourMod",
+   "name": "Adaptation",
+   "polarity": {
+    "value": "Vazarin",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Rare",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 2,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 10,
+    "source": "public_export"
+   },
+   "mod_type": "WARFRAME",
+   "compat_name": "WARFRAME",
+   "wiki_type": null,
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [],
+   "incompatible": [],
+   "conflict_group": null,
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": false,
+   "codex_secret": false,
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "When Damaged:\r\n+5% Resistance to that Damage Type for 10s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 10s. Stacks up to 90%."
+       },
+       "value": 0.05,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+5% Resistance to that Damage Type for 10s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "When Damaged:\r\n+5.5% Resistance to that Damage Type for 11s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 11s. Stacks up to 90%."
+       },
+       "value": 0.055,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+5.5% Resistance to that Damage Type for 11s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "When Damaged:\r\n+6% Resistance to that Damage Type for 12s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 12s. Stacks up to 90%."
+       },
+       "value": 0.06,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+6% Resistance to that Damage Type for 12s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "When Damaged:\r\n+6.5% Resistance to that Damage Type for 13s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 13s. Stacks up to 90%."
+       },
+       "value": 0.065,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+6.5% Resistance to that Damage Type for 13s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 4,
+     "raw": [
+      "When Damaged:\r\n+7% Resistance to that Damage Type for 14s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 14s. Stacks up to 90%."
+       },
+       "value": 0.07,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+7% Resistance to that Damage Type for 14s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 5,
+     "raw": [
+      "When Damaged:\r\n+7.5% Resistance to that Damage Type for 15s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 15s. Stacks up to 90%."
+       },
+       "value": 0.075,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+7.5% Resistance to that Damage Type for 15s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 6,
+     "raw": [
+      "When Damaged:\r\n+8% Resistance to that Damage Type for 16s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 16s. Stacks up to 90%."
+       },
+       "value": 0.08,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+8% Resistance to that Damage Type for 16s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 7,
+     "raw": [
+      "When Damaged:\r\n+8.5% Resistance to that Damage Type for 17s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 17s. Stacks up to 90%."
+       },
+       "value": 0.085,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+8.5% Resistance to that Damage Type for 17s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 8,
+     "raw": [
+      "When Damaged:\r\n+9% Resistance to that Damage Type for 18s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 18s. Stacks up to 90%."
+       },
+       "value": 0.09,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+9% Resistance to that Damage Type for 18s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 9,
+     "raw": [
+      "When Damaged:\r\n+9.5% Resistance to that Damage Type for 19s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 19s. Stacks up to 90%."
+       },
+       "value": 0.095,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+9.5% Resistance to that Damage Type for 19s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 10,
+     "raw": [
+      "When Damaged:\r\n+10% Resistance to that Damage Type for 20s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 20s. Stacks up to 90%."
+       },
+       "value": 0.1,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+10% Resistance to that Damage Type for 20s. Stacks up to 90%."
+      }
+     ]
+    }
+   ],
+   "extra": {}
+  },
+  {
+   "id": "/Lotus/Upgrades/Mods/Warframe/AvatarResistanceOnDamageMod",
+   "name": "Adaptation",
+   "polarity": {
+    "value": "Vazarin",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Rare",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 2,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 10,
+    "source": "public_export"
+   },
+   "mod_type": "WARFRAME",
+   "compat_name": "WARFRAME",
+   "wiki_type": "Warframe",
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [],
+   "incompatible": [],
+   "conflict_group": null,
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": false,
+   "codex_secret": false,
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "When Damaged:\r\n+5% Resistance to that Damage Type for 10s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 10s. Stacks up to 90%."
+       },
+       "value": 0.05,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+5% Resistance to that Damage Type for 10s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "When Damaged:\r\n+5.5% Resistance to that Damage Type for 11s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 11s. Stacks up to 90%."
+       },
+       "value": 0.055,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+5.5% Resistance to that Damage Type for 11s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "When Damaged:\r\n+6% Resistance to that Damage Type for 12s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 12s. Stacks up to 90%."
+       },
+       "value": 0.06,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+6% Resistance to that Damage Type for 12s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "When Damaged:\r\n+6.5% Resistance to that Damage Type for 13s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 13s. Stacks up to 90%."
+       },
+       "value": 0.065,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+6.5% Resistance to that Damage Type for 13s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 4,
+     "raw": [
+      "When Damaged:\r\n+7% Resistance to that Damage Type for 14s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 14s. Stacks up to 90%."
+       },
+       "value": 0.07,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+7% Resistance to that Damage Type for 14s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 5,
+     "raw": [
+      "When Damaged:\r\n+7.5% Resistance to that Damage Type for 15s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 15s. Stacks up to 90%."
+       },
+       "value": 0.075,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+7.5% Resistance to that Damage Type for 15s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 6,
+     "raw": [
+      "When Damaged:\r\n+8% Resistance to that Damage Type for 16s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 16s. Stacks up to 90%."
+       },
+       "value": 0.08,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+8% Resistance to that Damage Type for 16s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 7,
+     "raw": [
+      "When Damaged:\r\n+8.5% Resistance to that Damage Type for 17s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 17s. Stacks up to 90%."
+       },
+       "value": 0.085,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+8.5% Resistance to that Damage Type for 17s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 8,
+     "raw": [
+      "When Damaged:\r\n+9% Resistance to that Damage Type for 18s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 18s. Stacks up to 90%."
+       },
+       "value": 0.09,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+9% Resistance to that Damage Type for 18s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 9,
+     "raw": [
+      "When Damaged:\r\n+9.5% Resistance to that Damage Type for 19s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 19s. Stacks up to 90%."
+       },
+       "value": 0.095,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+9.5% Resistance to that Damage Type for 19s. Stacks up to 90%."
+      }
+     ]
+    },
+    {
+     "rank": 10,
+     "raw": [
+      "When Damaged:\r\n+10% Resistance to that Damage Type for 20s. Stacks up to 90%."
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "unparsed",
+        "of": "Resistance to that Damage Type for 20s. Stacks up to 90%."
+       },
+       "value": 0.1,
+       "percent": true,
+       "condition": "When Damaged",
+       "qualifier": null,
+       "raw": "+10% Resistance to that Damage Type for 20s. Stacks up to 90%."
+      }
+     ]
+    }
+   ],
+   "extra": {
+    "wiki.Introduced": "23.10",
+    "wiki.Tradable": true,
+    "wiki.Transmutable": false
+   }
+  },
+  {
+   "id": "/Lotus/Upgrades/Mods/Warframe/AvatarAbilityStrengthMod",
+   "name": "Intensify",
+   "polarity": {
+    "value": "Madurai",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Rare",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 6,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 5,
+    "source": "public_export"
+   },
+   "mod_type": "WARFRAME",
+   "compat_name": "WARFRAME",
+   "wiki_type": "Warframe",
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [
+    "AVATAR_ABILITY_STRENGTH"
+   ],
+   "incompatible": [
+    "/Lotus/Upgrades/Mods/Sets/Umbra/WarframeUmbraModC",
+    "/Lotus/Upgrades/Mods/Warframe/AvatarAbilityFourStrengthMod",
+    "/Lotus/Upgrades/Mods/Warframe/Beginner/AvatarAbilityStrengthModBeginner",
+    "/Lotus/Upgrades/Mods/Warframe/Kahl/KahlAvatarAbilityStrengthMod"
+   ],
+   "conflict_group": "/Lotus/Upgrades/Mods/Sets/Umbra/WarframeUmbraModC",
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": false,
+   "codex_secret": false,
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "+5% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.05,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+5% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "+10% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.1,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+10% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "+15% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.15,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+15% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "+20% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.2,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+20% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 4,
+     "raw": [
+      "+25% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.25,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+25% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 5,
+     "raw": [
+      "+30% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.3,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+30% Ability Strength"
+      }
+     ]
+    }
+   ],
+   "extra": {
+    "wiki.Introduced": "0",
+    "wiki.Tradable": true,
+    "wiki.Transmutable": true
+   }
+  },
+  {
+   "id": "/Lotus/Upgrades/Mods/Warframe/Beginner/AvatarAbilityStrengthModBeginner",
+   "name": "Intensify",
+   "polarity": {
+    "value": "Madurai",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Rare",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 4,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 3,
+    "source": "public_export"
+   },
+   "mod_type": "WARFRAME",
+   "compat_name": "WARFRAME",
+   "wiki_type": "Warframe",
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [
+    "AVATAR_ABILITY_STRENGTH"
+   ],
+   "incompatible": [
+    "/Lotus/Upgrades/Mods/Sets/Umbra/WarframeUmbraModC",
+    "/Lotus/Upgrades/Mods/Warframe/AvatarAbilityFourStrengthMod",
+    "/Lotus/Upgrades/Mods/Warframe/AvatarAbilityStrengthMod",
+    "/Lotus/Upgrades/Mods/Warframe/Kahl/KahlAvatarAbilityStrengthMod"
+   ],
+   "conflict_group": "/Lotus/Upgrades/Mods/Sets/Umbra/WarframeUmbraModC",
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": true,
+   "codex_secret": true,
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "+3% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.03,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+3% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "+6% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.06,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+6% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "+9% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.09,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+9% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "+12% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.12,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+12% Ability Strength"
+      }
+     ]
+    }
+   ],
+   "extra": {
+    "wiki.Introduced": "14",
+    "wiki.Tradable": false,
+    "wiki.Transmutable": false
+   }
+  },
+  {
+   "id": "/Lotus/Upgrades/Mods/Warframe/Expert/AvatarAbilityStrengthModExpert",
+   "name": "Intensify",
+   "polarity": {
+    "value": "Madurai",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Rare",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 6,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 10,
+    "source": "public_export"
+   },
+   "mod_type": "WARFRAME",
+   "compat_name": "WARFRAME",
+   "wiki_type": null,
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [],
+   "incompatible": [],
+   "conflict_group": null,
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": false,
+   "codex_secret": true,
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "+5% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.05,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+5% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "+10% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.1,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+10% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "+15% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.15,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+15% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "+20% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.2,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+20% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 4,
+     "raw": [
+      "+25% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.25,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+25% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 5,
+     "raw": [
+      "+30% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.3,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+30% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 6,
+     "raw": [
+      "+35% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.35,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+35% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 7,
+     "raw": [
+      "+40% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.4,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+40% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 8,
+     "raw": [
+      "+45% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.45,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+45% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 9,
+     "raw": [
+      "+50% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.5,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+50% Ability Strength"
+      }
+     ]
+    },
+    {
+     "rank": 10,
+     "raw": [
+      "+55% Ability Strength"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "ability_strength"
+       },
+       "value": 0.55,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+55% Ability Strength"
+      }
+     ]
+    }
+   ],
+   "extra": {}
+  },
+  {
+   "id": "/Lotus/Upgrades/Mods/Warframe/AvatarHealthMaxMod",
+   "name": "Vitality",
+   "polarity": {
+    "value": "Vazarin",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Common",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 2,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 10,
+    "source": "public_export"
+   },
+   "mod_type": "WARFRAME",
+   "compat_name": "WARFRAME",
+   "wiki_type": "Warframe",
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [
+    "AVATAR_HEALTH_MAX"
+   ],
+   "incompatible": [
+    "/Lotus/Powersuits/Infestation/InfestLinkAugmentCard",
+    "/Lotus/Upgrades/Mods/Sets/Umbra/WarframeUmbraModA",
+    "/Lotus/Upgrades/Mods/Warframe/AvatarHealthRegenMaxMod",
+    "/Lotus/Upgrades/Mods/Warframe/Beginner/AvatarHealthMaxModBeginner",
+    "/Lotus/Upgrades/Mods/Warframe/Kahl/KahlAvatarHealthMaxMod"
+   ],
+   "conflict_group": "/Lotus/Powersuits/Infestation/InfestLinkAugmentCard",
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": false,
+   "codex_secret": false,
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "+9% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.09,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+9% Health"
+      }
+     ]
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "+18% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.18,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+18% Health"
+      }
+     ]
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "+27% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.27,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+27% Health"
+      }
+     ]
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "+36% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.36,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+36% Health"
+      }
+     ]
+    },
+    {
+     "rank": 4,
+     "raw": [
+      "+45% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.45,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+45% Health"
+      }
+     ]
+    },
+    {
+     "rank": 5,
+     "raw": [
+      "+55% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.55,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+55% Health"
+      }
+     ]
+    },
+    {
+     "rank": 6,
+     "raw": [
+      "+64% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.64,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+64% Health"
+      }
+     ]
+    },
+    {
+     "rank": 7,
+     "raw": [
+      "+73% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.73,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+73% Health"
+      }
+     ]
+    },
+    {
+     "rank": 8,
+     "raw": [
+      "+82% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.82,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+82% Health"
+      }
+     ]
+    },
+    {
+     "rank": 9,
+     "raw": [
+      "+91% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.91,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+91% Health"
+      }
+     ]
+    },
+    {
+     "rank": 10,
+     "raw": [
+      "+100% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 1.0,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+100% Health"
+      }
+     ]
+    }
+   ],
+   "extra": {
+    "wiki.Introduced": "0",
+    "wiki.Tradable": true,
+    "wiki.Transmutable": true
+   }
+  },
+  {
+   "id": "/Lotus/Upgrades/Mods/Warframe/Beginner/AvatarHealthMaxModBeginner",
+   "name": "Vitality",
+   "polarity": {
+    "value": "Vazarin",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Common",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 2,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 3,
+    "source": "public_export"
+   },
+   "mod_type": "WARFRAME",
+   "compat_name": "WARFRAME",
+   "wiki_type": "Warframe",
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [
+    "AVATAR_HEALTH_MAX"
+   ],
+   "incompatible": [
+    "/Lotus/Powersuits/Infestation/InfestLinkAugmentCard",
+    "/Lotus/Upgrades/Mods/Sets/Umbra/WarframeUmbraModA",
+    "/Lotus/Upgrades/Mods/Warframe/AvatarHealthMaxMod",
+    "/Lotus/Upgrades/Mods/Warframe/AvatarHealthRegenMaxMod",
+    "/Lotus/Upgrades/Mods/Warframe/Kahl/KahlAvatarHealthMaxMod"
+   ],
+   "conflict_group": "/Lotus/Powersuits/Infestation/InfestLinkAugmentCard",
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": true,
+   "codex_secret": true,
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "+6% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.06,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+6% Health"
+      }
+     ]
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "+13% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.13,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+13% Health"
+      }
+     ]
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "+19% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.19,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+19% Health"
+      }
+     ]
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "+25% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.25,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+25% Health"
+      }
+     ]
+    }
+   ],
+   "extra": {
+    "wiki.Introduced": "14",
+    "wiki.Tradable": false,
+    "wiki.Transmutable": false
+   }
+  },
+  {
+   "id": "/Lotus/Upgrades/Mods/Warframe/Intermediate/AvatarHealthMaxModIntermediate",
+   "name": "Vitality",
+   "polarity": {
+    "value": "Vazarin",
+    "source": "public_export"
+   },
+   "rarity": {
+    "value": "Common",
+    "source": "public_export"
+   },
+   "base_drain": {
+    "value": 2,
+    "source": "public_export"
+   },
+   "max_rank": {
+    "value": 5,
+    "source": "public_export"
+   },
+   "mod_type": "WARFRAME",
+   "compat_name": "WARFRAME",
+   "wiki_type": null,
+   "compat_tags": [],
+   "incompat_tags": [],
+   "upgrade_types": [],
+   "incompatible": [],
+   "conflict_group": null,
+   "set": null,
+   "is_exilus": false,
+   "is_augment": false,
+   "is_flawed": false,
+   "codex_secret": false,
+   "ranks": [
+    {
+     "rank": 0,
+     "raw": [
+      "+9% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.09,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+9% Health"
+      }
+     ]
+    },
+    {
+     "rank": 1,
+     "raw": [
+      "+18% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.18,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+18% Health"
+      }
+     ]
+    },
+    {
+     "rank": 2,
+     "raw": [
+      "+27% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.27,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+27% Health"
+      }
+     ]
+    },
+    {
+     "rank": 3,
+     "raw": [
+      "+36% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.36,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+36% Health"
+      }
+     ]
+    },
+    {
+     "rank": 4,
+     "raw": [
+      "+45% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.45,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+45% Health"
+      }
+     ]
+    },
+    {
+     "rank": 5,
+     "raw": [
+      "+55% Health"
+     ],
+     "stats": [
+      {
+       "stat": {
+        "stat": "health"
+       },
+       "value": 0.55,
+       "percent": true,
+       "condition": null,
+       "qualifier": null,
+       "raw": "+55% Health"
+      }
+     ]
+    }
+   ],
+   "extra": {}
+  }
+ ]
+}

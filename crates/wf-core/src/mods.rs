@@ -116,6 +116,8 @@ pub enum Stat {
     Accuracy,
     ShieldRecharge,
     ShieldRechargeDelay,
+    /// Health per second (Azure Archon Shard).
+    HealthRegen,
     Overguard,
     WeakPointCritChance,
     DirectDamage,

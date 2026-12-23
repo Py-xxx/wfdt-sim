@@ -18,6 +18,21 @@ impl<'a> Run<'a> {
         &s.frame.as_ref().expect("defensive effects come from frame casts").resolved.outcomes[i].defense[di]
     }
 
+    /// Whether a cast's charges (Null Star's particles) are down to half or
+    /// less, so a recast refills them (`frame.recast_charges`).
+    pub(super) fn charges_low(&mut self, i: usize) -> bool {
+        let Some(f) = self.s.frame.as_ref() else { return false };
+        let low = f.resolved.outcomes[i]
+            .defense
+            .iter()
+            .enumerate()
+            .any(|(di, d)| d.charges > 0 && self.fs.def[i].get(di).is_some_and(|st| st.charges * 2 <= d.charges));
+        if low {
+            self.rules.add("frame.recast_charges");
+        }
+        low
+    }
+
     /// Every (cast, effect) whose defensive effect is on now.
     fn active_defenses(&self) -> Vec<(usize, usize)> {
         let t = self.t;
@@ -70,7 +85,7 @@ impl<'a> Run<'a> {
             self.me.t = t;
             return;
         }
-        let heal = self.bonus(|d| d.heal_per_s);
+        let heal = self.bonus(|d| d.heal_per_s) + self.frame_stats().map_or(0.0, |f| f.health_regen);
         let max = self.health_max();
         if heal > 0.0 {
             self.me.health = (self.me.health + heal * dt).min(max);
@@ -91,6 +106,38 @@ impl<'a> Run<'a> {
             }
         }
         me.t = t;
+    }
+
+    /// Heals a share of damage the player just dealt (`ability.lifesteal`).
+    pub(super) fn lifesteal(&mut self, dealt: f64) {
+        if dealt <= 0.0 || self.me.dead {
+            return;
+        }
+        let share = self.bonus(|d| d.lifesteal);
+        if share <= 0.0 {
+            return;
+        }
+        self.me_update();
+        self.rules.add("ability.lifesteal");
+        let before = self.me.health;
+        self.me.health = (before + share * dealt).min(self.health_max());
+        self.stat_add("lifesteal_healed", self.me.health - before);
+    }
+
+    /// Stolen shields come back: shields to full, the rest as overshields
+    /// (`ability.pillage`).
+    pub(super) fn shield_return(&mut self, x: f64) {
+        self.me_update();
+        if self.me.dead || self.me.shield_max <= 0.0 {
+            return;
+        }
+        self.rules.add("player.shields");
+        let to_shield = x.min((self.me.shield_max - self.me.shield).max(0.0));
+        self.me.shield += to_shield;
+        self.me.replenished += to_shield;
+        let over = (self.me.overshield + x - to_shield).min(OVERSHIELD_CAP);
+        self.stat_add("pillage_shields", to_shield + over - self.me.overshield);
+        self.me.overshield = over;
     }
 
     /// Cast `i`'s defensive effect `di` goes on.
@@ -286,7 +333,7 @@ impl<'a> Run<'a> {
                     }
                 }
                 self.ai.out.hits += 1;
-                if let Some(dealt) = self.hit_player(g.other, g.toxin, ranged, false, false) {
+                if let Some(dealt) = self.hit_player(g.other, g.toxin, ranged, false, false, &g.procs) {
                     self.ai.out.hits_landed += 1;
                     self.ai.out.hit_damage += dealt;
                     if !self.me.dead {
@@ -303,7 +350,44 @@ impl<'a> Run<'a> {
 
     /// One hit on the player, or a status tick (`dot`: not counted as a
     /// hit; `bleed`: past armor). The damage dealt, or None when blocked.
-    pub(super) fn hit_player(&mut self, other: f64, toxin: f64, ranged: bool, dot: bool, bleed: bool) -> Option<f64> {
+    /// The Warframe's stats, when the build has one.
+    pub(super) fn frame_stats(&self) -> Option<&wf_engine::FrameStats> {
+        self.s.frame.as_ref().map(|f| &f.resolved.stats)
+    }
+
+    /// Damage kept after Adaptation for a hit with these damage shares, and
+    /// a new stack on its largest type (`frame.adaptation`).
+    fn adapt(&mut self, kinds: &[(DamageType, f64)]) -> f64 {
+        let Some(a) = self.frame_stats().and_then(|f| f.adaptation) else { return 1.0 };
+        let t = self.t;
+        self.me.adapt.retain(|x| x.2 > t);
+        let total: f64 = kinds.iter().map(|k| k.1).sum();
+        if total <= 0.0 {
+            return 1.0;
+        }
+        self.rules.add("frame.adaptation");
+        let res = |dt: &DamageType, st: &[(DamageType, f64, f64)]| st.iter().find(|x| &x.0 == dt).map_or(0.0, |x| x.1);
+        let keep = kinds.iter().map(|(dt, w)| w / total * (1.0 - res(dt, &self.me.adapt))).sum::<f64>();
+        let top = kinds.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|k| k.0.clone()).expect("not empty");
+        match self.me.adapt.iter_mut().find(|x| x.0 == top) {
+            Some(x) => {
+                x.1 = (x.1 + a.per_hit).min(a.cap);
+                x.2 = t + a.seconds;
+            }
+            None => self.me.adapt.push((top, a.per_hit.min(a.cap), t + a.seconds)),
+        }
+        keep
+    }
+
+    pub(super) fn hit_player(
+        &mut self,
+        other: f64,
+        toxin: f64,
+        ranged: bool,
+        dot: bool,
+        bleed: bool,
+        kinds: &[(DamageType, f64)],
+    ) -> Option<f64> {
         self.me_update();
         let t = self.t;
         if !dot {
@@ -356,6 +440,11 @@ impl<'a> Run<'a> {
         if keep < 1.0 {
             self.rules.add("player.damage_reduction");
         }
+        // Adaptation does not protect Overguard; it still stacks behind it.
+        let adapted = self.adapt(kinds);
+        if self.me.overguard <= 0.0 {
+            keep *= adapted;
+        }
         self.rules.add("player.armor");
         if self.me.shield_max > 0.0 {
             self.rules.add("player.shields");
@@ -380,7 +469,13 @@ impl<'a> Run<'a> {
         }
         if r.gate {
             self.rules.add("player.shield_gate");
-            let len = defense::gate_seconds(self.me.replenished.min(self.me.shield_max));
+            let len = match self.frame_stats().and_then(|f| f.fixed_gate) {
+                Some(g) => {
+                    self.rules.add("frame.catalyzing_shields");
+                    g
+                }
+                None => defense::gate_seconds(self.me.replenished.min(self.me.shield_max)),
+            };
             self.me.gate_until = t + len;
             self.me.replenished = 0.0;
             self.trace(|| format!("shield gate: invulnerable {len:.2} s"));

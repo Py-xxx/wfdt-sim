@@ -128,6 +128,10 @@ fn with_frame(mut r: Resolved, defense: Vec<Defense>) -> Resolved {
         base_armor: 0.0,
         battery: 0.75,
         sources: vec![],
+        slot_strength: [0.0; 4],
+        health_regen: 0.0,
+        fixed_gate: None,
+        adaptation: None,
     };
     let outcome = CastOutcome {
         ability: "Test Ability".into(),

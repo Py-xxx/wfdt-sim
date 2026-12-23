@@ -1,17 +1,23 @@
 //! Joint loadout search: the weapon is optimized first (its mods), then the
-//! best few weapon builds are simulated together with each candidate
-//! Warframe setup and companion, and the combinations are ranked. Each
-//! combination also runs without its companion, so the companion's worth
-//! in that loadout is measured rather than assumed.
+//! Warframe (`frame_search`: Helminth ability, mods, arcanes, shards) and
+//! companions may be searched on the best weapon build, then the best few
+//! weapon builds are simulated together with each candidate Warframe setup
+//! and companion, and the combinations are ranked. Each combination also
+//! runs without its companion, so the companion's worth in that loadout is
+//! measured rather than assumed. With `levels`, every simulation runs at
+//! each level and builds rank by survival, then the geometric mean
+//! (`opt.levels`).
 
+use crate::frame_search::{level_scenarios, score_levels, search_frame, Ctx, FrameSearch, FrameSearchResult};
+use crate::frame_search::{LevelResult, LevelScore};
 use crate::pet::{search_companion, CompanionSearch, CompanionSearchResult};
-use crate::{measure, optimize, Measure, Objective, OptCatalog, OptimizeRequest, Progress};
+use crate::{optimize, Objective, OptCatalog, OptimizeRequest, Progress};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::AtomicBool;
 use wf_engine::frame::FrameBuild;
-use wf_engine::{resolve, Build, CompanionBuild, Resolved};
-use wf_sim::{lookup_units, simulate_resolved, SimOptions, SimReport, Spread};
+use wf_engine::{resolve, Build, CompanionBuild};
+use wf_sim::{lookup_units, simulate_resolved, SimOptions, Spread};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoadoutRequest {
@@ -33,6 +39,17 @@ pub struct LoadoutRequest {
     /// joins the candidates next to the one given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion_search: Option<CompanionSearch>,
+    /// Also search the first Warframe setup (on the best weapon build):
+    /// its Helminth ability, mods, arcanes and Archon Shards. The searched
+    /// setup joins the candidates first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_search: Option<FrameSearch>,
+    /// Enemy levels to rank on: the scenario is fought at each. Survival
+    /// below `min_survival` (default 0.95 with levels) at a level ranks a
+    /// build lower, then the geometric mean across levels decides. Empty:
+    /// the scenario's own level.
+    #[serde(default)]
+    pub levels: Vec<f64>,
 }
 
 fn d3() -> usize {
@@ -48,6 +65,9 @@ pub struct LoadoutResult {
     /// What the companion mod search found, per companion searched.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub companion_search: Vec<CompanionSearchResult>,
+    /// What the Warframe search found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_search: Option<FrameSearchResult>,
     pub notes: Vec<String>,
 }
 
@@ -68,6 +88,10 @@ pub struct RankedLoadout {
     pub without_companion: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub companion_gain_pct: Option<f64>,
+    /// The objective and survival at each level (with `levels`; `value` is
+    /// then their geometric mean).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub levels: Vec<LevelResult>,
     pub assumed: Vec<&'static str>,
 }
 
@@ -98,6 +122,19 @@ pub fn optimize_loadout(
 
     let opts = SimOptions { runs: req.weapon.runs.max(1), seed: req.weapon.seed, trace_seconds: 0.0, realism };
     let (units, _) = lookup_units(catalog, sc)?;
+    let scs = level_scenarios(sc, &req.levels);
+    let min_survival = req.weapon.min_survival.unwrap_or(if req.levels.is_empty() { 0.0 } else { 0.95 });
+    let mut frame_found = None;
+    if let (Some(fs), Some(best)) = (&req.frame_search, weapon.builds.first()) {
+        progress(Progress { stage: "warframe", fraction: 0.7, partial: None });
+        let base = Build { frame: frames[0].clone(), companion: pets[0].clone(), ..best.build.clone() };
+        let ctx = Ctx { catalog, units: &units, scenarios: &scs, opts: &opts, obj, min_survival };
+        let r = search_frame(&ctx, &base, fs)?;
+        let found = Some(r.frame.clone());
+        frames.retain(|f| *f != found);
+        frames.insert(0, found);
+        frame_found = Some(r);
+    }
     let mut searched = Vec::new();
     if let (Some(cs), Some(best)) = (&req.companion_search, weapon.builds.first()) {
         for c in pets.clone().into_iter().flatten() {
@@ -137,42 +174,44 @@ pub fn optimize_loadout(
         jobs.push((b, with, without));
     }
     let done = std::sync::atomic::AtomicUsize::new(0);
-    let sim = |r: &Resolved, b: &Build| -> Result<(SimReport, Measure), String> {
-        let rep = simulate_resolved(r, b, &units, sc, &opts)?;
-        let m = measure(obj, &rep, sc);
-        Ok((rep, m))
-    };
-    let results: Vec<Result<(RankedLoadout, f64), String>> = jobs
+    let results: Vec<Result<(RankedLoadout, LevelScore), String>> = jobs
         .par_iter()
         .map(|(b, with, without)| {
-            let (r, m) = sim(with, b)?;
+            let score = score_levels(with, b, &units, &scs, &opts, obj, min_survival)?;
+            // The first level's report for the companion's share and the assumptions.
+            let r = simulate_resolved(with, b, &units, &scs[0], &opts)?;
             let without = match without {
-                Some((rw, nb)) => Some(sim(rw, nb)?.1),
+                Some((rw, nb)) => Some(score_levels(rw, nb, &units, &scs, &opts, obj, min_survival)?.value),
                 None => None,
             };
             let k = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             progress(Progress { stage: "loadouts", fraction: 0.7 + 0.3 * k as f64 / n as f64, partial: None });
+            let geo = |f: &dyn Fn(&LevelResult) -> f64| {
+                let ls = &score.levels;
+                (ls.iter().map(|l| f(l).max(1e-9).ln()).sum::<f64>() / ls.len().max(1) as f64).exp()
+            };
+            let mut assumed: Vec<&'static str> = r.rules.assumed.iter().map(|a| a.id).collect();
+            if !req.levels.is_empty() {
+                assumed.push("opt.levels");
+            }
             let rl = RankedLoadout {
                 rank: 0,
                 build: (*b).clone(),
-                value: m.median,
-                range: (m.p10, m.p90),
-                survival_chance: r.survival.as_ref().map(|s| s.survival_chance),
+                value: score.value,
+                range: (geo(&|l| l.range.0), geo(&|l| l.range.1)),
+                survival_chance: score.survival_chance,
                 companion_share: r.companion.as_ref().map(|c| c.share),
-                without_companion: without.map(|w| w.median),
-                companion_gain_pct: without.map(|w| gain(obj, m.median, w.median)),
-                assumed: r.rules.assumed.iter().map(|a| a.id).collect(),
+                without_companion: without,
+                companion_gain_pct: without.map(|w| gain(obj, score.value, w)),
+                levels: if req.levels.is_empty() { Vec::new() } else { score.levels.clone() },
+                assumed,
             };
-            Ok((rl, m.key))
+            Ok((rl, score))
         })
         .collect();
     let mut ranked = results.into_iter().collect::<Result<Vec<_>, String>>()?;
-    // Survivors first (min_survival), then by the objective.
-    let min = req.weapon.min_survival.filter(|m| *m > 0.0);
-    ranked.sort_by(|a, b| {
-        let ok = |x: &RankedLoadout| min.is_none_or(|m| x.survival_chance.is_none_or(|s| s >= m));
-        ok(&b.0).cmp(&ok(&a.0)).then(a.1.total_cmp(&b.1))
-    });
+    // Survival first (min_survival, at every level), then by the objective.
+    ranked.sort_by(|a, b| a.1.rank_cmp(&b.1));
     let combinations: Vec<RankedLoadout> =
         ranked.into_iter().enumerate().map(|(i, (rl, _))| RankedLoadout { rank: i + 1, ..rl }).collect();
     let mut notes = vec![format!(
@@ -182,19 +221,40 @@ pub fn optimize_loadout(
         pets.len(),
         opts.runs
     )];
+    if !req.levels.is_empty() {
+        notes.push(format!(
+            "ranked across levels {:?}: falling short of {:.0}% survival at a level ranks lower, then the geometric mean of the objective decides; the weapon's own mod search ran at the scenario's level {}",
+            req.levels,
+            min_survival * 100.0,
+            sc.level
+        ));
+    }
+    if let Some(f) = &frame_found {
+        notes.push(format!(
+            "Warframe searched greedily by simulation ({} simulations, {}): only mods and arcanes that change the frame's stats, no augments, kept within capacity (60 + aura, Forma as needed unless frame_search.max_forma)",
+            f.simulations, f.stopped
+        ));
+        if !f.not_compared.is_empty() {
+            notes.push(format!("Helminth abilities without a script were not compared: {}", f.not_compared.join(", ")));
+        }
+    }
     if req.companion_search.is_some() {
         notes.push(
             "companion mods searched greedily by simulation (only mods the fight acts on, kept within capacity: 60 at rank 30 with a Reactor or Catalyst, Forma as needed unless companion_search.max_forma); a companion mod moves the objective by about as much as the noise of companion_search.runs runs, so raise them for a firmer pick; Warframe mods are tried as given"
                 .into(),
         );
     } else {
-        notes.push("companion mods and Warframe mods are not searched (companion_search turns the first on)".into());
+        notes.push("companion mods are not searched (companion_search turns it on)".into());
+    }
+    if req.frame_search.is_none() {
+        notes.push("Warframe mods are tried as given (frame_search searches them)".into());
     }
     Ok(LoadoutResult {
         objective: obj,
         combinations,
         weapon_search: serde_json::to_value(&weapon).unwrap_or_default(),
         companion_search: searched,
+        frame_search: frame_found,
         notes,
     })
 }

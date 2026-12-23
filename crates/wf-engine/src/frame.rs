@@ -122,9 +122,42 @@ pub struct FrameStats {
     pub energy_regen: f64,
     /// Where each bonus came from: (source, stat, value).
     pub sources: Vec<(String, String, f64)>,
+    /// Ability Strength that counts for one ability slot only (index 0-3):
+    /// Precision Intensify's "+90% Ability Strength for your 4th Ability".
+    #[serde(default)]
+    pub slot_strength: [f64; 4],
+    /// Health per second (Azure Archon Shard), flat.
+    #[serde(default)]
+    pub health_regen: f64,
+    /// A shield gate of fixed length, whatever was replenished (Catalyzing Shields).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_gate: Option<f64>,
+    /// Adaptation: resistance gained per hit to its damage type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptation: Option<Adaptation>,
+}
+
+/// Adaptation@2833907: each hit adds `per_hit` resistance to the hit's
+/// largest damage type, up to `cap`; every hit of that type refreshes its
+/// `seconds`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Adaptation {
+    pub per_hit: f64,
+    pub seconds: f64,
+    pub cap: f64,
 }
 
 impl FrameStats {
+    /// The stats an ability in slot `i` (0-3) is cast with: slot-only
+    /// Ability Strength added (`frame.slot_strength`).
+    pub fn for_slot(&self, i: usize) -> FrameStats {
+        let extra = self.slot_strength.get(i).copied().unwrap_or(0.0);
+        if extra == 0.0 {
+            return self.clone();
+        }
+        FrameStats { strength: self.strength + extra, ..self.clone() }
+    }
+
     /// Energy an ability costs to cast (Ability Efficiency page: between
     /// 25% and 175% of the base cost).
     pub fn cost(&self, base: f64) -> f64 {
@@ -525,6 +558,32 @@ pub struct Mark {
     /// nearest enemy (0: all around).
     #[serde(default)]
     pub cone: f64,
+    /// Only enemies inside a strip this many metres wide running from the
+    /// player toward the nearest enemy, out to `radius`; it widens to twice
+    /// this at the far end (Condemn 2.5; 0: no strip; `ability.line_wave`).
+    #[serde(default)]
+    pub line_width: f64,
+    /// Kept up by casting again while it lasts whenever an enemy in reach
+    /// isn't held by it yet (Ensnare, Condemn; `ability.recast_unaffected`).
+    #[serde(default)]
+    pub recast_unaffected: bool,
+    /// Not put on enemies at the cast: it holds every enemy inside its
+    /// radius while the cast is on, the radius growing from `wave_start` at
+    /// `wave_speed` m/s up to `radius` (Gloom; `ability.aura`).
+    #[serde(default)]
+    pub aura: bool,
+    /// Energy per second for each enemy inside the aura, after Efficiency
+    /// and Duration, for at most `drain_cap` enemies (Gloom 0.75, 10).
+    #[serde(default)]
+    pub drain_per_enemy: f64,
+    #[serde(default)]
+    pub drain_cap: u32,
+    /// Takes this share of the enemy's current shields, or of its armor
+    /// once it has none, and gives the player the total as shields (the
+    /// excess as overshields) 0.5 s after the cast ends (Pillage;
+    /// `ability.pillage`).
+    #[serde(default)]
+    pub pillage: f64,
     /// Armor removed while marked, a share (Terrify; adds to other strips).
     #[serde(default)]
     pub armor_reduction: f64,
@@ -644,6 +703,10 @@ pub struct Defense {
     pub health_bonus: f64,
     #[serde(default)]
     pub armor_bonus: f64,
+    /// Heals this share of the damage the player's weapons and abilities
+    /// deal (Gloom; `ability.lifesteal`).
+    #[serde(default)]
+    pub lifesteal: f64,
     /// Share of enemy shots that miss while on (Razorwing's 50%); ranged
     /// attacks only (`defense.evasion`).
     #[serde(default)]
@@ -748,6 +811,14 @@ impl CastOutcome {
         let grows = self.grows.iter().map(|g| g.collect + g.seconds);
         buffs.chain(self.enemy.iter().map(EnemyEffect::lasts)).chain(defense).chain(grows).fold(0.0, f64::max)
     }
+}
+
+/// The number right after `key` in `text` ("for 20s" -> 20), case ignored.
+fn number_after(text: &str, key: &str) -> Option<f64> {
+    let lower = text.to_ascii_lowercase();
+    let rest = &text[lower.find(key)? + key.len()..];
+    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
+    rest[..end].parse().ok()
 }
 
 pub fn resolve_frame(
@@ -885,6 +956,11 @@ pub fn resolve_frame(
 
     let (mut strength, mut duration, mut range, mut efficiency, mut casting) = (1.0, 1.0, 1.0, 1.0, 0.0);
     let (mut energy_b, mut health_b, mut shield_b, mut armor_b) = (0.0, 0.0, 0.0, 0.0);
+    // Flat bonuses (Archon Shards) go on after every percentage (`frame.flat_after`).
+    let (mut energy_f, mut health_f, mut shield_f, mut armor_f) = (0.0, 0.0, 0.0, 0.0);
+    let mut shield_x = 1.0;
+    let mut slot_strength = [0.0; 4];
+    let (mut health_regen, mut fixed_gate, mut adaptation) = (0.0, None, None);
     let mut regen = 0.0;
     let mut sources = Vec::new();
     let weapon_lines: Vec<ResolvedMod> = lines
@@ -903,13 +979,56 @@ pub fn resolve_frame(
         if rm.stats.is_empty() {
             notes.push(format!("{name}: no stat the engine reads"));
         }
+        if name.eq_ignore_ascii_case("Catalyzing Shields") {
+            // Catalyzing Shields@2823144: the gate is 0.33/0.67/1.0/1.33 s at ranks 0-3.
+            let r = rm.rank.unwrap_or(3).min(3) as usize;
+            fixed_gate = Some([1.0 / 3.0, 2.0 / 3.0, 1.0, 4.0 / 3.0][r]);
+            rules.add("frame.catalyzing_shields");
+        }
         for s in &rm.stats {
-            if s.condition.is_some() {
+            if let Stat::Unparsed(t) = &s.stat {
+                if t.to_ascii_lowercase().starts_with("resistance to that damage type") {
+                    adaptation = Some(Adaptation {
+                        per_hit: s.value * mult,
+                        seconds: number_after(t, "for ").unwrap_or(20.0),
+                        cap: number_after(t, "up to ").map(|c| c / 100.0).unwrap_or(0.9),
+                    });
+                    rules.add("frame.adaptation");
+                    continue;
+                }
+            }
+            // A squad aura counts for the player too (Aura@2830230).
+            let squad = s.condition.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("Squad"));
+            if s.condition.is_some() && !squad {
                 notes.push(format!("{name}: conditional \"{}\" not counted in frame stats", s.raw));
                 continue;
             }
+            if squad {
+                rules.add("frame.squad_aura");
+            }
             let v = s.value * mult;
+            let flat = !s.percent;
+            // "x0.20 Max Shield Capacity" multiplies the final value.
+            let times = s.raw.trim_start().starts_with('x');
+            if s.stat == Stat::AbilityStrength
+                && s.qualifier.as_deref().is_some_and(|q| q.to_ascii_lowercase().contains("4th ability"))
+            {
+                slot_strength[3] += v;
+                rules.add("frame.slot_strength");
+                sources.push((name.clone(), "ability_strength (4th ability)".into(), v));
+                continue;
+            }
             let slot = match &s.stat {
+                Stat::Shield if times => {
+                    shield_x *= 1.0 + v;
+                    sources.push((name.clone(), "shield (x)".into(), 1.0 + v));
+                    continue;
+                }
+                Stat::Health if flat => &mut health_f,
+                Stat::Shield if flat => &mut shield_f,
+                Stat::Armor if flat => &mut armor_f,
+                Stat::Energy if flat && !s.raw.contains("Energy Regen") => &mut energy_f,
+                Stat::HealthRegen => &mut health_regen,
                 Stat::AbilityStrength => &mut strength,
                 Stat::AbilityDuration => &mut duration,
                 Stat::AbilityRange => &mut range,
@@ -943,17 +1062,24 @@ pub fn resolve_frame(
         range,
         efficiency,
         casting_speed: casting,
-        energy_max: energy0 * (1.0 + energy_b),
-        health: health0 * (1.0 + health_b),
-        shield: shield0 * (1.0 + shield_b),
-        armor: warframe.armor.value * (1.0 + armor_b),
+        energy_max: energy0 * (1.0 + energy_b) + energy_f,
+        health: health0 * (1.0 + health_b) + health_f,
+        shield: shield0 * (1.0 + shield_b) * shield_x + shield_f,
+        armor: warframe.armor.value * (1.0 + armor_b) + armor_f,
         base_health: health0,
         base_shield: shield0,
         base_armor: warframe.armor.value,
         battery: fb.battery.unwrap_or(GAUSS_BATTERY).clamp(0.0, 1.0),
         energy_regen: regen,
         sources,
+        slot_strength,
+        health_regen,
+        fixed_gate,
+        adaptation,
     };
+    if energy_f + health_f + shield_f + armor_f != 0.0 {
+        rules.add("frame.flat_after");
+    }
     rules.add("frame.cost_drain");
     let mut rf = ResolvedFrame {
         warframe,
@@ -965,9 +1091,11 @@ pub fn resolve_frame(
         weapon_lines,
     };
     for c in &fb.casts {
-        let mut slot = rf.slot(&c.ability).cloned().expect("checked above");
+        let i =
+            rf.abilities.iter().position(|s| s.ability.name.eq_ignore_ascii_case(&c.ability)).expect("checked above");
+        let mut slot = rf.abilities[i].clone();
         slot.variant = c.variant.clone();
-        let o = cat.cast(&slot, &rf.stats)?;
+        let o = cat.cast(&slot, &rf.stats.for_slot(i))?;
         if c.mode == CastMode::Channel && o.drain.is_none() {
             return Err(format!("{} is not a channelled ability; cast it with mode keep_up or once", o.ability));
         }
@@ -1025,6 +1153,10 @@ mod tests {
             battery: GAUSS_BATTERY,
             energy_regen: 0.0,
             sources: vec![],
+            slot_strength: [0.0; 4],
+            health_regen: 0.0,
+            fixed_gate: None,
+            adaptation: None,
         }
     }
 

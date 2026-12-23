@@ -6,6 +6,10 @@
 use super::*;
 use wf_engine::frame::Field;
 
+/// Seconds from the end of Pillage to its shields reaching the player
+/// (Pillage@2817402: 0.5 s, not reduced).
+const PILLAGE_RETURN: f64 = 0.5;
+
 /// Seconds between a field's damage ticks (Magnetize@2821494: half-second
 /// increments).
 pub const FIELD_TICK: f64 = 0.5;
@@ -27,9 +31,22 @@ impl<'a> Run<'a> {
     /// The enemies a mark goes on: within its radius, inside its cone
     /// (aimed at the nearest enemy), at most `targets` of them, nearest first.
     pub(super) fn mark_targets(&mut self, m: &Mark) -> Vec<(usize, f64)> {
+        self.mark_targets_of(m, None)
+    }
+
+    /// As `mark_targets`, for cast `cast`: a mark that is recast on new
+    /// enemies skips the ones this cast still holds
+    /// (`ability.recast_unaffected`).
+    pub(super) fn mark_targets_of(&mut self, m: &Mark, cast: Option<usize>) -> Vec<(usize, f64)> {
+        let t = self.t;
+        let skip = |me: &Self, u: usize| match cast {
+            Some(i) if m.recast_unaffected => me.units[u].marks.iter().any(|&(c, until)| c == i && until > t),
+            _ => false,
+        };
         let mut v: Vec<(usize, f64)> = self
             .alive_units()
             .into_iter()
+            .filter(|&u| !skip(self, u))
             .map(|u| (u, dist(self.pos(u), (0.0, 0.0))))
             .filter(|&(_, d)| d <= m.radius + HIT_RADIUS)
             .collect();
@@ -40,10 +57,109 @@ impl<'a> Run<'a> {
                 self.rules.add("ability.collective_curse");
             }
         }
+        if m.line_width > 0.0 && !v.is_empty() {
+            self.line_filter(&mut v, m.line_width, m.radius);
+        }
         if m.targets > 0 {
             v.truncate(m.targets as usize);
         }
         v
+    }
+
+    /// The casts whose auras are on now, with their marks (`ability.aura`).
+    pub(super) fn auras(&self) -> Vec<(usize, &'a Mark)> {
+        let s: &'a Setup = self.s;
+        let Some(f) = s.frame.as_ref() else { return Vec::new() };
+        let t = self.t;
+        (0..f.resolved.outcomes.len())
+            .filter(|&i| self.fs.until[i] > t)
+            .filter_map(|i| self.mark_spec(i).filter(|m| m.aura).map(|m| (i, m)))
+            .collect()
+    }
+
+    /// Cast `i`'s aura radius now: from `wave_start`, growing at
+    /// `wave_speed` since the cast went on, at most `radius`.
+    pub(super) fn aura_radius(&self, i: usize, m: &Mark) -> f64 {
+        let Some(since) = self.fs.since[i] else { return 0.0 };
+        if m.wave_speed <= 0.0 {
+            return m.radius;
+        }
+        (m.wave_start + m.wave_speed * (self.t - since).max(0.0)).min(m.radius)
+    }
+
+    /// Alive enemies inside cast `i`'s aura now.
+    pub(super) fn in_aura(&self, i: usize, m: &Mark) -> usize {
+        let r = self.aura_radius(i, m) + HIT_RADIUS;
+        self.alive_units().into_iter().filter(|&u| dist(self.pos(u), (0.0, 0.0)) <= r).count()
+    }
+
+    /// The strongest aura slow on `u` now.
+    pub(super) fn aura_slow(&mut self, u: usize) -> f64 {
+        let d = dist(self.pos(u), (0.0, 0.0));
+        let mut slow: f64 = 0.0;
+        for (i, m) in self.auras() {
+            if m.slow > 0.0 && d <= self.aura_radius(i, m) + HIT_RADIUS {
+                slow = slow.max(m.slow);
+            }
+        }
+        if slow > 0.0 {
+            self.rules.add("ability.aura");
+        }
+        slow
+    }
+
+    /// Energy per second auras drain now, by the enemies inside them.
+    pub(super) fn aura_drain(&self) -> f64 {
+        self.auras()
+            .into_iter()
+            .filter(|(_, m)| m.drain_per_enemy > 0.0)
+            .map(|(i, m)| m.drain_per_enemy * self.in_aura(i, m).min(m.drain_cap.max(1) as usize) as f64)
+            .sum()
+    }
+
+    /// Pillage on `u`: takes a share of its shields, or of its armor once
+    /// it has none, to give back to the player as shields when the cast
+    /// is over (`ability.pillage`).
+    pub(super) fn pillage(&mut self, u: usize, i: usize, share: f64) {
+        self.rules.add("ability.pillage");
+        let share = share.clamp(0.0, 1.0);
+        let armor = self.s.templates[self.units[u].template].scaled.armor;
+        let un = &mut self.units[u];
+        let taken = if un.shield > 0.0 {
+            let x = un.shield * share;
+            un.shield -= x;
+            x
+        } else if armor > 0.0 {
+            self.rules.add("ability.pillage_stack");
+            let before = un.sundered;
+            un.sundered = (before + share).min(1.0);
+            armor * (un.sundered - before)
+        } else {
+            0.0
+        };
+        if taken > 0.0 {
+            self.stat_add("pillage_taken", taken);
+            let at = self.fs.until[i].max(self.t) + PILLAGE_RETURN;
+            self.push(at, EvKind::ShieldReturn(taken));
+        }
+    }
+
+    /// Keeps the enemies inside a strip from the player toward the nearest
+    /// one: `width` wide at the player, twice that at `length`
+    /// (`ability.line_wave`).
+    pub(super) fn line_filter(&mut self, v: &mut Vec<(usize, f64)>, width: f64, length: f64) {
+        let Some(&(first, _)) = v.first() else { return };
+        self.rules.add("ability.line_wave");
+        let aim = self.pos(first);
+        let n = (aim.0 * aim.0 + aim.1 * aim.1).sqrt().max(1e-9);
+        let dir = (aim.0 / n, aim.1 / n);
+        v.retain(|&(u, d)| {
+            let p = self.pos(u);
+            let along = p.0 * dir.0 + p.1 * dir.1;
+            let across = (p.0 * dir.1 - p.1 * dir.0).abs();
+            let half = width / 2.0 * (1.0 + (along / length.max(1e-9)).clamp(0.0, 1.0));
+            d <= HIT_RADIUS || (along >= -HIT_RADIUS && across <= half + HIT_RADIUS)
+        });
     }
 
     /// Armor removed from `u` for now by marks on it (Terrify); the largest

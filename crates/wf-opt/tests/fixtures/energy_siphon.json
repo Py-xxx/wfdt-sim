@@ -1,0 +1,150 @@
+{
+ "id": "/Lotus/Upgrades/Mods/Aura/PlayerEnergyRegenAuraMod",
+ "name": "Energy Siphon",
+ "polarity": {
+  "value": "Naramon",
+  "source": "public_export"
+ },
+ "rarity": {
+  "value": "Uncommon",
+  "source": "public_export"
+ },
+ "base_drain": {
+  "value": -2,
+  "source": "public_export"
+ },
+ "max_rank": {
+  "value": 5,
+  "source": "public_export"
+ },
+ "mod_type": "AURA",
+ "compat_name": "AURA",
+ "wiki_type": "Aura",
+ "compat_tags": [],
+ "incompat_tags": [],
+ "upgrade_types": [
+  "AVATAR_POWER_RATE"
+ ],
+ "incompatible": [],
+ "conflict_group": null,
+ "set": null,
+ "is_exilus": false,
+ "is_augment": false,
+ "is_flawed": false,
+ "codex_secret": false,
+ "ranks": [
+  {
+   "rank": 0,
+   "raw": [
+    "Squad receives +0.1 Energy Regen/s"
+   ],
+   "stats": [
+    {
+     "stat": {
+      "stat": "energy"
+     },
+     "value": 0.1,
+     "percent": false,
+     "condition": "Squad",
+     "qualifier": "Regen/s",
+     "raw": "Squad receives +0.1 Energy Regen/s"
+    }
+   ]
+  },
+  {
+   "rank": 1,
+   "raw": [
+    "Squad receives +0.2 Energy Regen/s"
+   ],
+   "stats": [
+    {
+     "stat": {
+      "stat": "energy"
+     },
+     "value": 0.2,
+     "percent": false,
+     "condition": "Squad",
+     "qualifier": "Regen/s",
+     "raw": "Squad receives +0.2 Energy Regen/s"
+    }
+   ]
+  },
+  {
+   "rank": 2,
+   "raw": [
+    "Squad receives +0.3 Energy Regen/s"
+   ],
+   "stats": [
+    {
+     "stat": {
+      "stat": "energy"
+     },
+     "value": 0.3,
+     "percent": false,
+     "condition": "Squad",
+     "qualifier": "Regen/s",
+     "raw": "Squad receives +0.3 Energy Regen/s"
+    }
+   ]
+  },
+  {
+   "rank": 3,
+   "raw": [
+    "Squad receives +0.4 Energy Regen/s"
+   ],
+   "stats": [
+    {
+     "stat": {
+      "stat": "energy"
+     },
+     "value": 0.4,
+     "percent": false,
+     "condition": "Squad",
+     "qualifier": "Regen/s",
+     "raw": "Squad receives +0.4 Energy Regen/s"
+    }
+   ]
+  },
+  {
+   "rank": 4,
+   "raw": [
+    "Squad receives +0.5 Energy Regen/s"
+   ],
+   "stats": [
+    {
+     "stat": {
+      "stat": "energy"
+     },
+     "value": 0.5,
+     "percent": false,
+     "condition": "Squad",
+     "qualifier": "Regen/s",
+     "raw": "Squad receives +0.5 Energy Regen/s"
+    }
+   ]
+  },
+  {
+   "rank": 5,
+   "raw": [
+    "Squad receives +0.6 Energy Regen/s"
+   ],
+   "stats": [
+    {
+     "stat": {
+      "stat": "energy"
+     },
+     "value": 0.6,
+     "percent": false,
+     "condition": "Squad",
+     "qualifier": "Regen/s",
+     "raw": "Squad receives +0.6 Energy Regen/s"
+    }
+   ]
+  }
+ ],
+ "extra": {
+  "wiki.Introduced": "5",
+  "wiki.Tradable": true,
+  "wiki.Transmutable": false
+ }
+}

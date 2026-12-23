@@ -17,7 +17,7 @@ A local Warframe build simulator, built with Claude as its main user. It finds t
 strongest build you can actually reach in a mission, using real game data and an
 event-by-event simulator, not mental math or theoretical peaks.
 
-- Rust engine, an MCP server `thicc-mcp` (40 tools), a CLI `thicc`, and a Tauri 2 desktop
+- Rust engine, an MCP server `thicc-mcp` (41 tools), a CLI `thicc`, and a Tauri 2 desktop
   app "Dummy Thicc". All read one SQLite file, `data/wfsim.db`.
 - The repository is MaximumPenetration (GitHub: Py-xxx/wfdt-sim). Keep the old internal
   names: the `wf-*` crate names, `data/wfsim.db`, the `WFSIM_DB` variable and the bundle id
@@ -137,7 +137,7 @@ Jobs, Builds, Results, Mechanics, Tests, Data, Settings.
 
 ## Where it stands (update this)
 
-Last updated: 2026-12-22, main at M13. (The detailed history of each milestone up to M13 is
+Last updated: 2026-12-23, M14 plus build management and a less lethal enemy model (not yet committed). (The detailed history of each milestone up to M13 is
 kept only on the Mac, in the gitignored `docs/old-HANDOFF.md`; git log has the rest.)
 
 | # | Milestone | State |
@@ -150,10 +150,34 @@ kept only on the Mac, in the gitignored `docs/old-HANDOFF.md`; git log has the r
 | 10 | Loadout fights: weapon swaps, melee combo, melee sweep, heavy attacks | done |
 | 12 | Realism for in-game tests: enemy AI, ability realism, companions take fire, `fight.*` test readings | done |
 | 13 | Player Puncture/Cold/Radiation, companion mod capacity, heavy-attack triggers, app test presets | done |
+| 14 | Warframe build search (`frame_search`: Helminth, aura, mods, arcanes, shards), ranking across `levels`, Gloom + Pillage, frame bug fixes | done |
 
 Scripted frames: Nova, Mesa, Titania, Citrine, Wisp, Rhino, Saryn, Chroma, Mirage, Khora,
-Ember, Volt, Harrow, Revenant, Nekros, Mag, Gauss, Wukong, Kullervo. **Adding frames is
-paused** by the user's choice.
+Ember, Volt, Harrow, Revenant, Nekros, Mag, Gauss, Wukong, Kullervo, plus Gloom and Pillage for
+the Helminth (56 abilities). **Adding frames is paused** by the user's choice.
+
+M14 in short:
+- `optimize_loadout` takes `frame_search` (`crates/wf-opt/src/frame_search.rs`) and `levels`.
+- Frame search steps: Helminth (scripted subsumables in the slots that matter), aura first,
+  greedy mods/arcanes/shards with pairs when single steps stall, a swap pass, then the top 5
+  Helminth choices again.
+- Scoring: a survival gate at every level (`min_survival`, default 0.95), then the geometric
+  mean (`opt.levels`).
+- Real-data check (Nova, Steel Path, levels 100/200/300, Braton Prime fixed): the search found
+  72.3 s geometric mean with ≥98% survival, beating the hand-made "Nova scaling" frame
+  (73.8 s). Both hinge on Ensnare's `ability.disarm` (Assumed).
+
+2026-12-23 changes:
+- Saved builds can be deleted, renamed and favourited (schema v8 `favorite` column; MCP
+  `manage_build`; star, Rename and Delete in the app's Builds screen; favourites list first).
+- Null Star was cast once and never again (its particle pulse kept the cast "on"). Kept-up
+  casts with charges are now recast at half (`frame.recast_charges`, Assumed), refilling
+  them. Through the Helminth its cap is 75% (wiki).
+- Frame search: survival differences under two deaths' worth of runs are noise.
+- Nova re-check (Braton Prime, levels 100/200/300): the search now picks Blind Rage, Archon
+  Intensify, Power Drift, Augur Secrets, Fleeting Expertise and strength shards, with only
+  Adaptation and Regenerating Vitality for survival; Helminth Terrify for Molecular Prime
+  (Terrify's fear counts as a disarm, Assumed).
 
 ### Next
 
@@ -175,12 +199,30 @@ paused** by the user's choice.
    (status Measured), and re-run stale results (`stale_results`).
 3. Unverified: the app's M12/M13 screens haven't been looked at, and the Butcher, melee
    arc, companion aggro and ability-number presets in `app/src/lib/presets.ts` haven't been
-   planned against a real database.
+   planned against a real database. The Jobs screen's new Warframe search section and
+   per-level line (M14) type-check but haven't been seen with a real job.
+4. Test `ability.disarm` (Ensnare on Elite Lancers): every Nova ranking depends on it.
 
 ### Open items and known simplifications
 
-- Enemy aim curves are invented (the wiki has them only as images); `enemy.*` fire rules are
-  Assumed until tested.
+- Fixed in M14 (found while building "Nova scaling"): flat shard values, Energy Siphon
+  (+0.6/s to the squad) and Energy Nexus regen, Precision Intensify on the 4th slot only,
+  Adaptation and Catalyzing Shields in fights, Condemn as a forward wave, and Ensnare and
+  Condemn recast on enemies they don't hold. The saved "Nova scaling" build still has its old
+  custom Energy Siphon line and percentage shards: replace them with the real mod and flat
+  shards.
+- Frame search limits: no augments; only mods that change resolved frame stats are tried
+  (conditional mods the fight reads are not); greedy (pairs and one swap pass help); 46
+  subsumable abilities have no script and are listed as not compared. Movement isn't slowed
+  by slows (Gloom).
+- Enemy aim curves are invented (the wiki's Accuracy page has only images and no hit rate).
+  Since 2026-12-23 they are scaled by 0.1 (`AIM_SCALE`; a Lancer at 15 m lands about 5% of
+  shots on a good player), following the user's play: most enemy shots miss. The old
+  full-size curves are the `high` reading of `enemy.aim_graph`. `enemy.*` fire rules are
+  Assumed until the Lancer fire test.
+- No health or energy orbs: any steady chip damage eventually kills, so a fight whose weapon
+  can't clear the waves rewards survival mods. A realism setting for orb pickups is a
+  candidate next step.
 - Player status: Blast, Bind and faction procs aren't simulated. Puncture's size is
   ambiguous on the wiki (alt `literal`).
 - No finishers or mercy kills, so those triggers link to nothing (synergy notes say so).

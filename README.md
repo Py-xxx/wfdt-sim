@@ -31,7 +31,7 @@ MCP server (stdio), for example in a project `.mcp.json`:
 Tools: `search_items`, `get_item`, `search_mods`, `get_mechanic`, `list_mechanics`,
 `compute_hit`, `evaluate_build`, `simulate_trace`, `compare_builds`, `explain_build`,
 `optimize` (a job: `job_status`, `job_result`, `cancel_job`), `replay`, `data_status`,
-`query_data`, `save_build`, `list_builds`, and for calibration `sensitivity`, `plan_test`,
+`query_data`, `save_build`, `list_builds`, `manage_build` (delete, rename, favourite), and for calibration `sensitivity`, `plan_test`,
 `record_test`, `measured_values`, `list_tests`, `get_test`, `stale_results`, `watch_patches`, `reset_rule`, and for
 Warframes `get_ability`, `frame_stats`, `draft_script`, `validate_script`, `promote_script`,
 `list_scripts`, and `companion_stats`.
@@ -62,8 +62,8 @@ abilities with `"mode": "once"`.
 Scripted Warframes: Nova, Mesa, Titania, Citrine, Wisp, Rhino (Roar, Iron Skin, Rhino
 Stomp), Saryn, Chroma, Mirage, Khora, Ember, Volt, Harrow, Revenant, Nekros (Terrify, Soul
 Punch), Mag (Magnetize, Polarize), Gauss (Redline, Thermal Sunder, Kinetic Plating), Wukong
-(Celestial Twin, Defy, Primal Fury) and Kullervo (Wrathful Advance, Collective Curse): 54
-abilities in all. Some
+(Celestial Twin, Defy, Primal Fury) and Kullervo (Wrathful Advance, Collective Curse), plus
+Gloom (Sevagoth) and Pillage (Hildryn) for the Helminth: 56 abilities in all. Some
 abilities follow the fight as it goes:
 - Spores spreads from dying hosts and decays with none left; Toxic Lash hits burst it,
   and Miasma deals ×4 on spored enemies.
@@ -197,6 +197,28 @@ simulations of 20 runs (`budget`, `runs`, `precept_slots`, `weapon_slots`, and `
 `weapon_mods` to search only one side). Only mods the fight acts on are candidates, and the
 mods stay within capacity (`capacity`, default 60; `max_forma`).
 
+Add `"frame_search": {}` to search the first Warframe setup on the best weapon build (the
+frame needs its `casts`; its given mods stay):
+1. **Helminth**: every scripted subsumable ability in each slot worth trying (the cast
+   abilities, one uncast slot, and the 4th slot, where Precision Intensify counts).
+2. **Aura**: the best-scoring aura goes in first, since it adds capacity (twice its drain in
+   a matching slot, 80% in another).
+3. **Mods, arcanes and Archon Shards**: added one at a time, or as a pair when no single one
+   helps. Mods stay within 60 + aura capacity in 8 slots plus Exilus, with Forma as needed.
+4. **Swap pass**: each added mod is tried against the runners-up.
+5. **Helminth again**: the best five Helminth choices are tried with the final mods.
+
+Only mods and arcanes that change the frame's resolved stats are tried, with no augments.
+Shards are Tauforged unless `"tauforged": false`. Options: `budget` (500 candidate builds),
+`runs` (20), `helminth.keep`, `exclude`, `capacity`, `max_forma`, and `mods` / `shards` /
+`arcanes` / `helminth.enabled` to switch parts off. The result lists what was added in
+order, how the Helminth choices ranked and the subsumable abilities that have no script.
+
+Add `"levels": [100, 200, 300]` to fight every candidate (in the frame search and in the
+final ranking) at each level. A build that falls short of `min_survival` (0.95 by default
+with levels) at any level ranks lower. Otherwise the geometric mean of the objective across
+levels decides (`opt.levels`). Each ranked loadout lists its value and survival per level.
+
 ## Synergies
 
 Every part of a loadout gets tags for what it produces and what it uses. The
@@ -240,7 +262,8 @@ ranked builds; **Builds** lays a build out as a mod board (cards with the mod's 
 rarity frame, drain in its slot, rank and the text at that rank; capacity and Forma as
 the optimizer fits them), with one hit, the Warframe's stats, casts and EHP, the
 companion's board and stats, the carried weapons, its synergies (the links its tags
-make and the latest audit Claude ran on it), a JSON editor, and side-by-side
+make and the latest audit Claude ran on it), a JSON editor, rename, delete and a favourite star
+(favourites are listed first), and side-by-side
 comparison; **Results** replays a stored fight from its seed
 with distributions, DPS over time, uptimes, energy and ammo, and survival. ⌘K searches
 builds, mods, weapons, Warframes, enemies, companions and rules, with a preview of each.

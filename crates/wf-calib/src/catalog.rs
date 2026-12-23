@@ -79,4 +79,11 @@ impl wf_opt::OptCatalog for StoreCatalog<'_> {
     fn mods_of_type(&self, mod_type: &str) -> Vec<Mod> {
         self.store.mods_of_type(mod_type).unwrap_or_default()
     }
+    fn subsumable_abilities(&self) -> Vec<String> {
+        self.store.abilities().unwrap_or_default().into_iter().filter(|a| a.subsumable).map(|a| a.name).collect()
+    }
+    fn helminth_abilities(&self) -> Vec<String> {
+        let s = self.scripts();
+        self.subsumable_abilities().into_iter().filter(|a| s.source(a).is_some()).collect()
+    }
 }

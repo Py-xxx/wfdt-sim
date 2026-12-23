@@ -793,6 +793,10 @@ fn with_casts(w: &W, enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved
         battery: 0.75,
         energy_regen: 0.0,
         sources: vec![],
+        slot_strength: [0.0; 4],
+        health_regen: 0.0,
+        fixed_gate: None,
+        adaptation: None,
     };
     let outcome = CastOutcome {
         ability: "Test Ability".into(),
@@ -843,6 +847,12 @@ fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
         armor_strip: 0.0,
         targets: 0,
         cone: 0.0,
+        line_width: 0.0,
+        recast_unaffected: false,
+        aura: false,
+        drain_per_enemy: 0.0,
+        drain_cap: 0,
+        pillage: 0.0,
         armor_reduction: 0.0,
         curse: 0.0,
         field: None,
@@ -1096,7 +1106,10 @@ fn charges_leave_and_reduction_falls() {
     // them the first hits take 10-40%, so the player lasts a hit longer.
     let plain = under_fire(vec![], vec![], &[(Toxin, 100.0)]);
     assert_eq!(plain.survival.unwrap().hits_taken.median, 2.0);
-    assert_eq!(s.hits_taken.median, 3.0, "{:?}", s.damage_taken);
+    // frame.recast_charges: down to half, the cast is recast and the
+    // particles refill, so the player lasts longer still.
+    assert!(s.hits_taken.median > 3.0, "{:?}", s.hits_taken);
+    assert!(r.rules.used.contains(&"frame.recast_charges"));
 }
 
 /// Without a frame, or with enemies_attack off, nobody shoots.
@@ -1986,4 +1999,72 @@ fn heavy_attack_triggers_fire_on_heavies_only() {
     let light = sim_with(&heavy_weapon(100.0, "Hammer", None, mods), &build(), &room(3, 10.0), &foe);
     assert_eq!(light.buff_uptime["Heavy Hit Mod"].median, 0.0);
     assert_eq!(light.buff_uptime["Heavy Kill Mod"].median, 0.0);
+}
+
+// ------------------------------------------------------------ M14: Gloom and Pillage
+
+fn ab(r: &SimReport, k: &str) -> f64 {
+    r.frame.as_ref().and_then(|f| f.abilities.get(k)).map(|s| s.median).unwrap_or(0.0)
+}
+
+/// ability.lifesteal (Gloom): weapon damage heals the player, who lasts
+/// longer under the same fire.
+#[test]
+fn lifesteal_heals_from_weapon_damage() {
+    let plain = under_fire(vec![], vec![], &[(Impact, 120.0)]);
+    let steal = Defense { lifesteal: 1.0, seconds: Some(1000.0), ..Default::default() };
+    let r = under_fire(vec![steal], vec![], &[(Impact, 120.0)]);
+    assert!(r.rules.used.contains(&"ability.lifesteal"));
+    assert!(ab(&r, "lifesteal_healed") > 0.0);
+    let hits = |x: &SimReport| x.survival.as_ref().unwrap().hits_taken.median;
+    assert!(hits(&r) > hits(&plain), "{} vs {}", hits(&r), hits(&plain));
+}
+
+/// ability.aura (Gloom): an aura slows enemies inside it while the channel
+/// is on and drains energy per enemy inside.
+#[test]
+fn auras_slow_and_drain_per_enemy() {
+    let w = W::auto(100.0);
+    let aura = mark(|m| {
+        m.aura = true;
+        m.slow = 0.5;
+        m.drain_per_enemy = 1.0;
+        m.drain_cap = 10;
+    });
+    let mut r = with_casts(&w, vec![aura], vec![]);
+    let f = r.frame.as_mut().unwrap();
+    f.outcomes[0].drain = Some(0.0);
+    f.casts[0].mode = CastMode::Channel;
+    f.stats.energy_regen = 5.0;
+    let sc = Scenario { duration: 30.0, ..Scenario::single("Tank", 1.0) };
+    let run = run_r(&r, &sc, &[attacker(&[(Impact, 1.0)])], steady(true));
+    let plain = under_fire(vec![], vec![], &[(Impact, 1.0)]);
+    let (a, b) = (plain.survival.unwrap().enemy_attacks.median, run.survival.as_ref().unwrap().enemy_attacks.median);
+    assert!((a / b - 2.0).abs() < 0.15, "{a} vs {b}");
+    assert!(run.rules.used.contains(&"ability.aura"));
+    // One enemy inside: 1 energy a second for the 30 s.
+    let spent = run.frame.as_ref().unwrap().energy_spent.median;
+    assert!((25.0..=31.0).contains(&spent), "{spent}");
+}
+
+/// ability.pillage: each cast takes a quarter of the enemy's armor until it
+/// is gone, and the player gets it back as shields and overshields.
+#[test]
+fn pillage_takes_armor_and_returns_shields() {
+    let w = W::auto(100.0);
+    let pillage = mark(|m| {
+        m.seconds = 2.0;
+        m.pillage = 0.25;
+    });
+    let r = with_casts(&w, vec![pillage], vec![]);
+    let mut foe = attacker(&[(Impact, 1.0)]);
+    foe.enemy.armor = Some(s(100.0));
+    let sc = Scenario { duration: 30.0, ..Scenario::single("Tank", 1.0) };
+    let run = run_r(&r, &sc, &[foe], steady(true));
+    assert!(run.rules.used.contains(&"ability.pillage"));
+    assert!(run.rules.used.contains(&"ability.pillage_stack"));
+    // 100 base armor is raised to the 200 floor (`enemy.armor_cap`); four
+    // casts take all of it, later ones nothing.
+    assert!(close(ab(&run, "pillage_taken"), 200.0, 1e-6), "{}", ab(&run, "pillage_taken"));
+    assert!(ab(&run, "pillage_shields") > 0.0);
 }

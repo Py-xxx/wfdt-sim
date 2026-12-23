@@ -150,6 +150,10 @@ fn player(enemy: Vec<EnemyEffect>, defense: Vec<Defense>) -> Resolved {
         base_armor: 0.0,
         battery: 0.75,
         sources: vec![],
+        slot_strength: [0.0; 4],
+        health_regen: 0.0,
+        fixed_gate: None,
+        adaptation: None,
     };
     let outcome = CastOutcome {
         ability: "Test Ability".into(),
@@ -214,6 +218,12 @@ fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
         armor_strip: 0.0,
         targets: 0,
         cone: 0.0,
+        line_width: 0.0,
+        recast_unaffected: false,
+        aura: false,
+        drain_per_enemy: 0.0,
+        drain_cap: 0,
+        pillage: 0.0,
         armor_reduction: 0.0,
         curse: 0.0,
         field: None,
@@ -307,18 +317,26 @@ fn heavies_fire_until_empty() {
 fn hit_chance_falls_with_range_and_movement() {
     let f = foe("Ranged", &[(Impact, 1.0)], 0.0, rifle());
     let p = player(vec![], untouchable());
-    let near = incoming(&sim(&p, &scenario(1, 5.0, false, 60.0), &f, ai(), 20)).hit_share.mean;
-    let far = incoming(&sim(&p, &scenario(1, 40.0, false, 60.0), &f, ai(), 20)).hit_share.mean;
-    // Rifle 75% at 5 m, 31% at 40 m (aim ramps from 50% over the first 2 s).
-    assert!((0.68..=0.8).contains(&near), "{near}");
-    assert!((0.25..=0.36).contains(&far), "{far}");
+    let near = incoming(&sim(&p, &scenario(1, 5.0, false, 60.0), &f, ai(), 40)).hit_share.mean;
+    let far = incoming(&sim(&p, &scenario(1, 40.0, false, 60.0), &f, ai(), 40)).hit_share.mean;
+    // Rifle 75% at 5 m, 31% at 40 m before the 0.1 scale (aim ramps from 50%
+    // over the first 2 s).
+    assert!((0.062..=0.088).contains(&near), "{near}");
+    assert!((0.022..=0.04).contains(&far), "{far}");
     let moving = Realism { player_movement: 1.0, ..ai() };
-    let dodging = incoming(&sim(&p, &scenario(1, 5.0, false, 60.0), &f, moving, 20)).hit_share.mean;
-    assert!((dodging / near - 0.5).abs() < 0.08, "{dodging} vs {near}");
+    let dodging = incoming(&sim(&p, &scenario(1, 5.0, false, 60.0), &f, moving, 40)).hit_share.mean;
+    assert!((dodging / near - 0.5).abs() < 0.12, "{dodging} vs {near}");
     // realism.ai_modifiers: the old knob scales the model.
     let scaled = Realism { incoming_hit_rate: 0.5, ..ai() };
-    let half = incoming(&sim(&p, &scenario(1, 5.0, false, 60.0), &f, scaled, 20)).hit_share.mean;
-    assert!((half / near - 0.5).abs() < 0.08, "{half} vs {near}");
+    let half = incoming(&sim(&p, &scenario(1, 5.0, false, 60.0), &f, scaled, 40)).hit_share.mean;
+    assert!((half / near - 0.5).abs() < 0.12, "{half} vs {near}");
+    // The "high" reading drops the scale.
+    let opts = SimOptions { runs: 20, seed: 9, trace_seconds: 0.0, realism: ai() };
+    let high: wf_engine::Build =
+        serde_json::from_str(r#"{"weapon": "Test Gun", "assume": {"enemy.aim_graph": "high"}}"#).unwrap();
+    let r = simulate_resolved(&p, &high, std::slice::from_ref(&f), &scenario(1, 5.0, false, 60.0), &opts).unwrap();
+    let full = incoming(&r).hit_share.mean;
+    assert!((0.68..=0.8).contains(&full), "{full}");
 }
 
 /// enemy_fire_share holds whole bursts.
@@ -512,4 +530,51 @@ fn radiation_spoils_the_players_aim() {
     let plain = shooter_under(Impact).accuracy.median;
     let rad = shooter_under(Radiation).accuracy.median;
     assert!(rad < 0.6 * plain && rad > 0.4 * plain, "accuracy {plain} vs {rad}");
+}
+
+// ------------------------------------------------------------ M14 frame defences
+
+fn with_stats(f: impl FnOnce(&mut wf_engine::FrameStats)) -> Resolved {
+    let mut r = player(vec![], vec![]);
+    f(&mut r.frame.as_mut().unwrap().stats);
+    r
+}
+
+/// frame.adaptation: repeated Impact hits build Impact resistance, so the
+/// player lasts more hits than without it.
+#[test]
+fn adaptation_builds_resistance_to_repeated_hits() {
+    let f = foe("Ranged", &[(Impact, 40.0)], 0.0, None);
+    let sc = scenario(1, 15.0, false, 60.0);
+    let base = sim(&player(vec![], vec![]), &sc, &f, steady(), 1);
+    let adapted = with_stats(|s| s.adaptation = Some(wf_engine::Adaptation { per_hit: 0.1, seconds: 20.0, cap: 0.9 }));
+    let r = sim(&adapted, &sc, &f, steady(), 1);
+    let (a, b) = (base.survival.as_ref().unwrap().hits_taken.median, r.survival.as_ref().unwrap().hits_taken.median);
+    assert!(b > a, "hits to go down: {a} without, {b} with");
+    assert!(r.rules.used.contains(&"frame.adaptation"));
+}
+
+/// frame.catalyzing_shields: every gate lasts the fixed time, so with a long
+/// fixed gate fewer hits get through.
+#[test]
+fn a_fixed_gate_replaces_the_formula() {
+    let f = foe("Ranged", &[(Impact, 120.0)], 0.0, None);
+    let sc = scenario(1, 15.0, false, 30.0);
+    let long = with_stats(|s| s.fixed_gate = Some(2.5));
+    let r = sim(&long, &sc, &f, steady(), 1);
+    assert!(r.rules.used.contains(&"frame.catalyzing_shields"));
+    let base = sim(&player(vec![], vec![]), &sc, &f, steady(), 1);
+    let blocked = |x: &SimReport| x.survival.as_ref().unwrap().hits_blocked.median;
+    assert!(blocked(&r) > blocked(&base), "{} vs {}", blocked(&r), blocked(&base));
+}
+
+/// frame.flat_after: Health Regen per second heals between hits.
+#[test]
+fn health_regen_heals_between_hits() {
+    let f = foe("Ranged", &[(Impact, 40.0)], 0.0, None);
+    let sc = scenario(1, 15.0, false, 60.0);
+    let base = sim(&player(vec![], vec![]), &sc, &f, steady(), 1);
+    let r = sim(&with_stats(|s| s.health_regen = 50.0), &sc, &f, steady(), 1);
+    let hits = |x: &SimReport| x.survival.as_ref().unwrap().hits_taken.median;
+    assert!(hits(&r) > hits(&base), "{} vs {}", hits(&r), hits(&base));
 }

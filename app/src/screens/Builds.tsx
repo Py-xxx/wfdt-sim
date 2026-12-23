@@ -2,7 +2,7 @@
 // what one hit does, the Warframe's stats and casts, an editor, and
 // side-by-side comparison.
 import { useEffect, useMemo, useState } from "react";
-import { Copy, GitCompare, Save } from "lucide-react";
+import { Copy, GitCompare, Pencil, Save, Star, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, useArt, usePoll, type Json, type SavedBuild } from "@/lib/api";
 import { useNav } from "@/lib/nav";
@@ -28,6 +28,14 @@ export function Builds() {
   const [picked, setPicked] = useState<string[]>([]);
   const [comparing, setComparing] = useState(false);
   const toggle = (n: string) => setPicked((p) => (p.includes(n) ? p.filter((x) => x !== n) : [...p, n]));
+  const star = async (b: SavedBuild) => {
+    try {
+      await api.favoriteBuild(b.name, !b.favorite);
+      list.reload();
+    } catch (e) {
+      toast.error(String(e));
+    }
+  };
 
   return (
     <div className="flex h-full flex-col">
@@ -71,13 +79,40 @@ export function Builds() {
                       {b.build?.frame?.warframe && ` · ${b.build.frame.warframe}`} · {when(b.updated_at)}
                     </div>
                   </div>
+                  <button
+                    className={cn(
+                      "cursor-pointer p-1",
+                      b.favorite ? "text-primary" : "text-muted-foreground/40 hover:text-muted-foreground",
+                    )}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      star(b);
+                    }}
+                    aria-label={b.favorite ? `Unfavourite ${b.name}` : `Favourite ${b.name}`}
+                    title={b.favorite ? "Favourite (listed first)" : "Favourite"}
+                  >
+                    <Star className="size-4" fill={b.favorite ? "currentColor" : "none"} />
+                  </button>
                 </li>
               );
             })}
           </ul>
         </ScrollArea>
         <div className="min-h-0">
-          {current ? <BuildDetail key={current.name} saved={current} onSaved={list.reload} /> : <Empty>Select a build</Empty>}
+          {current ? (
+            <BuildDetail
+              key={current.name}
+              saved={current}
+              onSaved={list.reload}
+              onGone={(next) => {
+                setPicked((p) => p.filter((x) => x !== current.name));
+                list.reload();
+                go({ screen: "builds", id: next });
+              }}
+            />
+          ) : (
+            <Empty>Select a build</Empty>
+          )}
         </div>
       </div>
       <CompareDialog open={comparing} onOpenChange={setComparing} names={picked} builds={builds} />
@@ -85,7 +120,37 @@ export function Builds() {
   );
 }
 
-function BuildDetail({ saved, onSaved }: { saved: SavedBuild; onSaved: () => void }) {
+function BuildDetail({
+  saved,
+  onSaved,
+  onGone,
+}: {
+  saved: SavedBuild;
+  onSaved: () => void;
+  /** After a rename (the new name) or a delete (undefined). */
+  onGone: (next?: string) => void;
+}) {
+  const rename = async () => {
+    const to = window.prompt("Rename build", saved.name)?.trim();
+    if (!to || to === saved.name) return;
+    try {
+      const r = await api.renameBuild(saved.name, to);
+      toast.success(`Renamed to "${r.renamed}"`);
+      onGone(r.renamed);
+    } catch (e) {
+      toast.error(String(e));
+    }
+  };
+  const remove = async () => {
+    if (!window.confirm(`Delete "${saved.name}"? This can't be undone.`)) return;
+    try {
+      await api.deleteBuild(saved.name);
+      toast.success(`Deleted "${saved.name}"`);
+      onGone(undefined);
+    } catch (e) {
+      toast.error(String(e));
+    }
+  };
   const detail = usePoll(() => api.buildDetail(saved.build), 0, saved.updated_at);
   const board = usePoll(() => api.modBoard(saved.build), 0, saved.updated_at);
   const syn = usePoll(() => api.synergies(saved.name, saved.build), 0, saved.updated_at);
@@ -102,6 +167,14 @@ function BuildDetail({ saved, onSaved }: { saved: SavedBuild; onSaved: () => voi
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="cap text-[30px] leading-none font-bold text-heading">{saved.name}</h2>
             <ConfidenceBadge level={d?.hit?.confidence?.level} />
+            <div className="ml-auto flex gap-1">
+              <Button size="sm" variant="ghost" onClick={rename}>
+                <Pencil /> Rename
+              </Button>
+              <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={remove}>
+                <Trash2 /> Delete
+              </Button>
+            </div>
           </div>
           <span className="text-[13px] text-muted-foreground">
             {b.weapon}
