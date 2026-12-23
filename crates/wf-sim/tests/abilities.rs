@@ -195,6 +195,7 @@ fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
         cone: 0.0,
         line_width: 0.0,
         recast_unaffected: false,
+        recast_wave: false,
         aura: false,
         drain_per_enemy: 0.0,
         drain_cap: 0,
@@ -712,4 +713,27 @@ fn holds_are_recast_on_new_enemies() {
     assert_eq!(ability(&once, "test_ability_marked"), 3.0);
     assert_eq!(ability(&again, "test_ability_marked"), 9.0);
     assert!(again.rules.used.contains(&"ability.recast_unaffected"));
+}
+
+/// ability.recast_wave (Molecular Prime): a new wave walking in unmarked
+/// brings a recast while the old marks still last; without it, none.
+#[test]
+fn primes_are_recast_for_a_new_wave() {
+    let primed = |wave: bool| {
+        let mut c = cast();
+        c.enemy = vec![mark(|m| {
+            m.seconds = 1000.0;
+            m.radius = 1000.0;
+            m.recast_wave = wave;
+        })];
+        frame(1e-6, stats(), vec![c])
+    };
+    let units = [enemy("Tank", 1e12)];
+    let sc = Scenario { wave_interval: Some(10.0), waves: Some(2), ..crowd(4, 10.0, 30.0) };
+    let once = run(&primed(false), &sc, &units, 1);
+    let again = run(&primed(true), &sc, &units, 1);
+    assert_eq!(casts(&once), 1.0);
+    assert_eq!(casts(&again), 2.0);
+    assert_eq!(ability(&again, "test_ability_marked"), 8.0);
+    assert!(again.rules.used.contains(&"ability.recast_wave"));
 }

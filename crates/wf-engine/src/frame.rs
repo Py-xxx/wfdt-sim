@@ -645,6 +645,11 @@ pub struct Mark {
     /// isn't held by it yet (Ensnare, Condemn; `ability.recast_unaffected`).
     #[serde(default)]
     pub recast_unaffected: bool,
+    /// Cast again while it lasts when a new wave walks in: at least half
+    /// the enemies in reach are without it (Molecular Prime,
+    /// `ability.recast_wave`).
+    #[serde(default)]
+    pub recast_wave: bool,
     /// Not put on enemies at the cast: it holds every enemy inside its
     /// radius while the cast is on, the radius growing from `wave_start` at
     /// `wave_speed` m/s up to `radius` (Gloom; `ability.aura`).

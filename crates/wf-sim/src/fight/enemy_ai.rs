@@ -95,6 +95,20 @@ impl Aim {
     }
 }
 
+/// The most any slow holds an enemy back; frozen enemies (10 Cold stacks)
+/// are held to this rather than stopped (`status.cold_slow`).
+pub const MAX_SLOW: f64 = 0.95;
+
+/// Cold on an enemy (Status Effect@2836471): 50% at one stack, +5% per
+/// further stack, 90% at nine; frozen at ten.
+pub fn cold_slow(stacks: u32) -> f64 {
+    match stacks {
+        0 => 0.0,
+        1..=9 => 0.5 + 0.05 * f64::from(stacks - 1),
+        _ => MAX_SLOW,
+    }
+}
+
 fn lerp_points(pts: &[(f64, f64)], x: f64) -> f64 {
     let (first, last) = (pts[0], pts[pts.len() - 1]);
     if x <= first.0 {
@@ -463,24 +477,32 @@ impl<'a> Run<'a> {
         BURST_PAUSE.0 + self.rng.f64() * (BURST_PAUSE.1 - BURST_PAUSE.0)
     }
 
-    /// The strongest slow on `u` now (none with Overguard).
+    /// The slow on `u` now (none with Overguard): the strongest ability slow
+    /// and Cold's, combined (`ability.slow_stack`).
     pub(super) fn slow_of(&mut self, u: usize) -> f64 {
         if self.units[u].overguard > 0.0 {
             return 0.0;
         }
         let t = self.t;
-        let slow = self.units[u]
+        let ability = self.units[u]
             .marks
             .iter()
             .filter(|(_, until)| *until > t)
             .filter_map(|(i, _)| self.mark_spec(*i).map(|m| m.slow))
             .fold(0.0, f64::max)
             .max(self.aura_slow(u))
-            .clamp(0.0, 0.95);
-        if slow > 0.0 {
+            .clamp(0.0, 1.0);
+        if ability > 0.0 {
             self.rules.add("ability.slow");
         }
-        slow
+        let cold = cold_slow(self.count(u, &DamageType::Cold));
+        if cold > 0.0 {
+            self.rules.add("status.cold_slow");
+        }
+        if ability > 0.0 && cold > 0.0 {
+            self.rules.add("ability.slow_stack");
+        }
+        (1.0 - (1.0 - ability) * (1.0 - cold)).clamp(0.0, MAX_SLOW)
     }
 
     // ------------------------------------------------------------ status on the player
@@ -626,6 +648,17 @@ impl<'a> Run<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// status.cold_slow: 50% at one stack, +5% a stack, 90% at nine, frozen
+    /// (held to the 95% cap) at ten.
+    #[test]
+    fn cold_slows_by_stacks() {
+        assert_eq!(cold_slow(0), 0.0);
+        assert!((cold_slow(1) - 0.5).abs() < 1e-12);
+        assert!((cold_slow(5) - 0.7).abs() < 1e-12);
+        assert!((cold_slow(9) - 0.9).abs() < 1e-12);
+        assert_eq!(cold_slow(10), MAX_SLOW);
+    }
 
     #[test]
     fn aim_curves_interpolate() {

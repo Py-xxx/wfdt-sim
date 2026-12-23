@@ -85,11 +85,12 @@ What the cast does to enemies (maps; distances in metres from the player; types 
   a.mark(#{..., spread_on_death, armor_strip})  spread_on_death: a marked infected enemy spreads
                                  its infection however it dies; armor_strip 0.5: half its armor
                                  gone for good (Fire Blast)
-  a.mark(#{..., line_width, recast_unaffected, aura, drain_per_enemy, drain_cap, pillage})
+  a.mark(#{..., line_width, recast_unaffected, recast_wave, aura, drain_per_enemy, drain_cap, pillage})
                                  line_width 2.5: only enemies in a strip that wide toward the
                                  nearest enemy, twice as wide at full radius (Condemn);
                                  recast_unaffected: kept up by casting again on enemies it doesn't
-                                 hold (Ensnare); aura: not put on enemies, it holds those inside its
+                                 hold (Ensnare); recast_wave: cast again when at least half the
+                                 enemies in reach are without it, a new wave (Molecular Prime); aura: not put on enemies, it holds those inside its
                                  radius while on, growing from wave_start at wave_speed (Gloom);
                                  drain_per_enemy, drain_cap: energy per s per enemy in the aura
                                  (after Efficiency and Duration), at most drain_cap enemies;

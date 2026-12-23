@@ -174,6 +174,11 @@ M14 in short:
   casts with charges are now recast at half (`frame.recast_charges`, Assumed), refilling
   them. Through the Helminth its cap is 75% (wiki).
 - Frame search: survival differences under two deaths' worth of runs are noise.
+- Molecular Prime: its slow already covered movement and attacks; it now re-primes when a new
+  wave walks in (`ability.recast_wave`, Assumed: at least half the enemies in reach
+  unprimed). Cold procs now slow enemies (50%, +5% a stack, 90% at nine; `status.cold_slow`),
+  and slows stack. In the Nova check Pillage still beats Molecular Prime: both use the whole
+  ~800 energy a fight, and Pillage's armor strip is worth more per energy at Steel Path.
 - Health and energy orbs from kills (`crates/wf-sim/src/fight/orbs.rs`; scenario `orbs`,
   realism `orb_pickup`/`orb_delay`), with Equilibrium, Arcane Energize and Health Conversion
   read from their text (`FrameStats.orbs`). Simulacrum plans turn orbs off. With orbs, the
@@ -218,8 +223,10 @@ M14 in short:
   shards.
 - Frame search limits: no augments; only mods that change resolved frame stats are tried
   (conditional mods the fight reads are not); greedy (pairs and one swap pass help); 46
-  subsumable abilities have no script and are listed as not compared. Movement isn't slowed
-  by slows (Gloom).
+  subsumable abilities have no script and are listed as not compared.
+- Slows: the strongest ability slow and Cold's slow multiply (`ability.slow_stack`, Assumed;
+  the wiki only says they stack). Ten Cold stacks freeze, which is held to a 95% slow rather
+  than stopping the enemy for 3 s.
 - Enemy aim curves are invented (the wiki's Accuracy page has only images and no hit rate).
   Since 2026-12-23 they are scaled by 0.1 (`AIM_SCALE`; a Lancer at 15 m lands about 5% of
   shots on a good player), following the user's play: most enemy shots miss. The old

@@ -3012,8 +3012,20 @@ impl<'a> Run<'a> {
     /// Whether cast `i` is a mark that may be cast again on enemies it
     /// doesn't hold, and one in its reach is free (`ability.recast_unaffected`).
     fn unaffected_in_reach(&mut self, i: usize) -> bool {
-        let Some(m) = self.mark_spec(i).filter(|m| m.recast_unaffected) else { return false };
+        let Some(m) = self.mark_spec(i).filter(|m| m.recast_unaffected || m.recast_wave) else { return false };
         let t = self.t;
+        if m.recast_wave {
+            let reach = self.mark_targets_of(m, None);
+            let free = reach
+                .iter()
+                .filter(|(u, _)| !self.units[*u].marks.iter().any(|&(c, until)| c == i && until > t))
+                .count();
+            let due = free > 0 && free * 2 >= reach.len();
+            if due {
+                self.rules.add("ability.recast_wave");
+            }
+            return due;
+        }
         let free = self
             .mark_targets_of(m, Some(i))
             .into_iter()

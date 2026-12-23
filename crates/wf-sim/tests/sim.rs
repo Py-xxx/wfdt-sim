@@ -853,6 +853,7 @@ fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
         cone: 0.0,
         line_width: 0.0,
         recast_unaffected: false,
+        recast_wave: false,
         aura: false,
         drain_per_enemy: 0.0,
         drain_cap: 0,
@@ -2110,4 +2111,19 @@ fn eximus_kills_drop_orbs_the_mods_convert() {
     let sim = run_r(&r, &sc(true, false), std::slice::from_ref(&foe), realism);
     assert_eq!((ab(&sim, "energy_orbs"), ab(&sim, "health_orbs")), (0.0, 0.0));
     assert!(!sim.rules.used.contains(&"orb.drops"));
+}
+
+/// status.cold_slow: a weapon that procs Cold on every hit slows the
+/// enemy's fire (50% and more), so it attacks less often.
+#[test]
+fn cold_procs_slow_enemy_fire() {
+    let plain = under_fire(vec![], vec![], &[(Impact, 1.0)]);
+    let cold = W { damage: vec![(Cold, 1.0)], sc: 1.0, ..W::auto(1.0) };
+    let r = with_casts(&cold, vec![], vec![]);
+    let sc = Scenario { duration: 30.0, ..Scenario::single("Tank", 1.0) };
+    let chilled = run_r(&r, &sc, &[attacker(&[(Impact, 1.0)])], steady(true));
+    let (a, b) =
+        (plain.survival.unwrap().enemy_attacks.median, chilled.survival.as_ref().unwrap().enemy_attacks.median);
+    assert!(b < a * 0.6, "{b} vs {a}");
+    assert!(chilled.rules.used.contains(&"status.cold_slow"));
 }

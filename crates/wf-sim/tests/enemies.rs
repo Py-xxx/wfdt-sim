@@ -221,6 +221,7 @@ fn mark(m: impl FnOnce(&mut Mark)) -> EnemyEffect {
         cone: 0.0,
         line_width: 0.0,
         recast_unaffected: false,
+        recast_wave: false,
         aura: false,
         drain_per_enemy: 0.0,
         drain_cap: 0,

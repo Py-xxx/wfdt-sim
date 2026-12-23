@@ -53,8 +53,8 @@ Efficiency, and its casts run through ability scripts:
           "casts": ["Nourish", {"ability": "Peacemaker", "mode": "channel"}]}
 ```
 
-Abilities can also act on enemies: marks (Molecular Prime's vulnerability and death
-explosions, Breach Surge's sparks, Crystallize's growths that crit at 300%), one-time
+Abilities can also act on enemies: marks (Molecular Prime's vulnerability, slow and death
+explosions, re-primed when a new wave walks in; Breach Surge's sparks, Crystallize's growths that crit at 300%), one-time
 strikes (Fractured Blast), pulses (Shock Mote, Null Star) and Prismatic Gem's beams. Pick a
 form with `variant` (`{"ability": "Reservoirs", "variant": "Shock"}`); cast instant
 abilities with `"mode": "once"`.
